@@ -48,11 +48,13 @@ Campaign data will receive independent schema versions and migrations. Rules con
 
 ## Command boundary
 
-The command union includes Checks, Quarrels, Conditions, `equipment.setEquipped`, `equipment.applyWear`, `equipment.setWear`, and `injury.create`. Commands return structured results and emit deeply immutable `witchIron.event` events. Equipment commands resolve Actors by UUID and embedded Items by ID, validate ownership and Item type, and finish validation before the first document update.
+The command union includes Checks, Quarrels, Conditions, equipment and Injury commands, plus the revision-checked `combat.*` workflow. Commands return structured results and emit deeply immutable `witchIron.event` events. Equipment and combat commands resolve Actors by UUID and embedded Items by ID, validate ownership and Item type, and finish validation before the first document update.
 
 Read-only rule calculations remain available under `game.witchIron.api.checks` and `.quarrels`. Persistent mutations go through `.commands.execute()` so permission checks, validation, chat output, and event logging cannot be bypassed accidentally.
 
-Deterministic combat previews and read-only Actor combat profiles are available under `game.witchIron.api.combat`. They do not mutate Actors or Items. The final transactional combat-resolution command, interactive cards, repair workflow, and Mob persistence remain deferred.
+Deterministic combat previews, read-only Actor combat profiles, workflow lookup, and legal-action lookup are available under `game.witchIron.api.combat`. The authoritative combat record is `flags.witchIron.combatWorkflow` on one ChatMessage; HTML is presentation only. Intermediate commands update only that record and card. `combat.resolve` is the sole transactional equipment/Condition/Injury mutation boundary and compensates failed document updates while keeping the workflow retryable. Repair, initiative, action economy, multi-target combat, and Mob persistence remain deferred.
+
+Non-GM card actions use the native `system.witch-iron` socket. Exactly one active GM—the lexically first active GM user ID—executes and revalidates each represented user, workflow revision, Actor, Item, phase, and numeric input. The socket never applies payloads directly to documents.
 
 Actor sheet buttons also use this boundary. A Check names an actor stat (`muscle`, `robustness`, and so on, or NPC `score`); the command executor resolves the stored target from the Actor rather than trusting a caller-provided number.
 
@@ -60,11 +62,17 @@ Actor sheet buttons also use this boundary. A Check names an actor stat (`muscle
 
 Descendant and NPC sheets use Foundry V14's `ActorSheetV2`; Weapon, Armor, and Injury sheets use `ItemSheetV2`. All are wrapped with `HandlebarsApplicationMixin`, use native form submission, and keep templates and CSS inside the system package. Actor sheets show embedded combat Items and open their system-owned sheets. The optional AI GM owns no sheets and does not register or replace system documents.
 
+Combat cards use a reusable anatomical decision surface. Defender location selection and attacker path adjustment are client-local drafts until their explicit confirmation dispatches the appropriate revision-checked command. The selector consumes the canonical rules adjacency graph and combat profiles; it does not persist previews or reconstruct state from HTML.
+
+The lower-left Combat Readiness HUD is a frameless V14 `ApplicationV2`. It resolves owned controlled tokens, falls back to the user's assigned character, and renders only canonical combat-profile data. Actor, Item, Token, control, canvas, and user hooks schedule a debounced read-only refresh. Client settings control visibility and compact scale. The HUD never mutates an Actor or Item.
+
+The UI follows the Witch Iron formatting guide's typography and hierarchy with locally bundled OFL fonts: IM FELL English Roman for body text, IM FELL English SC for headings and labels, and EB Garamond Bold for prominent numbers. Parchment surfaces, black category bars, thin outlines, and restrained crimson accents are scoped to Witch Iron applications and cards; no runtime font CDN is used.
+
 ## Item data and derived profiles
 
 `CONFIG.Item.dataModels` registers schema-versioned source models for `weapon`, `armor`, and `injury`. Source values contain base statistics, coverage, Wear, stable IDs, flags, and descriptive metadata. Effective Weapon Damage, effective Armor by Hit Location, partial/complete destruction, and aggregated durability are pure derivations in `@witch-iron/rules`.
 
-The system adapter builds one canonical `ActorCombatProfile` from an Actor and embedded Items. It includes every Weapon, explicit Weapon-selection ambiguity, equipped Armor aggregation, base and final Soak by location, Injuries, and Trauma. Both future combat UI and the optional AI GM consume this public representation instead of duplicating calculations or reading chat HTML.
+The system adapter builds one canonical `ActorCombatProfile` from an Actor and embedded Items. It includes Actor-derived base Damage and Soak, every Weapon, explicit Weapon-selection ambiguity, equipped Armor aggregation, final Soak by location, Injuries, and Trauma. Interactive combat and the optional AI GM consume this public representation instead of duplicating calculations or reading chat HTML.
 
 An offline harness loads both the TypeScript entry point and built browser bundle against a minimal mock of the V14 globals. This catches broken initialization, model/sheet registration, API publication, and sheet-to-command wiring before Foundry is available. Browser rendering and native form behavior still require an eventual Foundry integration pass.
 

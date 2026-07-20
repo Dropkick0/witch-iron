@@ -49,6 +49,16 @@ Open question: confirm whether the document's alternate `95-00` wording exists i
 - Multiple Weapons may be marked equipped, but the combat profile does not silently choose one. A caller must supply an equipped embedded Item ID or handle the reported ambiguity.
 - Repair automation is intentionally absent. Trade Checks, tools, time, failed-repair consequences, and possible destruction require a later validated workflow.
 
+## WI-RULE-006: Derived combat statistics and provisional Injury fallback
+
+- Descendant base Damage is Muscle Bonus; Descendant base Soak is Robustness Bonus.
+- NPC base Damage and Soak use `system.stats.damage` and `system.stats.soak`.
+- Effective embedded Weapon Damage adds to base Damage. NPC `system.stats.weaponDamage` is used only when the NPC has no selected embedded Weapon.
+- Descendant location Soak adds effective equipped embedded Armor to Robustness Bonus.
+- NPC location Soak adds NPC Soak, legacy scalar Armor Value, and effective equipped embedded Armor.
+- Embedded Armor remains additive by location for 0.6.0; this does not settle the final Armor-stacking rule.
+- The legacy specific-location labels are stored as stable deterministic rules data. The legacy table contains inconsistent and non-rated effects outside the current Condition schema. Until the living rules document provides a reconciled table, 0.6.0 clearly labels generated descriptions as provisional and applies a generic schema-valid fallback: Minor applies Pain, Major applies location-aware Trauma 2, and Severe applies location-aware Trauma 3 plus Bleed. This is unresolved content, not a silent rewrite of the rulebook.
+
 ## Unresolved blockers
 
 - Encumbrance capacity is stated as both `(MB + RB) x 2` and `(MB + RB) x 3`.
@@ -56,5 +66,6 @@ Open question: confirm whether the document's alternate `95-00` wording exists i
 - Attack/Action/extra-turn stacking needs a formal timing rule.
 - Scores above 100 require explicit success, Critical, and Fumble behavior.
 - Exact Armor stacking limitations remain unresolved; the current additive profile is provisional.
-- Whether multiple Weapons may remain equipped simultaneously remains unresolved; 0.5.0 surfaces ambiguity.
+- Whether multiple Weapons may remain equipped simultaneously remains unresolved; 0.6.0 requires an explicit selection when more than one is equipped.
 - The full repair workflow and failed-repair destruction remain unresolved.
+- Specific Injury prose and non-rated legacy effects still require line-by-line reconciliation with the living rules document.

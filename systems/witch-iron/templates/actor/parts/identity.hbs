@@ -1,0 +1,42 @@
+<div class="wi-identity-part">
+<header class="wi-sheet-header wi-sheet-identity">
+  <img src="{{actor.img}}" alt="{{actor.name}}" data-edit="img">
+  <div class="wi-identity-fields">
+    <input class="wi-name" name="name" type="text" value="{{actor.name}}" aria-label="Actor name" {{#unless editable}}disabled{{/unless}}>
+    {{#if isDescendant}}
+      <div class="wi-compact-fields">
+        <label>Tier <input name="system.tier" type="number" min="0" value="{{system.tier}}" {{#unless editable}}disabled{{/unless}}></label>
+        <label>XP <input name="system.xp" type="number" min="0" value="{{system.xp}}" {{#unless editable}}disabled{{/unless}}></label>
+        <label>Age <input name="system.age.years" type="number" min="0" value="{{system.age.years}}" {{#unless editable}}disabled{{/unless}}></label>
+        <label>Seasons <input name="system.age.seasons" type="number" min="0" max="3" value="{{system.age.seasons}}" {{#unless editable}}disabled{{/unless}}></label>
+      </div>
+    {{else}}
+      <label class="wi-hd-field">Hit Dice <input name="system.hd" type="number" min="1" value="{{system.hd}}" {{#unless editable}}disabled{{/unless}}></label>
+    {{/if}}
+  </div>
+</header>
+{{#if editable}}
+  <section class="wi-quick-combat" data-attack-controls aria-label="Quick combat action">
+    <div class="wi-quick-combat-copy">
+      <strong>Attack a Target</strong>
+      <small>Target exactly one token on the scene, then begin the Quarrel.</small>
+    </div>
+    <label>Check
+      <select data-attack-stat>{{#each attackStats}}<option value="{{id}}">{{label}}</option>{{/each}}</select>
+    </label>
+    <label>Attack
+      <select data-attack-mode><option value="melee">Melee</option><option value="ranged">Ranged</option></select>
+    </label>
+    <label>Maneuver
+      <select data-attack-maneuver>{{#each attackManeuvers}}<option value="{{id}}">{{label}}</option>{{/each}}</select>
+    </label>
+    <label data-called-shot-field hidden>Exact Location
+      <select data-called-shot-location>{{#each calledShotOptions}}<option value="{{value}}">{{label}}</option>{{/each}}</select>
+    </label>
+    <label>Weapon
+      <select data-attack-weapon><option value="">Automatic / Unarmed</option>{{#each equipment.equippedWeapons}}<option value="{{itemId}}">{{name}} · Damage {{effectiveDamage}}</option>{{/each}}</select>
+    </label>
+    <button type="button" class="wi-primary-action" data-action="startAttack"><i class="fa-solid fa-crosshairs" aria-hidden="true"></i> Attack Target</button>
+  </section>
+{{/if}}
+</div>

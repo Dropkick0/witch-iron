@@ -8,6 +8,7 @@ test("system initializes against the Foundry V14 surface and sheet actions use t
   const chats: Record<string, unknown>[] = [];
   const errors: string[] = [];
   const actorUpdates: Record<string, unknown>[] = [];
+  let applicationRenders = 0;
 
   class MockActorSheetV2 {
     actor: any;
@@ -27,6 +28,11 @@ test("system initializes against the Foundry V14 surface and sheet actions use t
     constructor(options: { item: any }) { this.item = options.item; }
     async _prepareContext() { return {}; }
     _processFormData(_event: unknown, _form: unknown, formData: any) { return formData.object ?? {}; }
+  }
+
+  class MockApplicationV2 {
+    async render() { applicationRenders += 1; }
+    async close() {}
   }
 
   class MockTypeDataModel {
@@ -55,9 +61,13 @@ test("system initializes against the Foundry V14 surface and sheet actions use t
   Object.assign(globalThis, {
     Hooks: {
       once(name: string, callback: (...args: unknown[]) => unknown) { hooks.set(name, callback); },
+      on(name: string, callback: (...args: unknown[]) => unknown) { hooks.set(name, callback); },
       callAll() {},
     },
     game: {
+      user: { id: "gm", isGM: true, active: true, targets: new Set() },
+      users: Object.assign([{ id: "gm", isGM: true, active: true, targets: new Set() }], { get(id: string) { return this.find((user: any) => user.id === id); } }),
+      socket: { on() {}, emit() {} },
       settings: {
         register() {},
         get() { return 3; },
@@ -76,7 +86,7 @@ test("system initializes against the Foundry V14 surface and sheet actions use t
         StringField: MockField,
       } },
       applications: {
-        api: { HandlebarsApplicationMixin: (Base: unknown) => Base },
+        api: { ApplicationV2: MockApplicationV2, HandlebarsApplicationMixin: (Base: unknown) => Base },
         sheets: { ActorSheetV2: MockActorSheetV2, ItemSheetV2: MockItemSheetV2 },
       },
       documents: { collections: { Actors: {
@@ -103,6 +113,8 @@ test("system initializes against the Foundry V14 surface and sheet actions use t
   await hooks.get("init")?.();
 
   assert.ok((globalThis as any).game.witchIron.api);
+  assert.equal((globalThis as any).game.witchIron.api.version, "0.6.0");
+  assert.equal(typeof (globalThis as any).game.witchIron.api.combat.workflowForMessage, "function");
   assert.equal((globalThis as any).game.witchIron.api.combat.overwhelmModifier(3, 1), 40);
   assert.equal((globalThis as any).game.witchIron.api.combat.sizeModifier("gigantic"), 10);
   const publicProfile = await (globalThis as any).game.witchIron.api.combat.profileForActor(actor.uuid);
@@ -125,6 +137,11 @@ test("system initializes against the Foundry V14 surface and sheet actions use t
   }), /uncovered/);
 
   const DescendantSheet = sheets[0]?.sheet;
+  assert.deepEqual(DescendantSheet.TABS.sheet.tabs.map((tab: any) => tab.id), ["overview", "equipment"]);
+  assert.equal(DescendantSheet.TABS.sheet.initial, "overview");
+  assert.equal(DescendantSheet.PARTS.tabs.template, "templates/generic/tab-navigation.hbs");
+  assert.deepEqual(DescendantSheet.PARTS.overview.scrollable, [""]);
+  assert.deepEqual(DescendantSheet.PARTS.equipment.scrollable, [""]);
   const sheet = new DescendantSheet({ actor });
   const action = DescendantSheet.DEFAULT_OPTIONS.actions.rollStat;
   await action.call(
@@ -133,7 +150,8 @@ test("system initializes against the Foundry V14 surface and sheet actions use t
     { dataset: { statId: "muscle", label: "Muscle" } },
   );
 
-  assert.equal(chats.length, 1);
+  assert.equal(chats.length, 0);
+  assert.equal(applicationRenders, 1);
   assert.equal(errors.length, 0);
 
   await DescendantSheet.DEFAULT_OPTIONS.actions.applyCondition.call(

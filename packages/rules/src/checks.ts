@@ -23,12 +23,17 @@ export function resolveCheck(
   const originalRoll = request.roll ?? rollD100(random);
   assertD100(originalRoll);
 
-  const roll = request.reverse ? reverseD100(originalRoll) : originalRoll;
+  const reversedRoll = request.reverse ? reverseD100(originalRoll) : originalRoll;
+  const luckModifier = request.luckModifier ?? 0;
+  if (!Number.isInteger(luckModifier)) throw new RangeError(`Luck modifier must be an integer; received ${luckModifier}`);
+  const roll = Math.min(100, Math.max(1, reversedRoll + luckModifier));
   const modifiedTarget = request.target + (request.difficultyModifier ?? 0);
   const succeeded = roll <= modifiedTarget;
   const double = roll !== 100 && Math.floor(roll / 10) === roll % 10;
-  const critical = succeeded && (roll <= 5 || double);
-  const fumble = !succeeded && (roll >= 96 || double);
+  // Spending Luck suppresses only the special Doubles result. Numeric critical
+  // and fumble bands still use the final, post-Reverse/post-Luck roll.
+  const critical = succeeded && (roll <= 5 || (double && luckModifier === 0));
+  const fumble = !succeeded && (roll >= 96 || (double && luckModifier === 0));
   const rollTens = roll === 100 ? 10 : Math.floor(roll / 10);
   const targetTens = Math.floor(modifiedTarget / 10);
 
@@ -43,7 +48,8 @@ export function resolveCheck(
     roll,
     reversed: Boolean(request.reverse),
     naturalHits,
-    hits: naturalHits + (request.hitModifier ?? 0),
+    // +Hits (including Skills) benefit successful Checks only.
+    hits: naturalHits + (succeeded ? (request.hitModifier ?? 0) : 0),
     outcome: critical ? "critical" : fumble ? "fumble" : succeeded ? "success" : "failure",
   };
 }

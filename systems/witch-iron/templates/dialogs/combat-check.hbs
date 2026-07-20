@@ -1,0 +1,23 @@
+<section class="wi-check-dialog-content wi-sheet-content">
+  <h2 class="wi-black-bar">{{roleLabel}}</h2>
+  <header><strong>{{actorName}}</strong><span>Available Luck <b class="wi-number">{{availableLuck}}</b></span></header>
+  <p class="wi-check-dialog-help">Reverse is applied first. Luck then changes the rolled number at 1 Luck per point. Any Luck spent suppresses Doubles-based Critical Hits and Fumbles.</p>
+  <div class="wi-check-dialog-grid">
+    <label>Original Roll <input type="number" min="1" max="100" step="1" name="roll" value="{{roll}}"></label>
+    <label>Modified Target % <input type="number" min="0" step="1" name="modifiedTarget" value="{{modifiedTarget}}"></label>
+    <label>+Hits Bonus <input type="number" step="1" name="hitModifier" value="{{hitModifier}}"></label>
+    <label class="wi-check-dialog-reverse"><input type="checkbox" name="reverse" {{#if reverse}}checked{{/if}}> Reverse digits before Luck</label>
+  </div>
+  <section class="wi-luck-control" aria-label="Luck roll modifier">
+    <div><strong>Luck ± Roll</strong><output class="wi-number">{{luckDirection}}</output></div>
+    <div class="wi-luck-stepper"><button type="button" data-action="adjustLuck" data-delta="-1" {{#unless maximumLuck}}disabled{{/unless}} aria-label="Lower roll by one using Luck">−</button><input type="range" min="-{{maximumLuck}}" max="{{maximumLuck}}" step="1" name="luckModifier" value="{{luckModifier}}"><button type="button" data-action="adjustLuck" data-delta="1" {{#unless maximumLuck}}disabled{{/unless}} aria-label="Raise roll by one using Luck">+</button></div>
+    <small>{{luckSpent}} Luck committed from a maximum of {{maximumLuck}} for this Check.</small>
+  </section>
+  <section class="wi-check-dialog-preview" aria-live="polite">
+    <span>Final Roll <b class="wi-number">{{previewRoll}}</b></span><span>{{previewOutcome}}</span>
+    <span>Natural Hits <b class="wi-number">{{previewNaturalHits}}</b></span><span>Total Hits <b class="wi-number">{{previewTotalHits}}</b></span>
+    {{#if doublesSuppressed}}<small>Luck spent: Doubles do not cause a Critical Hit or Fumble.</small>{{/if}}
+    <small>+Hits applies only when the Check succeeds.</small>
+  </section>
+  <footer class="{{#if resettable}}has-reset{{/if}}"><button type="button" class="wi-secondary-action" data-action="closeDialog">Cancel</button>{{#if resettable}}<button type="button" class="wi-secondary-action" data-action="resetCheck"><i class="fa-solid fa-arrow-rotate-left" aria-hidden="true"></i> Reset Original</button>{{/if}}<button type="button" class="wi-secondary-action" data-action="rerollCheck"><i class="fa-solid fa-dice-d100" aria-hidden="true"></i> Reroll</button><button type="button" class="wi-primary-action" data-action="applyCheck">{{#if applying}}Applying…{{else}}Apply Check{{/if}}</button></footer>
+</section>

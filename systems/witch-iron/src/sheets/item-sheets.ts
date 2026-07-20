@@ -110,6 +110,12 @@ export class InjurySheet extends WitchIronItemSheet {
       ...await super._prepareContext(options),
       locations: HIT_LOCATIONS.map((id) => ({ id, label: label(id) })),
       severities: ["deflected", "minor", "major", "severe"].map((id) => ({ id, label: label(id) })),
+      treatments: [
+        { id: "none", label: "None" },
+        { id: "medical-aid", label: "Medical Aid" },
+        { id: "surgery", label: "Surgery" },
+        { id: "chirurgy", label: "Surgery (Legacy)" },
+      ],
     };
   }
 }

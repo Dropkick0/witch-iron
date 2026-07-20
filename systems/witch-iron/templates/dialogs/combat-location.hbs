@@ -1,0 +1,25 @@
+<section class="wi-location-dialog-content wi-sheet-content">
+  <h2 class="wi-black-bar wi-location-dialog-phase">{{phaseLabel}}</h2>
+  <header class="wi-location-dialog-actor">
+    <img src="{{actorImg}}" alt="Portrait of {{actorName}}">
+    <div><span class="wi-location-role">{{actorRole}}</span><strong>{{actorName}}</strong></div>
+  </header>
+  <p class="wi-location-dialog-instructions">{{instructions}}</p>
+  <section class="wi-location-ledger" aria-live="polite">
+    {{#if adjustment}}
+      <span><small>Available Hits</small><strong class="wi-number">{{hitsAvailable}}</strong></span>
+      <span><small>Cost / Step</small><strong class="wi-number">2</strong></span>
+      <span><small>Spent</small><strong class="wi-number">{{hitsSpent}}</strong></span>
+      <span><small>Remaining</small><strong class="wi-number">{{hitsRemaining}}</strong></span>
+      <p><small>Path</small><strong>{{pathLabel}}</strong></p>
+    {{else}}
+      <p><strong>{{selectionSummary}}</strong></p>
+    {{/if}}
+  </section>
+  {{> "systems/witch-iron/templates/shared/anatomy-body.hbs" body}}
+  <footer class="wi-location-dialog-actions{{#if adjustment}} is-two{{/if}}">
+    {{#unless adjustment}}<button type="button" data-action="randomLocation"><i class="fa-solid fa-dice" aria-hidden="true"></i> Random Location</button>{{/unless}}
+    <button type="button" class="wi-secondary-action" data-action="closeDialog">Cancel</button>
+    <button type="button" class="wi-primary-action" data-action="confirmLocation" {{#unless canConfirm}}disabled title="Select a Hit Location before confirming."{{/unless}}>{{#if confirming}}Confirming…{{else}}{{confirmLabel}}{{/if}}</button>
+  </footer>
+</section>

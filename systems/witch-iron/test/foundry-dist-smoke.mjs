@@ -4,6 +4,7 @@ const hooks = new Map();
 const sheets = [];
 const itemSheets = [];
 const chats = [];
+let applicationRenders = 0;
 
 class MockActorSheetV2 {
   constructor({ actor }) {
@@ -17,6 +18,11 @@ class MockItemSheetV2 {
   constructor({ item }) { this.item = item; this.isEditable = true; }
   async _prepareContext() { return {}; }
   _processFormData(_event, _form, formData) { return formData.object ?? {}; }
+}
+
+class MockApplicationV2 {
+  async render() { applicationRenders += 1; }
+  async close() {}
 }
 
 class MockTypeDataModel {
@@ -41,9 +47,15 @@ const actor = {
 Object.assign(globalThis, {
   Hooks: {
     once(name, callback) { hooks.set(name, callback); },
+    on(name, callback) { hooks.set(name, callback); },
     callAll() {},
   },
-  game: { settings: { register() {}, get() { return 3; } } },
+  game: {
+    user: { id: "gm", isGM: true, active: true, targets: new Set() },
+    users: Object.assign([{ id: "gm", isGM: true, active: true, targets: new Set() }], { get(id) { return this.find((user) => user.id === id); } }),
+    socket: { on() {}, emit() {} },
+    settings: { register() {}, get() { return 3; } },
+  },
   CONFIG: { Actor: { dataModels: {} }, Item: { dataModels: {} } },
   foundry: {
     abstract: { TypeDataModel: MockTypeDataModel },
@@ -57,7 +69,7 @@ Object.assign(globalThis, {
       StringField: MockField,
     } },
     applications: {
-      api: { HandlebarsApplicationMixin: (Base) => Base },
+      api: { ApplicationV2: MockApplicationV2, HandlebarsApplicationMixin: (Base) => Base },
       sheets: { ActorSheetV2: MockActorSheetV2, ItemSheetV2: MockItemSheetV2 },
     },
     documents: { collections: { Actors: {
@@ -79,7 +91,10 @@ Object.assign(globalThis, {
 await import(`../dist/scripts/witch-iron.js?smoke=${Date.now()}`);
 await hooks.get("init")?.();
 
-assert.equal(game.witchIron.api.version, "0.5.0");
+assert.equal(game.witchIron.api.version, "0.6.0");
+assert.equal(typeof game.witchIron.api.combat.workflowForMessage, "function");
+assert.equal(typeof game.witchIron.api.combat.legalActionsForWorkflow, "function");
+assert.equal(typeof game.witchIron.api.combat.resolveDamagePreview, "function");
 assert.equal(game.witchIron.api.combat.resolveMobDamage({ bodies: 21, netDamage: 10 }).remainingBodies, 19);
 assert.equal(game.witchIron.api.combat.sizeModifier("gigantic"), 10);
 assert.deepEqual(Object.keys(CONFIG.Actor.dataModels), ["descendant", "npc"]);
@@ -95,7 +110,8 @@ await DescendantSheet.DEFAULT_OPTIONS.actions.rollStat.call(
   { preventDefault() {} },
   { dataset: { statId: "muscle", label: "Muscle" } },
 );
-assert.equal(chats.length, 1);
+assert.equal(chats.length, 0);
+assert.equal(applicationRenders, 1);
 assert.deepEqual((await sheet._prepareContext({})).equipment.weapons, []);
 
 console.log("Foundry V14 bundle smoke test passed.");

@@ -36,8 +36,16 @@ export function buildActorCombatProfile(
   const equippedWeapons = weapons.filter((weapon) => weapon.equipped);
   const selection = selectEquippedWeapon(equippedWeapons, selectedWeaponItemId);
   const aggregated = aggregateEquippedArmor(armor);
-  const baseSoak = nonNegativeNumber(actor.system.stats?.soak ?? 0);
-  const legacyArmorValue = nonNegativeNumber(actor.system.stats?.armorValue ?? 0);
+  const actorType = actor.type ?? (actor.system.abilities ? "descendant" : "npc");
+  const descendant = actorType === "descendant";
+  const baseDamage = descendant
+    ? nonNegativeNumber(actor.system.abilities?.muscle?.bonus ?? 0)
+    : nonNegativeNumber(actor.system.stats?.damage ?? 0);
+  const baseSoak = descendant
+    ? nonNegativeNumber(actor.system.abilities?.robustness?.bonus ?? 0)
+    : nonNegativeNumber(actor.system.stats?.soak ?? 0);
+  const legacyArmorValue = descendant ? 0 : nonNegativeNumber(actor.system.stats?.armorValue ?? 0);
+  const legacyWeaponDamageFallback = descendant ? 0 : nonNegativeNumber(actor.system.stats?.weaponDamage ?? 0);
   const armorValueByLocation = locationNumbers((location) =>
     aggregated.armorValueByLocation[location] + legacyArmorValue
   );
@@ -49,6 +57,10 @@ export function buildActorCombatProfile(
 
   const result: ActorCombatProfile = {
     actorUuid: actor.uuid,
+    actorName: actor.name,
+    actorType,
+    baseDamage,
+    legacyWeaponDamageFallback,
     weapons,
     equippedWeapons,
     ambiguousWeaponItemIds: selection.ambiguousItemIds,

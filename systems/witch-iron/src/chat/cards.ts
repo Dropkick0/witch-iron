@@ -16,12 +16,15 @@ export async function postCheckCard(
         <dt>Hits</dt><dd>${signed(result.hits)}</dd>
         <dt>Outcome</dt><dd>${outcome}</dd>
       </dl>
+      ${result.setup ? `<details class="wi-check-modifiers"><summary>Modifiers</summary><p>Base ${result.setup.baseTarget}% → Final ${result.setup.finalTarget}% · ${signed(result.setup.hitsDelta)} Hits</p><ul>${result.setup.selectedModifiers.map((option) => `<li>${foundry.utils.escapeHTML(option.label)}: ${signed(option.targetDelta)}% · ${signed(option.hitsDelta)} Hits</li>`).join("") || "<li>No numeric modifiers</li>"}${result.setup.selectedManeuverId ? `<li>Maneuver: ${foundry.utils.escapeHTML(result.setup.selectedManeuverId)}</li>` : ""}</ul></details>` : ""}
     </article>`;
 
   await ChatMessage.create({
     speaker: ChatMessage.getSpeaker(actor ? { actor } : {}),
     content,
-    flags: { "witch-iron": { type: "check", result } },
+    // Foundry normalizes creation data in place. Check Builder snapshots are
+    // intentionally frozen, so hand the document layer a mutable transport copy.
+    flags: { "witch-iron": { type: "check", result: structuredClone(result) } },
   });
 }
 

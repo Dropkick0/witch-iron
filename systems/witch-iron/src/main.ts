@@ -2,6 +2,9 @@ import { createSystemApi } from "./api.ts";
 import { registerDataModels } from "./data-models/register.ts";
 import { registerActorSheets } from "./sheets/actor-sheets.ts";
 import { registerItemSheets } from "./sheets/item-sheets.ts";
+import { registerSystemSocket } from "./socket.ts";
+import { registerCombatCardActions } from "./chat/combat-actions.ts";
+import { registerCombatHud, scheduleCombatHudRefresh } from "./hud/combat-hud.ts";
 
 Hooks.once("init", () => {
   game.settings.register("witch-iron", "encumbranceMultiplier", {
@@ -13,9 +16,28 @@ Hooks.once("init", () => {
     choices: { 2: "x2", 3: "x3" },
     default: 3,
   });
+  game.settings.register("witch-iron", "combatHudVisible", {
+    name: "Show Combat Readiness HUD",
+    hint: "Show the Witch Iron combat summary in the lower-left canvas area.",
+    scope: "client", config: true, type: Boolean, default: true,
+    onChange: scheduleCombatHudRefresh,
+  });
+  game.settings.register("witch-iron", "combatHudScale", {
+    name: "Combat HUD Scale",
+    hint: "Use the compact layout on smaller displays or dense scenes.",
+    scope: "client", config: true, type: String,
+    choices: { normal: "Normal", compact: "Compact" }, default: "normal",
+    onChange: scheduleCombatHudRefresh,
+  });
+  for (const [key, type, defaultValue] of [
+    ["combatHudPosition", String, ""], ["combatHudSize", String, ""], ["combatHudMinimized", Boolean, false], ["combatHudPinnedActor", String, ""],
+  ] as const) game.settings.register("witch-iron", key, { name: key, scope: "client", config: false, type, default: defaultValue, onChange: scheduleCombatHudRefresh });
   registerDataModels();
   registerActorSheets();
   registerItemSheets();
+  registerSystemSocket();
+  registerCombatCardActions();
+  registerCombatHud();
   const api = createSystemApi();
 
   game.witchIron = Object.freeze({ api });

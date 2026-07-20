@@ -18,6 +18,6 @@ await build({
   target: "es2022",
 });
 
-for (const path of ["system.json", "styles", "lang", "templates"]) {
+for (const path of ["system.json", "styles", "fonts", "lang", "templates"]) {
   await cp(resolve(root, path), resolve(out, path), { recursive: true });
 }

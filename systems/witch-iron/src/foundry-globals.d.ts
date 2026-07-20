@@ -1,5 +1,6 @@
 declare const Hooks: {
   once(event: string, callback: (...args: unknown[]) => unknown): void;
+  on(event: string, callback: (...args: any[]) => unknown): void;
   callAll(event: string, ...args: unknown[]): void;
 };
 
@@ -8,8 +9,15 @@ declare const game: {
   settings: {
     register(namespace: string, key: string, data: Record<string, unknown>): void;
     get(namespace: string, key: string): unknown;
+    set(namespace: string, key: string, value: unknown): Promise<unknown>;
   };
+  user: FoundryUser;
+  users: Iterable<FoundryUser> & { get(id: string): FoundryUser | undefined };
+  messages?: Iterable<FoundryChatMessageDocument>;
+  socket: { on(channel: string, callback: (payload: any) => void): void; emit(channel: string, payload: any): void };
 };
+
+interface FoundryUser { id: string; isGM: boolean; active: boolean; character?: FoundryActorDocument | null; targets: Set<{ actor?: FoundryActorDocument }> }
 
 declare const CONFIG: {
   Actor: {
@@ -39,6 +47,10 @@ declare const foundry: {
   };
   applications: {
     api: {
+      ApplicationV2: new (...args: any[]) => {
+        render(force?: boolean): Promise<unknown>;
+        close(): Promise<unknown>;
+      };
       HandlebarsApplicationMixin<T extends new (...args: any[]) => any>(base: T): T;
     };
     sheets: {
@@ -46,6 +58,7 @@ declare const foundry: {
         actor: FoundryActorDocument;
         isEditable: boolean;
         _prepareContext(options: Record<string, unknown>): Promise<Record<string, unknown>>;
+        _preparePartContext(partId: string, context: Record<string, any>, options: Record<string, unknown>): Promise<Record<string, any>>;
       };
       ItemSheetV2: new (...args: any[]) => {
         item: FoundryItemDocument;
@@ -74,6 +87,8 @@ interface FoundryActorDocument {
   documentName: "Actor";
   uuid: string;
   name: string;
+  img?: string;
+  type?: string;
   isOwner: boolean;
   items: {
     get(id: string): FoundryItemDocument | undefined;
@@ -82,11 +97,15 @@ interface FoundryActorDocument {
   system: {
     abilities?: Partial<Record<import("@witch-iron/contracts").AbilityId, { value: number; bonus: number }>>;
     stats?: { score?: number; [key: string]: unknown };
+    luck?: { value: number; max: number };
     conditions?: import("@witch-iron/contracts").RatedCondition[];
     [key: string]: unknown;
   };
   update(changes: Record<string, unknown>): Promise<unknown>;
+  sheet: { render(force?: boolean): unknown };
   createEmbeddedDocuments(type: "Item", data: Record<string, unknown>[]): Promise<FoundryItemDocument[]>;
+  deleteEmbeddedDocuments?(type: "Item", ids: string[]): Promise<unknown>;
+  testUserPermission?(user: string | FoundryUser, level: "OWNER"): boolean;
 }
 
 interface FoundryItemDocument {
@@ -102,7 +121,14 @@ interface FoundryItemDocument {
   update(changes: Record<string, unknown>): Promise<unknown>;
 }
 
-declare function fromUuid(uuid: string): Promise<FoundryActorDocument | FoundryItemDocument | null>;
+interface FoundryChatMessageDocument {
+  documentName: "ChatMessage";
+  uuid: string;
+  flags: { witchIron?: { combatWorkflow?: import("@witch-iron/contracts").CombatWorkflowRecord } };
+  update(changes: Record<string, unknown>): Promise<unknown>;
+}
+
+declare function fromUuid(uuid: string): Promise<FoundryActorDocument | FoundryItemDocument | FoundryChatMessageDocument | null>;
 
 declare const Item: {
   create(data: Record<string, unknown>, options?: { parent?: FoundryActorDocument }): Promise<FoundryItemDocument>;
@@ -110,10 +136,15 @@ declare const Item: {
 
 declare const ChatMessage: {
   getSpeaker(data?: Record<string, unknown>): Record<string, unknown>;
-  create(data: Record<string, unknown>): Promise<unknown>;
+  create(data: Record<string, unknown>): Promise<FoundryChatMessageDocument>;
+};
+
+declare const canvas: {
+  tokens: { controlled: Array<{ actor?: FoundryActorDocument }>; placeables: Array<{ actor?: FoundryActorDocument; isTargeted?: boolean }> };
 };
 
 declare const ui: {
+  chat?: { render(options?: { force?: boolean }): Promise<unknown> | unknown };
   notifications: {
     error(message: string): void;
   };

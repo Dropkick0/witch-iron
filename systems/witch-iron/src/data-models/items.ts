@@ -129,6 +129,11 @@ export class InjuryDataModel extends foundry.abstract.TypeDataModel {
   declare appliedConditions: RatedCondition[];
   declare treatmentType: string;
   declare treatmentDifficulty: number;
+  declare treatmentProcedure: string;
+  declare failedTreatment: string;
+  declare afterCare: string;
+  declare afterCareDifficulty: number;
+  declare failedAfterCare: string;
   declare stabilized: boolean;
   declare treated: boolean;
 
@@ -150,6 +155,11 @@ export class InjuryDataModel extends foundry.abstract.TypeDataModel {
       appliedConditions: new ArrayField(ratedConditionField(), { initial: [] }),
       treatmentType: new StringField({ required: true, nullable: false, initial: "" }),
       treatmentDifficulty: new NumberField({ required: true, nullable: false, integer: true, min: 0, initial: 0 }),
+      treatmentProcedure: new StringField({ required: true, nullable: false, initial: "" }),
+      failedTreatment: new StringField({ required: true, nullable: false, initial: "" }),
+      afterCare: new StringField({ required: true, nullable: false, initial: "" }),
+      afterCareDifficulty: new NumberField({ required: true, nullable: false, integer: true, min: 0, initial: 0 }),
+      failedAfterCare: new StringField({ required: true, nullable: false, initial: "" }),
       stabilized: new BooleanField({ required: true, nullable: false, initial: false }),
       treated: new BooleanField({ required: true, nullable: false, initial: false }),
     };

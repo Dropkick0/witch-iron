@@ -18,11 +18,13 @@ npm run build
 npm run smoke
 ```
 
-The 0.5.0 automated baseline is 45 passing tests: 31 rules tests and 14 Foundry-system tests, followed by both production builds and the built-bundle V14 smoke harness.
+The certified 0.5.0 baseline is 45 passing tests. Version 0.6.0 adds rules, system, socket, AI-boundary, and transaction regression coverage, followed by both production builds and the built-bundle V14 smoke harness.
 
 The system includes Foundry V14 `ActorSheetV2` sheets for Descendants and NPCs plus `ItemSheetV2` sheets for embedded Weapons, Armor, and Injuries. Ability/Score rolls, Conditions, equipment state, Wear, and Injury creation use the versioned command API exposed to the optional AI GM. The smoke command loads the built system bundle against a minimal V14-compatible runtime harness; it does not replace an in-Foundry test.
 
-Version 0.5.0 adds the persistent combat-data foundation: deterministic durability rules, migration-versioned Weapon/Armor/Injury data, equipment displays, validated mutation commands, and a canonical read-only Actor combat profile. Interactive combat resolution remains planned for 0.6.0. See [`docs/legacy-combat-review.md`](docs/legacy-combat-review.md) for the comparison with the earlier implementation.
+Version 0.6.0 adds a revision-checked, permission-aware one-on-one combat workflow persisted on ChatMessage flags. It carries Actor-backed Checks through Quarrel, defender-first Hit Location selection, attacker adjustment, two-sided Battle Wear commitment, and an idempotent GM resolution transaction that persists Wear, Injury, and Conditions exactly once. See [`docs/legacy-combat-review.md`](docs/legacy-combat-review.md) for the comparison with the earlier implementation.
+
+The interactive card uses local-only anatomical drafts before confirmation, and the system-owned lower-left Combat Readiness HUD presents the selected Actor's Damage, Weapon Wear, per-location Soak/AV/Armor Wear/Trauma, Conditions, and Injuries. The HUD is read-only and all persistent combat actions continue through `game.witchIron.api.commands.execute`.
 
 ## Source data and derived combat data
 
@@ -32,6 +34,8 @@ Read a profile without mutating documents:
 
 ```js
 await game.witchIron.api.combat.profileForActor(actor.uuid, selectedWeaponItemId)
+await game.witchIron.api.combat.workflowForMessage(message.uuid)
+await game.witchIron.api.combat.legalActionsForWorkflow(message.uuid)
 ```
 
 See [`docs/architecture.md`](docs/architecture.md) for boundaries and [`docs/rules-decisions.md`](docs/rules-decisions.md) for provisional interpretations that must be reconciled with the living rules document.
