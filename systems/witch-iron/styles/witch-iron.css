@@ -1,17 +1,53 @@
+@font-face {
+  font-family: "WI IM FELL English";
+  src: url("../fonts/IMFellEnglish-Regular.ttf") format("truetype");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "WI IM FELL English";
+  src: url("../fonts/IMFellEnglish-Italic.ttf") format("truetype");
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "WI IM FELL English SC";
+  src: url("../fonts/IMFellEnglishSC-Regular.ttf") format("truetype");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "WI EB Garamond";
+  src: url("../fonts/EBGaramond-Variable.ttf") format("truetype");
+  font-style: normal;
+  font-weight: 400 800;
+  font-display: swap;
+}
+
 :root {
   --wi-iron: #24282b;
-  --wi-blood: #7b1e22;
+  --wi-blood: #741d21;
   --wi-bone: #d7ccb6;
+  --wi-parchment: #e8dcc5;
+  --wi-black: #11100e;
 }
 
 .witch-iron {
   color: var(--wi-iron);
+  font-family: "WI IM FELL English", Georgia, serif;
 }
 
 .witch-iron.chat-card {
-  border-left: 4px solid var(--wi-blood);
-  padding: 0.5rem 0.75rem;
-  background: color-mix(in srgb, var(--wi-bone) 35%, transparent);
+  border: 1px solid var(--wi-black);
+  border-left: 3px solid var(--wi-blood);
+  padding: 0.55rem;
+  background: var(--wi-parchment);
 }
 
 .witch-iron.chat-card header {
@@ -35,6 +71,38 @@
   font-weight: 700;
 }
 
+.witch-iron h1,
+.witch-iron h2,
+.witch-iron h3,
+.witch-iron h4,
+.witch-iron button,
+.witch-iron label,
+.witch-iron dt,
+.witch-iron summary {
+  font-family: "WI IM FELL English SC", Georgia, serif;
+}
+
+.witch-iron .wi-number {
+  font-family: "WI EB Garamond", Georgia, serif;
+  font-weight: 700;
+}
+
+.witch-iron :is(button, input, select, summary):focus-visible {
+  outline: 2px solid var(--wi-blood);
+  outline-offset: 2px;
+}
+
+.witch-iron .wi-black-bar {
+  margin: 0;
+  padding: 0.28rem 0.5rem;
+  color: #f4ead7;
+  background: var(--wi-black);
+  font-size: 0.92rem;
+  font-weight: 400;
+  letter-spacing: 0.045em;
+  text-transform: uppercase;
+}
+
 .witch-iron .wi-quarrel-sides {
   display: flex;
   justify-content: space-between;
@@ -55,10 +123,102 @@
 .witch-iron.item-sheet .window-content {
   display: flex;
   flex-direction: column;
-  gap: 0.75rem;
+  min-height: 0;
+  gap: 0.5rem;
   padding: 0.9rem;
-  background: linear-gradient(135deg, color-mix(in srgb, var(--wi-bone) 65%, white), #eee7da);
+  overflow: hidden;
+  background: var(--wi-parchment);
   container-type: inline-size;
+}
+
+.witch-iron.actor-sheet :is(input, select, textarea),
+.witch-iron.item-sheet :is(input, select, textarea) {
+  border: 1px solid color-mix(in srgb, var(--wi-black) 65%, transparent);
+  color: var(--wi-black);
+  background: #f7eedc;
+}
+
+.witch-iron.actor-sheet :is(button, select),
+.witch-iron.item-sheet :is(button, select) {
+  min-height: 32px;
+}
+
+.witch-iron.actor-sheet button,
+.witch-iron.item-sheet button {
+  border: 1px solid color-mix(in srgb, var(--wi-black) 55%, transparent);
+  color: var(--wi-black);
+  background: var(--wi-bone);
+}
+
+.witch-iron.actor-sheet button:hover,
+.witch-iron.item-sheet button:hover {
+  border-color: var(--wi-blood);
+  color: var(--wi-blood);
+}
+
+.witch-iron.actor-sheet .wi-name {
+  border-color: var(--wi-black);
+  color: #f4ead7;
+  background: var(--wi-iron);
+}
+
+.witch-iron.actor-sheet .wi-sheet-identity {
+  flex: 0 0 auto;
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid var(--wi-black);
+}
+
+.witch-iron.actor-sheet .wi-sheet-tabs {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 0;
+  margin: 0;
+  border: 1px solid var(--wi-black);
+  background: var(--wi-black);
+}
+
+.witch-iron.actor-sheet .wi-sheet-tabs a {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  min-height: 38px;
+  padding: 0.35rem 0.65rem;
+  color: #f4ead7;
+  font-family: "WI IM FELL English SC", Georgia, serif;
+  text-align: center;
+}
+
+.witch-iron.actor-sheet .wi-sheet-tabs a + a {
+  border-left: 1px solid #f4ead7;
+}
+
+.witch-iron.actor-sheet .wi-sheet-tabs a.active {
+  color: #fff7e8;
+  background: var(--wi-blood);
+  text-shadow: none;
+}
+
+.witch-iron.actor-sheet .wi-sheet-tab {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding-right: 0.3rem;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
+.witch-iron.actor-sheet .wi-sheet-tab:not(.active) {
+  display: none;
+}
+
+.witch-iron.actor-sheet .wi-sheet-content.wi-sheet-tab.active {
+  display: flex;
+}
+
+.witch-iron.actor-sheet .wi-equipment.wi-sheet-tab.active {
+  display: block;
 }
 
 .wi-sheet-content {
@@ -86,6 +246,11 @@
   margin-bottom: 0.6rem;
   font-size: 1.7rem;
   font-weight: 700;
+}
+
+.wi-identity-fields,
+.wi-hd-field {
+  min-width: 0;
 }
 
 .wi-panel {
@@ -276,4 +441,215 @@
   .wi-armor-location {
     grid-template-columns: 1fr 1fr;
   }
+
+}
+
+.wi-attack-controls,
+.witch-iron.combat-workflow-card .wi-combat-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: end;
+  padding: 0.65rem;
+  margin-bottom: 0.75rem;
+  border: 1px solid var(--color-border-light-primary, #777);
+}
+
+.wi-attack-controls h2 { flex-basis: 100%; margin: 0; }
+.wi-quick-combat {
+  display: grid;
+  grid-template-columns: minmax(150px, 1.1fr) minmax(105px, 0.65fr) minmax(155px, 1fr) auto;
+  gap: 0.5rem;
+  align-items: end;
+  margin: 0 0.75rem 0.55rem;
+  padding: 0.45rem 0.55rem;
+  border: 1px solid var(--wi-black);
+  background: color-mix(in srgb, var(--wi-parchment) 78%, white);
+}
+.wi-quick-combat-copy { display: grid; align-self: center; line-height: 1.1; }
+.wi-quick-combat-copy strong { color: var(--wi-blood); font-family: "WI Cinzel Decorative", Georgia, serif; }
+.wi-quick-combat label { display: grid; gap: 0.1rem; font-size: 0.75rem; font-weight: 700; }
+.wi-quick-combat button { min-height: 38px; white-space: nowrap; }
+.witch-iron.actor-sheet .wi-attack-controls [data-action="startAttack"] {
+  color: #fff7e8;
+  background: var(--wi-blood);
+}
+.witch-iron.combat-workflow-card header { display: flex; justify-content: space-between; gap: 0.5rem; }
+.witch-iron.combat-workflow-card .wi-combat-status { font-variant: small-caps; }
+.witch-iron.combat-workflow-card .wi-combat-summary {
+  display: grid;
+  grid-template-columns: minmax(7rem, auto) 1fr;
+  gap: 0.25rem 0.65rem;
+}
+.witch-iron.combat-workflow-card .wi-combat-summary dt { font-weight: 700; }
+.witch-iron.combat-workflow-card { max-width: 100%; overflow-x: hidden; }
+.witch-iron.combat-workflow-card .wi-combat-phase { margin: -0.55rem -0.55rem 0.5rem; }
+.witch-iron.combat-workflow-card .wi-participant-summary { min-width: 0; overflow-wrap: anywhere; }
+.witch-iron.combat-workflow-card .wi-combat-keyline { display: grid; grid-template-columns: 1fr auto; gap: 0.25rem 0.65rem; margin: 0.4rem 0; padding: 0.35rem 0.45rem; border-block: 1px solid color-mix(in srgb, var(--wi-black) 55%, transparent); }
+.witch-iron.combat-workflow-card .wi-combat-keyline span { min-width: 0; overflow-wrap: anywhere; }
+.witch-iron.combat-workflow-card .wi-combat-direction { grid-column: 1 / -1; display: flex; gap: 0.35rem; align-items: center; justify-content: center; }
+.witch-iron.combat-workflow-card .wi-combat-direction span { display: inline; }
+.witch-iron.combat-workflow-card .wi-combat-disclosure { margin-top: 0.5rem; }
+.witch-iron.combat-workflow-card .wi-combat-outcome { display: flex; align-items: baseline; justify-content: space-between; gap: 0.4rem; margin: 0.5rem 0; padding: 0.35rem 0.45rem; border: 1px solid var(--wi-black); }
+.witch-iron.combat-workflow-card .wi-combat-outcome strong { color: var(--wi-blood); font-size: 1.25rem; }
+
+.witch-iron.combat-workflow-card dd { min-width: 0; overflow-wrap: anywhere; }
+.witch-iron.combat-workflow-card :is(.wi-primary-action, .wi-secondary-action) { min-height: 36px; }
+.witch-iron.combat-workflow-card .wi-primary-action { color: #f8eddb; background: var(--wi-blood); }
+
+/* Combat cards keep the contest legible; anatomical decisions open in their own window. */
+.witch-iron.combat-workflow-card .wi-combat-header { display: block; }
+.witch-iron.combat-workflow-card .wi-combat-duel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 0.45rem;
+  align-items: center;
+  padding: 0.5rem 0.4rem;
+  border: 1px solid var(--wi-black);
+  background: color-mix(in srgb, var(--wi-parchment) 84%, white);
+}
+.witch-iron.combat-workflow-card .wi-combat-duelist { display: grid; min-width: 0; justify-items: center; gap: 0.1rem; text-align: center; }
+.witch-iron.combat-workflow-card .wi-combat-duelist img { width: 54px; height: 54px; border: 2px solid var(--wi-black); border-radius: 50%; object-fit: cover; }
+.witch-iron.combat-workflow-card .wi-combat-duelist strong,
+.witch-iron.combat-workflow-card .wi-combat-duelist small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.witch-iron.combat-workflow-card .wi-combat-role { color: var(--wi-blood); font-size: 0.7rem; font-weight: 700; letter-spacing: 0.07em; text-transform: uppercase; }
+.witch-iron.combat-workflow-card .wi-combat-roll { font-size: 0.76rem; }
+.witch-iron.combat-workflow-card .wi-combat-versus { color: var(--wi-blood); font-family: "WI Cinzel Decorative", Georgia, serif; font-size: 1.1rem; font-weight: 700; }
+.witch-iron.combat-workflow-card .wi-location-launcher { display: grid; gap: 0.4rem; margin-top: 0.55rem; padding: 0.55rem; border: 1px solid var(--wi-black); background: rgba(255, 255, 255, 0.28); }
+.witch-iron.combat-workflow-card .wi-location-launcher-copy { display: grid; gap: 0.1rem; }
+.witch-iron.combat-workflow-card .wi-location-launcher-copy p { margin: 0.2rem 0; }
+.witch-iron.combat-workflow-card .wi-location-hits { justify-self: start; padding: 0.15rem 0.35rem; border: 1px solid var(--wi-black); }
+.witch-iron.combat-workflow-card .wi-open-location { width: 100%; min-height: 44px; font-family: "WI Cinzel Decorative", Georgia, serif; }
+.witch-iron.combat-workflow-card .wi-battle-wear-controls { display: grid; grid-template-columns: 1fr 1fr; align-items: stretch; }
+.witch-iron.combat-workflow-card .wi-wear-choice { display: grid; align-content: start; gap: 0.35rem; min-width: 0; padding: 0.45rem; border: 1px solid var(--wi-black); background: rgba(255, 255, 255, 0.22); }
+.witch-iron.combat-workflow-card .wi-wear-choice h3 { margin: 0; color: var(--wi-blood); font-size: 0.78rem; }
+.witch-iron.combat-workflow-card .wi-battle-wear-controls > .wi-secondary-action { grid-column: 1 / -1; }
+.witch-iron.combat-workflow-card .wi-battle-wear-controls > .wi-durability-preview { grid-column: 1 / -1; margin: 0; }
+
+/* Shared legacy-inspired body outline used by the location dialog and readiness HUD. */
+.wi-body-map { position: relative; min-height: 318px; width: 100%; overflow: hidden; }
+.wi-body-silhouette { position: absolute; inset: 8px 50% auto auto; width: 194px; height: 305px; transform: translateX(50%); overflow: visible; }
+.wi-body-part { fill: color-mix(in srgb, var(--wi-blood) 82%, var(--wi-black)); stroke: color-mix(in srgb, var(--wi-blood) 78%, var(--wi-black)); stroke-width: 14; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.wi-body-part-head,
+.wi-body-part-torso { stroke-width: 3; }
+.wi-body-map.is-interactive .wi-body-part { cursor: pointer; transition: fill 100ms ease, stroke 100ms ease; }
+.wi-body-map.is-interactive .wi-body-part:hover { fill: var(--wi-black); stroke: var(--wi-black); }
+.wi-body-marker { position: absolute; z-index: 1; display: grid; width: min(27%, 122px); min-height: 56px; padding: 0.25rem 0.3rem; border: 1px solid var(--wi-black); color: var(--wi-black); background: rgba(241, 231, 211, 0.94); line-height: 1.02; text-align: left; }
+.witch-iron button.wi-body-marker { cursor: pointer; }
+.wi-body-marker-head { top: 4px; right: 1%; }
+.wi-body-marker-torso { top: 92px; right: 1%; }
+.wi-body-marker-leftArm { top: 86px; left: 1%; }
+.wi-body-marker-rightArm { top: 166px; right: 1%; }
+.wi-body-marker-leftLeg { bottom: 7px; left: 1%; }
+.wi-body-marker-rightLeg { right: 1%; bottom: 7px; }
+.wi-body-marker-name { color: var(--wi-blood); font-family: "WI Cinzel Decorative", Georgia, serif; font-weight: 700; }
+.wi-body-marker-defense,
+.wi-body-marker-damage,
+.wi-body-marker-wear { font-size: 0.69rem; }
+.wi-body-marker.is-legal:not(.is-current) { border: 3px double var(--wi-blood); }
+.wi-body-marker.is-origin { box-shadow: inset 0 0 0 2px var(--wi-iron); }
+.wi-body-marker.is-current { color: #fff7e8; background: var(--wi-blood); outline: 2px solid var(--wi-black); outline-offset: 2px; }
+.wi-body-marker.is-current .wi-body-marker-name { color: #fff7e8; }
+.wi-body-marker.is-origin .wi-body-marker-name::after { content: " · original"; font-family: "WI EB Garamond", Georgia, serif; font-size: 0.7rem; }
+.wi-body-marker.is-current .wi-body-marker-name::after { content: " · current"; }
+.wi-body-marker.is-origin.is-current .wi-body-marker-name::after { content: " · original/current"; }
+.wi-body-map.is-compact .wi-body-marker.is-origin .wi-body-marker-name::after { content: " · start"; }
+.wi-body-map.is-compact .wi-body-marker.is-current .wi-body-marker-name::after { content: " · now"; }
+.wi-body-map.is-compact .wi-body-marker.is-origin.is-current .wi-body-marker-name::after { content: " · start"; }
+.wi-body-marker:disabled:not(.is-current) { opacity: 0.42; cursor: not-allowed; }
+.wi-body-marker.is-current:disabled { opacity: 1; cursor: default; }
+
+.witch-iron-location-dialog .window-content { padding: 0; background: var(--wi-parchment); color: var(--wi-black); }
+.witch-iron-location-dialog .wi-location-dialog-content { display: grid; grid-template-rows: auto auto auto auto minmax(280px, 1fr) auto; gap: 0.42rem; min-height: 100%; padding: 0.55rem; overflow-y: auto; }
+.witch-iron-location-dialog .wi-location-dialog-phase { margin: -0.65rem -0.65rem 0; padding: 0.5rem 0.65rem; }
+.witch-iron-location-dialog .wi-location-dialog-actor { display: grid; grid-template-columns: 50px 1fr; gap: 0.5rem; align-items: center; border-bottom: 1px solid var(--wi-black); padding-bottom: 0.35rem; }
+.witch-iron-location-dialog .wi-location-dialog-actor img { width: 50px; height: 50px; border: 2px solid var(--wi-black); object-fit: cover; }
+.witch-iron-location-dialog .wi-location-dialog-actor div { display: grid; }
+.witch-iron-location-dialog .wi-location-dialog-actor strong { color: var(--wi-blood); font-size: 1.12rem; }
+.witch-iron-location-dialog .wi-location-role { font-size: 0.75rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
+.witch-iron-location-dialog .wi-location-dialog-instructions { margin: 0; font-size: 0.88rem; line-height: 1.1; }
+.witch-iron-location-dialog .wi-location-ledger { display: flex; flex-wrap: wrap; justify-content: space-around; gap: 0.25rem; padding: 0.3rem 0.4rem; border: 1px solid var(--wi-black); background: rgba(255, 255, 255, 0.28); }
+.witch-iron-location-dialog .wi-location-ledger span { display: grid; min-width: 66px; text-align: center; }
+.witch-iron-location-dialog .wi-location-ledger p { flex-basis: 100%; margin: 0; }
+.witch-iron-location-dialog .wi-location-dialog-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.45rem; }
+.witch-iron-location-dialog .wi-location-dialog-actions.is-two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.witch-iron-location-dialog .wi-location-dialog-actions button { min-height: 42px; }
+.witch-iron-location-dialog .wi-location-dialog-actions .wi-primary-action { color: #fff7e8; background: var(--wi-blood); }
+
+.witch-iron-combat-hud {
+  position: fixed;
+  z-index: 55;
+  left: 250px;
+  bottom: 128px;
+  width: clamp(286px, 24vw, 330px);
+  max-width: calc(100vw - 520px);
+  max-height: calc(100vh - 190px);
+  overflow: auto;
+  pointer-events: auto;
+  filter: drop-shadow(0 3px 8px rgba(0, 0, 0, 0.55));
+}
+
+.witch-iron-combat-hud .wi-hud-shell {
+  padding: 0.4rem;
+  border: 1px solid var(--wi-black);
+  background: rgba(232, 220, 197, 0.97);
+}
+
+.witch-iron-combat-hud .wi-hud-actor-tabs { display: flex; gap: 0.25rem; overflow-x: auto; margin: 0.35rem 0; }
+.witch-iron-combat-hud .wi-hud-actor-tabs button { min-height: 34px; white-space: nowrap; }
+.witch-iron-combat-hud .wi-hud-actor-tabs button[aria-pressed="true"] { color: #f8eddb; background: var(--wi-blood); }
+.witch-iron-combat-hud .wi-hud-header { display: grid; grid-template-columns: 42px 1fr; gap: 0.4rem; align-items: center; margin-bottom: 0.35rem; }
+.witch-iron-combat-hud .wi-hud-header img { width: 42px; height: 42px; border: 1px solid var(--wi-black); object-fit: cover; }
+.witch-iron-combat-hud .wi-hud-header p { margin: 0.1rem 0; }
+.witch-iron-combat-hud .wi-hud-actor-name { min-height: 32px; padding: 0; border: 0; background: transparent; color: var(--wi-blood); font-size: 1.05rem; text-align: left; }
+.witch-iron-combat-hud .wi-hud-anatomy-section { margin: 0.35rem 0; }
+.witch-iron-combat-hud .wi-hud-anatomy-grid { display: grid; grid-template-columns: minmax(0, 1fr) 52px; gap: 0.2rem; }
+.witch-iron-combat-hud .wi-body-map { min-height: 255px; }
+.witch-iron-combat-hud .wi-body-silhouette { width: 132px; height: 242px; }
+.witch-iron-combat-hud .wi-body-marker { width: 76px; min-height: 42px; padding: 0.17rem 0.22rem; }
+.witch-iron-combat-hud .wi-body-marker-head { top: 4px; }
+.witch-iron-combat-hud .wi-body-marker-torso { top: 72px; }
+.witch-iron-combat-hud .wi-body-marker-leftArm { top: 66px; }
+.witch-iron-combat-hud .wi-body-marker-rightArm { top: 126px; }
+.witch-iron-combat-hud .wi-body-marker-name { font-size: 0.71rem; }
+.witch-iron-combat-hud .wi-body-marker-defense,
+.witch-iron-combat-hud .wi-body-marker-wear { font-size: 0.61rem; }
+.witch-iron-combat-hud .wi-hud-condition-rail { display: grid; align-content: start; gap: 0.18rem; padding-top: 0.25rem; }
+.witch-iron-combat-hud .wi-hud-condition-rail div { display: grid; grid-template-columns: 1fr auto; gap: 0.1rem; align-items: center; padding: 0.18rem; border: 1px solid rgba(17, 16, 14, 0.45); text-align: center; }
+.witch-iron-combat-hud .wi-hud-condition-rail small { grid-column: 1 / -1; overflow: hidden; font-size: 0.58rem; text-overflow: ellipsis; white-space: nowrap; }
+.witch-iron-combat-hud .wi-hud-armor-details { margin: 0 0 0.45rem; padding: 0.3rem; border: 1px solid rgba(17, 16, 14, 0.45); }
+.witch-iron-combat-hud .wi-hud-location { padding: 0.3rem; border: 1px solid rgba(17, 16, 14, 0.55); background: rgba(255, 255, 255, 0.28); }
+.witch-iron-combat-hud .wi-hud-location h4,
+.witch-iron-combat-hud .wi-hud-location p { margin: 0; }
+.witch-iron-combat-hud .wi-hud-location h4 {
+  display: flex;
+  justify-content: space-between;
+  color: var(--wi-black);
+}
+.witch-iron-combat-hud .wi-hud-location h4 strong { font-size: 1.25rem; color: var(--wi-blood); }
+.witch-iron-combat-hud .wi-hud-soak { display: inline-flex; align-items: center; gap: 0.25rem; }
+.witch-iron-combat-hud .wi-hud-soak i { color: var(--wi-black); font-size: 0.9rem; }
+.witch-iron-combat-hud details { margin-top: 0.2rem; }
+.witch-iron-combat-hud summary { cursor: pointer; }
+.witch-iron-combat-hud .wi-hud-status-list { display: grid; gap: 0.2rem; margin: 0.3rem 0 0; padding: 0; list-style: none; }
+.witch-iron-combat-hud .wi-hud-status-list li { display: flex; gap: 0.35rem; align-items: start; }
+.witch-iron-combat-hud .wi-hud-empty { margin: 0.4rem 0; font-style: italic; }
+.witch-iron-combat-hud .wi-hud-scale-compact .wi-hud-lower,
+.witch-iron-combat-hud .wi-hud-scale-compact .wi-hud-anatomy { grid-template-columns: 1fr; }
+.witch-iron-combat-hud .wi-hud-scale-compact details { display: none; }
+
+@container (max-width: 560px) {
+  .wi-quick-combat { grid-template-columns: 1fr 1fr; }
+  .wi-quick-combat-copy,
+  .wi-quick-combat button { grid-column: 1 / -1; }
+}
+
+@media (max-width: 900px), (max-height: 720px) {
+  .witch-iron-combat-hud { left: 82px; bottom: 128px; width: min(360px, calc(100vw - 180px)); max-width: none; max-height: calc(100vh - 230px); }
+  .witch-iron-combat-hud .wi-hud-lower { grid-template-columns: 1fr; }
+  .witch-iron-combat-hud details { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .witch-iron * { scroll-behavior: auto !important; transition: none !important; animation: none !important; }
 }

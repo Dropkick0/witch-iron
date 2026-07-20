@@ -39,3 +39,4 @@ export {
   type WeaponDurabilityResult,
   type WeaponSelection,
 } from "./equipment.ts";
+export { resolveInjury, specificInjuryLocations } from "./injuries.ts";

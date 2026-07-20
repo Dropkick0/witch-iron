@@ -2,6 +2,11 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
+test("the system manifest provisions the custom combat socket namespace", async () => {
+  const manifest = JSON.parse(await readFile(new URL("../system.json", import.meta.url), "utf8"));
+  assert.equal(manifest.socket, true);
+});
+
 test("ItemSheetV2 templates keep a single explicit root element", async () => {
   for (const type of ["weapon", "armor", "injury"]) {
     const template = (await readFile(new URL(`../templates/item/${type}.hbs`, import.meta.url), "utf8")).trim();
@@ -10,7 +15,78 @@ test("ItemSheetV2 templates keep a single explicit root element", async () => {
   }
 });
 
+test("every ActorSheetV2 template part keeps one explicit root element", async () => {
+  for (const path of ["actor/descendant.hbs", "actor/npc.hbs", "actor/parts/identity.hbs", "actor/parts/equipment.hbs"]) {
+    const template = (await readFile(new URL(`../templates/${path}`, import.meta.url), "utf8")).trim();
+    assert.match(template, /^<(div|section|header)\b/);
+    assert.match(template, /<\/(div|section|header)>$/);
+  }
+});
+
+test("Actor sheets expose native V14 Overview and Combat tabs with scrollable roots", async () => {
+  const source = await readFile(new URL("../src/sheets/actor-sheets.ts", import.meta.url), "utf8");
+  const overview = await readFile(new URL("../templates/actor/descendant.hbs", import.meta.url), "utf8");
+  const equipment = await readFile(new URL("../templates/actor/parts/equipment.hbs", import.meta.url), "utf8");
+  assert.match(source, /tabs:\s*\{\s*template:\s*"templates\/generic\/tab-navigation\.hbs"\s*\}/);
+  assert.match(source, /id:\s*"overview"/);
+  assert.match(source, /id:\s*"equipment"/);
+  assert.match(source, /scrollable:\s*\[""\]/);
+  for (const template of [overview, equipment]) {
+    assert.match(template, /wi-sheet-tab tab scrollable/);
+    assert.match(template, /data-group="\{\{tab\.group\}\}"/);
+    assert.match(template, /data-tab="\{\{tab\.id\}\}"/);
+  }
+});
+
 test("Condition selector retains a readable practical width", async () => {
   const css = await readFile(new URL("../styles/witch-iron.css", import.meta.url), "utf8");
   assert.match(css, /\.wi-condition-entry select:first-child[\s\S]*?min-width:\s*10rem/);
+});
+
+test("Actor identity part exposes an always-visible player combat action", async () => {
+  const template = await readFile(new URL("../templates/actor/parts/identity.hbs", import.meta.url), "utf8");
+  assert.match(template, /data-attack-controls/);
+  assert.match(template, /data-attack-stat/);
+  assert.match(template, /data-attack-weapon/);
+  assert.match(template, /data-action="startAttack"/);
+  assert.match(template, /Target exactly one token/);
+});
+
+test("combat anatomy and HUD templates use accessible native controls and one root", async () => {
+  const card = await readFile(new URL("../src/chat/combat-card.ts", import.meta.url), "utf8");
+  const dialog = (await readFile(new URL("../templates/dialogs/combat-location.hbs", import.meta.url), "utf8")).trim();
+  const body = (await readFile(new URL("../templates/shared/anatomy-body.hbs", import.meta.url), "utf8")).trim();
+  const hud = (await readFile(new URL("../templates/hud/combat-hud.hbs", import.meta.url), "utf8")).trim();
+  assert.match(card, /data-wi-combat-action=\"openLocation\"/);
+  assert.match(body, /role=\"group\" aria-label=\"Hit Locations\"/);
+  assert.match(body, /<button type=\"button\" class=\"wi-body-marker/);
+  assert.match(dialog, /aria-live=\"polite\"/);
+  assert.match(dialog, /Select a Hit Location before confirming\./);
+  assert.match(dialog, /^<section class=\"wi-location-dialog-content/);
+  assert.doesNotMatch(card, /style=/);
+  assert.doesNotMatch(dialog + body, /style=/);
+  assert.match(hud, /^<div class="wi-hud-shell/);
+  assert.match(hud, /aria-label="Witch Iron combat HUD"/);
+  assert.match(hud, /data-action="selectActor"/);
+  assert.match(hud, /anatomy-body\.hbs/);
+  assert.match(hud, /Effective Weapon Damage/);
+  assert.match(hud, /aria-label="\{\{label\}\} Condition icon"/);
+  assert.doesNotMatch(hud, /style=/);
+});
+
+test("combat UI CSS is scoped, bundles local fonts, and has responsive HUD safeguards", async () => {
+  const css = await readFile(new URL("../styles/witch-iron.css", import.meta.url), "utf8");
+  assert.match(css, /IMFellEnglish-Regular\.ttf/);
+  assert.match(css, /IMFellEnglishSC-Regular\.ttf/);
+  assert.match(css, /EBGaramond-Variable\.ttf/);
+  assert.match(css, /\.witch-iron-combat-hud\s*\{/);
+  assert.match(css, /\.witch-iron\.actor-sheet \.wi-sheet-tab\s*\{[\s\S]*?overflow-y:\s*auto/);
+  assert.match(css, /\.witch-iron\.actor-sheet \.wi-sheet-tabs a\.active\s*\{/);
+  assert.match(css, /\.witch-iron-combat-hud \.wi-body-marker\s*\{[\s\S]*?width:/);
+  assert.match(css, /@media \(max-width: 900px\), \(max-height: 720px\)/);
+  assert.match(css, /:focus-visible/);
+  assert.match(css, /prefers-reduced-motion/);
+  assert.match(css, /overflow-wrap:\s*anywhere/);
+  assert.doesNotMatch(css, /linear-gradient/);
+  assert.doesNotMatch(css, /(^|\n)\s*(button|input|select|table|article|aside)\b/);
 });

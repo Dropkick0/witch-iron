@@ -140,6 +140,34 @@ async function toggleEquipped(
   }));
 }
 
+async function startAttack(
+  this: WitchIronActorSheet,
+  event: PointerEvent,
+  target: HTMLElement,
+): Promise<void> {
+  event.preventDefault();
+  const controls = target.closest<HTMLElement>("[data-attack-controls]");
+  const statId = controls?.querySelector<HTMLSelectElement>("[data-attack-stat]")?.value as ActorCheckStatId | undefined;
+  const weaponItemId = controls?.querySelector<HTMLSelectElement>("[data-attack-weapon]")?.value || undefined;
+  const targets = [...game.user.targets].map((token) => token.actor).filter(Boolean) as FoundryActorDocument[];
+  if (targets.length !== 1) return ui.notifications.error("Target exactly one token with an Actor before attacking.");
+  const opposition = targets[0]!;
+  if (opposition.uuid === this.actor.uuid) return ui.notifications.error("An Actor cannot attack itself.");
+  if (!statId) return ui.notifications.error("Choose an Actor stat for the attack.");
+  const profile = buildActorCombatProfile(this.actor);
+  if (!weaponItemId && profile.ambiguousWeaponItemIds.length > 1) {
+    return ui.notifications.error("Choose one equipped Weapon for the attack.");
+  }
+  await report(await api().commands.execute({
+    type: "combat.start",
+    commandId: crypto.randomUUID(),
+    initiatorActorUuid: this.actor.uuid,
+    oppositionActorUuid: opposition.uuid,
+    initiatorStatId: statId,
+    ...(weaponItemId ? { initiatorWeaponItemId: weaponItemId } : {}),
+  }));
+}
+
 abstract class WitchIronActorSheet extends ActorSheetBase {
   static DEFAULT_OPTIONS = {
     classes: ["witch-iron", "actor-sheet"],
@@ -153,6 +181,17 @@ abstract class WitchIronActorSheet extends ActorSheetBase {
       openItem,
       createItem,
       toggleEquipped,
+      startAttack,
+    },
+  };
+
+  static TABS = {
+    sheet: {
+      tabs: [
+        { id: "overview", icon: "fa-solid fa-user", label: "Overview" },
+        { id: "equipment", icon: "fa-solid fa-shield-halved", label: "Combat & Gear" },
+      ],
+      initial: "overview",
     },
   };
 
@@ -188,20 +227,38 @@ abstract class WitchIronActorSheet extends ActorSheetBase {
           locationLabel: item.specificLocationLabel || label(item.generalLocation),
         })),
         ambiguousWeaponItemIds: profile.ambiguousWeaponItemIds,
+        equippedWeapons: profile.equippedWeapons,
       },
+      attackStats: this.actor.system.stats?.score === undefined
+        ? ABILITY_IDS.map((id) => ({ id, label: label(id) }))
+        : [{ id: "score", label: "Score" }],
     };
+  }
+
+  async _preparePartContext(
+    partId: string,
+    context: Record<string, any>,
+    options: Record<string, unknown>,
+  ): Promise<Record<string, any>> {
+    const partContext = await super._preparePartContext(partId, context, options);
+    if (partId in (partContext.tabs ?? {})) partContext.tab = partContext.tabs[partId];
+    if (partId === "tabs") partContext.tabClasses = "wi-sheet-tabs";
+    return partContext;
   }
 }
 
 export class DescendantSheet extends WitchIronActorSheet {
   static PARTS = {
-    main: { template: "systems/witch-iron/templates/actor/descendant.hbs" },
-    equipment: { template: "systems/witch-iron/templates/actor/parts/equipment.hbs" },
+    identity: { template: "systems/witch-iron/templates/actor/parts/identity.hbs" },
+    tabs: { template: "templates/generic/tab-navigation.hbs" },
+    overview: { template: "systems/witch-iron/templates/actor/descendant.hbs", scrollable: [""] },
+    equipment: { template: "systems/witch-iron/templates/actor/parts/equipment.hbs", scrollable: [""] },
   };
 
   async _prepareContext(options: Record<string, unknown>): Promise<Record<string, unknown>> {
     return {
       ...await super._prepareContext(options),
+      isDescendant: true,
       abilities: ABILITY_IDS.map((id) => ({
         id,
         label: label(id),
@@ -214,8 +271,10 @@ export class DescendantSheet extends WitchIronActorSheet {
 
 export class NpcSheet extends WitchIronActorSheet {
   static PARTS = {
-    main: { template: "systems/witch-iron/templates/actor/npc.hbs" },
-    equipment: { template: "systems/witch-iron/templates/actor/parts/equipment.hbs" },
+    identity: { template: "systems/witch-iron/templates/actor/parts/identity.hbs" },
+    tabs: { template: "templates/generic/tab-navigation.hbs" },
+    overview: { template: "systems/witch-iron/templates/actor/npc.hbs", scrollable: [""] },
+    equipment: { template: "systems/witch-iron/templates/actor/parts/equipment.hbs", scrollable: [""] },
   };
 }
 

@@ -1,17 +1,4 @@
-<div class="wi-sheet-content">
-<header class="wi-sheet-header">
-  <img src="{{actor.img}}" alt="{{actor.name}}" data-edit="img">
-  <div>
-    <input class="wi-name" name="name" type="text" value="{{actor.name}}" {{#unless editable}}disabled{{/unless}}>
-    <div class="wi-compact-fields">
-      <label>Tier <input name="system.tier" type="number" min="0" value="{{system.tier}}" {{#unless editable}}disabled{{/unless}}></label>
-      <label>XP <input name="system.xp" type="number" min="0" value="{{system.xp}}" {{#unless editable}}disabled{{/unless}}></label>
-      <label>Age <input name="system.age.years" type="number" min="0" value="{{system.age.years}}" {{#unless editable}}disabled{{/unless}}></label>
-      <label>Seasons <input name="system.age.seasons" type="number" min="0" max="3" value="{{system.age.seasons}}" {{#unless editable}}disabled{{/unless}}></label>
-    </div>
-  </div>
-</header>
-
+<div class="wi-sheet-content wi-sheet-tab tab scrollable{{#if tab.active}} active{{/if}}" data-group="{{tab.group}}" data-tab="{{tab.id}}">
 <section class="wi-panel">
   <h2>Abilities</h2>
   <div class="wi-stat-grid">

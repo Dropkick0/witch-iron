@@ -21,9 +21,10 @@ function actor(items: any[]): any {
     documentName: "Actor",
     uuid: "Actor.profile",
     name: "Profile Actor",
+    type: "npc",
     items,
     system: {
-      stats: { soak: 3, armorValue: 1 },
+      stats: { damage: 4, weaponDamage: 2, soak: 3, armorValue: 1 },
       conditions: [{ id: "trauma", rating: 2, location: "leftArm" }, { id: "pain", rating: 1 }],
     },
   };
@@ -52,6 +53,8 @@ test("combat profiles expose equipment, Soak, Injuries, Trauma, and ambiguity wi
   assert.deepEqual(profile.ambiguousWeaponItemIds, ["sword", "axe"]);
   assert.equal(profile.selectedWeapon, undefined);
   assert.equal(profile.weapons[0]?.effectiveDamage, 5);
+  assert.equal(profile.baseDamage, 4);
+  assert.equal(profile.legacyWeaponDamageFallback, 2);
   assert.equal(profile.armorValueByLocation.torso, 5);
   assert.equal(profile.armorValueByLocation.head, 3);
   assert.equal(profile.finalSoakByLocation.leftArm, 7);
@@ -60,6 +63,17 @@ test("combat profiles expose equipment, Soak, Injuries, Trauma, and ambiguity wi
   assert.equal(Object.isFrozen(profile), true);
   assert.equal(Object.isFrozen(profile.armorValueByLocation), true);
   assert.deepEqual(items, before);
+});
+
+test("Descendant profiles derive base Damage and Soak from Muscle and Robustness Bonuses", () => {
+  const value: any = actor([]);
+  value.type = "descendant";
+  value.system = { abilities: { muscle: { value: 67, bonus: 6 }, robustness: { value: 54, bonus: 5 } }, conditions: [] };
+  const profile = buildActorCombatProfile(value);
+  assert.equal(profile.baseDamage, 6);
+  assert.equal(profile.baseSoakByLocation.head, 5);
+  assert.equal(profile.finalSoakByLocation.torso, 5);
+  assert.equal(profile.legacyWeaponDamageFallback, 0);
 });
 
 test("combat profiles select only an explicitly equipped Weapon ID", () => {

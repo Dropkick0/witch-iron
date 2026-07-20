@@ -5,15 +5,23 @@ let sessionApiKey: string | undefined;
 
 function connect(api: WitchIronSystemApi): void {
   if (api.version !== WITCH_IRON_API_VERSION) {
-    console.error(
-      `Witch Iron AI GM requires API ${WITCH_IRON_API_VERSION}; system provides ${api.version}.`,
-    );
+    const compatibilityError = `Witch Iron AI GM requires API ${WITCH_IRON_API_VERSION}; system provides ${api.version}. Mutation tools are disabled.`;
+    console.error(compatibilityError);
+    game.witchIronAiGm = Object.freeze({
+      version: "0.6.0",
+      compatible: false,
+      mutationToolsEnabled: false,
+      compatibilityError,
+      system: api,
+    });
     return;
   }
 
   const groq = new GroqProvider({ getApiKey: () => sessionApiKey });
   game.witchIronAiGm = Object.freeze({
-    version: "0.5.0",
+    version: "0.6.0",
+    compatible: true,
+    mutationToolsEnabled: true,
     provider: groq,
     setSessionApiKey(value: string | undefined) {
       sessionApiKey = value;

@@ -1,5 +1,6 @@
-export const WITCH_IRON_API_VERSION = "0.5.0" as const;
+export const WITCH_IRON_API_VERSION = "0.6.0" as const;
 export const EQUIPMENT_SCHEMA_VERSION = 1 as const;
+export const COMBAT_WORKFLOW_SCHEMA_VERSION = 1 as const;
 
 export type CheckOutcome = "critical" | "success" | "failure" | "fumble";
 export type QuarrelOutcome = "victory" | "victory-at-cost" | "failure";
@@ -23,6 +24,8 @@ export interface CheckRequest {
   hitModifier?: number;
   reverse?: boolean;
 }
+
+export type CheckRollRequest = Omit<CheckRequest, "target">;
 
 export interface CheckResult {
   target: number;
@@ -144,6 +147,10 @@ export interface InjuryProfile extends InjuryData {
 
 export interface ActorCombatProfile {
   actorUuid: string;
+  actorName?: string;
+  actorType?: string;
+  baseDamage: number;
+  legacyWeaponDamageFallback: number;
   selectedWeapon?: WeaponProfile;
   weapons: WeaponProfile[];
   equippedWeapons: WeaponProfile[];
@@ -156,6 +163,141 @@ export interface ActorCombatProfile {
   armorWearCapacityByLocation: Record<HitLocation, EquipmentWear>;
   injuries: InjuryProfile[];
   trauma: RatedCondition[];
+}
+
+export type CombatParticipantRole = "initiator" | "opposition";
+export type CombatWorkflowStatus =
+  | "awaitingResponse"
+  | "awaitingCost"
+  | "awaitingLocation"
+  | "awaitingAdjustment"
+  | "awaitingBattleWear"
+  | "readyToResolve"
+  | "resolved"
+  | "cancelled";
+
+export interface CombatParticipant {
+  role: CombatParticipantRole;
+  actorUuid: string;
+  actorName: string;
+  statId: ActorCheckStatId;
+  weaponItemId?: string;
+  weaponItemUuid?: string;
+  weaponName?: string;
+}
+
+export interface AttackerBattleWearCommitment {
+  role: "attacker";
+  weaponWear: number;
+  committedByUserId: string;
+}
+
+export interface ArmorWearAllocation {
+  armorItemId: string;
+  amount: number;
+}
+
+export interface DefenderBattleWearCommitment {
+  role: "defender";
+  armorWearAllocations: ArmorWearAllocation[];
+  committedByUserId: string;
+}
+
+export interface InjuryRollRequest { specificLocationRoll?: number }
+
+export interface ResolvedInjury {
+  id: string;
+  name: string;
+  generalLocation: HitLocation;
+  specificLocationId: string;
+  specificLocationLabel: string;
+  damage: number;
+  severity: Exclude<InjurySeverity, "deflected">;
+  description: string;
+  effect: string;
+  treatmentType: string;
+  treatmentDifficulty: number;
+  appliedConditions: RatedCondition[];
+}
+
+export interface CombatResolutionRecord {
+  resolvedAt: string;
+  resolvedByUserId: string;
+  actingAttacker: CombatParticipantRole;
+  actingDefender: CombatParticipantRole;
+  attackerActorUuid: string;
+  defenderActorUuid: string;
+  initialLocation: HitLocation;
+  locationPath: HitLocation[];
+  finalLocation: HitLocation;
+  hitsSpent: number;
+  hitsRemaining: number;
+  actorBaseDamage: number;
+  weaponEffectiveDamage: number;
+  weaponWearSpent: number;
+  attackerDamage: number;
+  actorBaseSoak: number;
+  armorEffectiveSoak: number;
+  armorAtFinalLocation: Array<{ armorItemId: string; armorName: string; effectiveArmor: number }>;
+  armorWearAllocations: ArmorWearAllocation[];
+  armorWearRolls: number[];
+  armorWearSoak: number;
+  defenderSoak: number;
+  rawDamage: number;
+  finalDamage: number;
+  severity: InjurySeverity;
+  injury?: ResolvedInjury;
+  injuryItemUuid?: string;
+  appliedConditions: RatedCondition[];
+  weaponRemainingDurability?: number;
+  armorRemainingDurability: Array<{ armorItemId: string; remaining: number }>;
+}
+
+export interface CombatCancellationRecord {
+  cancelledAt: string;
+  cancelledByUserId: string;
+  reason?: string;
+}
+
+export interface CombatResolutionError {
+  code: string;
+  message: string;
+  occurredAt: string;
+  compensationSucceeded: boolean;
+  recovery?: Readonly<Record<string, unknown>>;
+}
+
+export interface CombatWorkflowRecord {
+  schemaVersion: typeof COMBAT_WORKFLOW_SCHEMA_VERSION;
+  workflowId: string;
+  revision: number;
+  status: CombatWorkflowStatus;
+  createdByUserId: string;
+  createdAt: string;
+  updatedAt: string;
+  initiator: CombatParticipant;
+  opposition: CombatParticipant;
+  initiatorCheck: CheckResult;
+  oppositionCheck?: CheckResult;
+  quarrel?: QuarrelResult;
+  actingAttacker?: CombatParticipantRole;
+  actingDefender?: CombatParticipantRole;
+  availableHits?: number;
+  cost?: { required: boolean; note?: string; recordedByUserId?: string };
+  location?: {
+    initial?: HitLocation;
+    path?: HitLocation[];
+    final?: HitLocation;
+    hitsSpent?: number;
+    hitsRemaining?: number;
+  };
+  battleWear?: {
+    attacker?: AttackerBattleWearCommitment;
+    defender?: DefenderBattleWearCommitment;
+  };
+  resolution?: CombatResolutionRecord;
+  cancellation?: CombatCancellationRecord;
+  error?: CombatResolutionError;
 }
 
 export type InjurySeverity = "deflected" | "minor" | "major" | "severe";
@@ -281,6 +423,71 @@ export interface InjuryCreateCommand {
   injury: Omit<InjuryData, "schemaVersion"> & { schemaVersion?: typeof EQUIPMENT_SCHEMA_VERSION };
 }
 
+export interface CombatStartCommand {
+  type: "combat.start";
+  commandId: string;
+  initiatorActorUuid: string;
+  oppositionActorUuid: string;
+  initiatorStatId: ActorCheckStatId;
+  initiatorWeaponItemId?: string;
+  rollRequest?: CheckRollRequest;
+}
+
+interface CombatWorkflowCommandBase {
+  commandId: string;
+  workflowMessageUuid: string;
+  expectedRevision: number;
+}
+
+export interface CombatRespondCommand extends CombatWorkflowCommandBase {
+  type: "combat.respond";
+  oppositionStatId: ActorCheckStatId;
+  oppositionWeaponItemId?: string;
+  rollRequest?: CheckRollRequest;
+}
+
+export interface CombatRecordCostCommand extends CombatWorkflowCommandBase {
+  type: "combat.recordCost";
+  note: string;
+}
+
+export interface CombatChooseLocationCommand extends CombatWorkflowCommandBase {
+  type: "combat.chooseLocation";
+  initialLocation: HitLocation;
+}
+
+export interface CombatAdjustLocationCommand extends CombatWorkflowCommandBase {
+  type: "combat.adjustLocation";
+  path: HitLocation[];
+}
+
+export interface CombatCommitAttackerWearCommand extends CombatWorkflowCommandBase {
+  type: "combat.commitBattleWear";
+  role: "attacker";
+  weaponWear: number;
+}
+
+export interface CombatCommitDefenderWearCommand extends CombatWorkflowCommandBase {
+  type: "combat.commitBattleWear";
+  role: "defender";
+  armorWearAllocations: ArmorWearAllocation[];
+}
+
+export type CombatCommitBattleWearCommand =
+  | CombatCommitAttackerWearCommand
+  | CombatCommitDefenderWearCommand;
+
+export interface CombatResolveCommand extends CombatWorkflowCommandBase {
+  type: "combat.resolve";
+  armorWearRolls?: number[];
+  injuryRollRequest?: InjuryRollRequest;
+}
+
+export interface CombatCancelCommand extends CombatWorkflowCommandBase {
+  type: "combat.cancel";
+  reason?: string;
+}
+
 export type WitchIronCommand =
   | CheckRollCommand
   | QuarrelRollCommand
@@ -289,12 +496,25 @@ export type WitchIronCommand =
   | EquipmentSetEquippedCommand
   | EquipmentApplyWearCommand
   | EquipmentSetWearCommand
-  | InjuryCreateCommand;
+  | InjuryCreateCommand
+  | CombatStartCommand
+  | CombatRespondCommand
+  | CombatRecordCostCommand
+  | CombatChooseLocationCommand
+  | CombatAdjustLocationCommand
+  | CombatCommitBattleWearCommand
+  | CombatResolveCommand
+  | CombatCancelCommand;
 
 export interface WitchIronEvent {
   id: string;
   type: string;
   timestamp: number;
+  contractVersion?: typeof WITCH_IRON_API_VERSION;
+  workflowId?: string;
+  workflowMessageUuid?: string;
+  revision?: number;
+  actingUserId?: string;
   payload: Readonly<Record<string, unknown>>;
 }
 
@@ -320,6 +540,9 @@ export interface WitchIronSystemApi {
     overwhelmModifier(attackers: number, defenders: number): number;
     sizeModifier(size: CreatureSize): number;
     profileForActor(actorUuid: string, selectedWeaponItemId?: string): Promise<ActorCombatProfile>;
+    workflowForMessage(messageUuid: string): Promise<CombatWorkflowRecord | undefined>;
+    legalActionsForWorkflow(messageUuid: string, userId?: string): Promise<readonly WitchIronCommand["type"][]>;
+    resolveDamagePreview(request: CombatDamageRequest): CombatDamageResult;
   };
   commands: {
     execute(command: WitchIronCommand): Promise<CommandResult>;

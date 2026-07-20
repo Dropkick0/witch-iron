@@ -22,6 +22,7 @@ import {
   setWeaponWear,
 } from "@witch-iron/rules";
 import { postCheckCard, postQuarrelCard } from "./chat/cards.ts";
+import { executeCombatCommand, type CombatMessageDocument, type CombatUser } from "./combat-workflow.ts";
 
 export interface CommandEnvironment {
   resolveActor(uuid: string): Promise<FoundryActorDocument | null>;
@@ -30,6 +31,10 @@ export interface CommandEnvironment {
   emit(createdEvent: WitchIronEvent): void;
   createId(): string;
   now(): number;
+  user?(): CombatUser;
+  resolveMessage?(uuid: string): Promise<CombatMessageDocument | null>;
+  createMessage?(data: Record<string, unknown>): Promise<CombatMessageDocument>;
+  random?(): number;
 }
 
 export function createCommandExecutor(
@@ -45,11 +50,30 @@ export function createCommandExecutor(
     emit: (createdEvent) => Hooks.callAll("witchIron.event", createdEvent),
     createId: () => crypto.randomUUID(),
     now: () => Date.now(),
+    user: () => ({ id: game.user.id, isGM: game.user.isGM }),
+    resolveMessage: async (uuid) => {
+      const document = await fromUuid(uuid);
+      return document?.documentName === "ChatMessage" ? document : null;
+    },
+    createMessage: async (data) => await ChatMessage.create(data) as CombatMessageDocument,
+    random: () => Math.random(),
     ...overrides,
   };
 
   return async (command) => {
     try {
+      if (command.type.startsWith("combat.")) {
+        return executeCombatCommand(command as Extract<WitchIronCommand, { type: `combat.${string}` }>, {
+          user: environment.user!,
+          resolveActor: environment.resolveActor,
+          resolveMessage: environment.resolveMessage!,
+          createMessage: environment.createMessage!,
+          emit: environment.emit,
+          createId: environment.createId,
+          now: environment.now,
+          random: environment.random!,
+        });
+      }
       switch (command.type) {
         case "check.roll": {
           const actor = command.actorUuid
@@ -160,6 +184,7 @@ export function createCommandExecutor(
           return success(command.type, data, event(environment, "injury.created", data));
         }
       }
+      throw new Error(`Unsupported Witch Iron command: ${(command as WitchIronCommand).type}`);
     } catch (error) {
       return {
         ok: false,

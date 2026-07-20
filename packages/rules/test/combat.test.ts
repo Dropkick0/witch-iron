@@ -46,6 +46,19 @@ test("invalid Hit Location jumps and overspending Hits are rejected", () => {
   assert.equal(hitLocationsAdjacent("torso", "rightLeg"), true);
 });
 
+test("the canonical body graph exposes every symmetric adjacency", () => {
+  for (const limb of ["head", "leftArm", "rightArm", "leftLeg", "rightLeg"] as const) {
+    assert.equal(hitLocationsAdjacent("torso", limb), true);
+    assert.equal(hitLocationsAdjacent(limb, "torso"), true);
+  }
+  assert.equal(hitLocationsAdjacent("leftArm", "rightArm"), false);
+});
+
+test("Damage bands cover deflected, minor, major, and severe outcomes", () => {
+  const result = (damage: number) => resolveCombatDamage({ attackerDamage: damage, defenderSoak: 0, netHits: 0, initialLocation: "torso" }).severity;
+  assert.deepEqual([0, 1, 4, 7].map(result), ["deflected", "minor", "major", "severe"]);
+});
+
 test("Battle Wear trades weapon durability for Damage and armor durability for d6 Soak", () => {
   const result = resolveCombatDamage({
     attackerDamage: 10,
