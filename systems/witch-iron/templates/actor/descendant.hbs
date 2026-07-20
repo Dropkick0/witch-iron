@@ -1,0 +1,65 @@
+<div class="wi-sheet-content">
+<header class="wi-sheet-header">
+  <img src="{{actor.img}}" alt="{{actor.name}}" data-edit="img">
+  <div>
+    <input class="wi-name" name="name" type="text" value="{{actor.name}}" {{#unless editable}}disabled{{/unless}}>
+    <div class="wi-compact-fields">
+      <label>Tier <input name="system.tier" type="number" min="0" value="{{system.tier}}" {{#unless editable}}disabled{{/unless}}></label>
+      <label>XP <input name="system.xp" type="number" min="0" value="{{system.xp}}" {{#unless editable}}disabled{{/unless}}></label>
+      <label>Age <input name="system.age.years" type="number" min="0" value="{{system.age.years}}" {{#unless editable}}disabled{{/unless}}></label>
+      <label>Seasons <input name="system.age.seasons" type="number" min="0" max="3" value="{{system.age.seasons}}" {{#unless editable}}disabled{{/unless}}></label>
+    </div>
+  </div>
+</header>
+
+<section class="wi-panel">
+  <h2>Abilities</h2>
+  <div class="wi-stat-grid">
+    {{#each abilities}}
+      <div class="wi-stat">
+        <button type="button" data-action="rollStat" data-stat-id="{{id}}" data-label="{{label}}">{{label}}</button>
+        <input name="system.abilities.{{id}}.value" type="number" min="0" max="100" value="{{value}}" {{#unless ../editable}}disabled{{/unless}}>
+        <span title="Ability Bonus">+{{bonus}}</span>
+      </div>
+    {{/each}}
+  </div>
+</section>
+
+<section class="wi-panel wi-secondary-stats">
+  <h2>Derived &amp; Adventuring</h2>
+  <label>Luck <input name="system.luck.value" type="number" min="0" value="{{system.luck.value}}" {{#unless editable}}disabled{{/unless}}> / {{system.luck.max}}</label>
+  <label>Speed <input name="system.speed" type="number" min="0" value="{{system.speed}}" {{#unless editable}}disabled{{/unless}}></label>
+  <label>Attacks <input name="system.attacks" type="number" min="0" value="{{system.attacks}}" {{#unless editable}}disabled{{/unless}}></label>
+  <label>Magick <input name="system.magick" type="number" value="{{system.magick}}" {{#unless editable}}disabled{{/unless}}></label>
+  <label>Faith <input name="system.faith" type="number" min="0" value="{{system.faith}}" {{#unless editable}}disabled{{/unless}}></label>
+  <label>Encumbrance <strong>{{system.encumbrance.total}} / {{system.encumbrance.capacity}}</strong></label>
+</section>
+
+<section class="wi-panel">
+  <h2>Conditions</h2>
+  <div class="wi-condition-list">
+    {{#each conditions}}
+      <div class="wi-condition">
+        <span>{{label}}{{#if locationLabel}} — {{locationLabel}}{{/if}}</span>
+        <strong>{{rating}}</strong>
+        {{#if ../editable}}<button type="button" data-action="reduceCondition" data-condition-id="{{id}}" {{#if location}}data-location="{{location}}"{{/if}} aria-label="Reduce {{label}}">−1</button>{{/if}}
+      </div>
+    {{else}}
+      <p class="wi-empty">No active Conditions.</p>
+    {{/each}}
+  </div>
+  {{#if editable}}
+    <div class="wi-condition-entry" data-condition-entry>
+      <select data-condition-id>{{#each conditionOptions}}<option value="{{id}}">{{label}}</option>{{/each}}</select>
+      <input data-condition-rating type="number" min="1" step="1" value="1" aria-label="Condition rating">
+      <select data-condition-location><option value="">No location</option>{{#each hitLocations}}<option value="{{id}}">{{label}}</option>{{/each}}</select>
+      <button type="button" data-action="applyCondition">Apply</button>
+    </div>
+  {{/if}}
+</section>
+
+<section class="wi-panel">
+  <h2>Biography</h2>
+  <textarea name="system.biography" rows="6" {{#unless editable}}disabled{{/unless}}>{{system.biography}}</textarea>
+</section>
+</div>

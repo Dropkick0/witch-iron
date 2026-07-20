@@ -1,0 +1,9 @@
+{
+  "WITCH_IRON.Name": "Witch Iron",
+  "TYPES": {
+    "Actor": {
+      "descendant": "Descendant",
+      "npc": "NPC"
+    }
+  }
+}

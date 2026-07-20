@@ -1,0 +1,47 @@
+{
+  "id": "witch-iron",
+  "title": "Witch Iron",
+  "description": "The official Foundry VTT system for Witch Iron.",
+  "version": "0.4.0",
+  "compatibility": {
+    "minimum": "14",
+    "verified": "14.365"
+  },
+  "authors": [
+    {
+      "name": "Ethan Rowe"
+    }
+  ],
+  "esmodules": ["scripts/witch-iron.js"],
+  "styles": ["styles/witch-iron.css"],
+  "languages": [
+    {
+      "lang": "en",
+      "name": "English",
+      "path": "lang/en.json"
+    }
+  ],
+  "documentTypes": {
+    "Actor": {
+      "descendant": {},
+      "npc": {}
+    },
+    "Item": {
+      "item": {},
+      "weapon": {},
+      "armor": {},
+      "skill": {},
+      "talent": {},
+      "spell": {},
+      "miracle": {},
+      "lineage": {},
+      "project": {},
+      "quality": {}
+    }
+  },
+  "gridDistance": 5,
+  "gridUnits": "ft",
+  "relationships": {
+    "requires": []
+  }
+}

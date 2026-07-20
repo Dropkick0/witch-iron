@@ -1,0 +1,9 @@
+{
+  "name": "@witch-iron/contracts",
+  "version": "0.4.0",
+  "type": "module",
+  "exports": "./src/index.ts",
+  "scripts": {
+    "check": "tsc -p tsconfig.json --noEmit"
+  }
+}

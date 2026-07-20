@@ -1,0 +1,25 @@
+export { resolveCheck, reverseD100, rollD100, type RandomSource } from "./checks.ts";
+export { resolveQuarrel } from "./quarrels.ts";
+export {
+  HIT_LOCATION_MOVE_COST,
+  MOB_DAMAGE_PER_BODY,
+  hitLocationsAdjacent,
+  injurySeverity,
+  mobAttacks,
+  mobScale,
+  overwhelmModifier,
+  resolveCombatDamage,
+  resolveMobDamage,
+  sizeModifier,
+} from "./combat.ts";
+export {
+  advanceConditions,
+  applyCondition,
+  conditionCheckPenalty,
+  conditionEncumbrance,
+  normalizeConditions,
+  reduceCondition,
+  testMortalConditions,
+  type ConditionCheckContext,
+  type ConditionInterval,
+} from "./conditions.ts";
