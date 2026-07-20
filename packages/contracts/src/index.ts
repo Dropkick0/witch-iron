@@ -1,6 +1,7 @@
 export const WITCH_IRON_API_VERSION = "0.6.0" as const;
 export const EQUIPMENT_SCHEMA_VERSION = 1 as const;
 export const COMBAT_WORKFLOW_SCHEMA_VERSION = 1 as const;
+export const CHECK_SETUP_SCHEMA_VERSION = 1 as const;
 
 export type CheckOutcome = "critical" | "success" | "failure" | "fumble";
 export type QuarrelOutcome = "victory" | "victory-at-cost" | "failure";
@@ -16,6 +17,58 @@ export const ABILITY_IDS = [
 ] as const;
 export type AbilityId = (typeof ABILITY_IDS)[number];
 export type ActorCheckStatId = AbilityId | "score";
+export type CheckPurpose = "general" | "combat-initiation" | "combat-response" | "initiative" | "medical-aid" | "surgery" | "after-care" | "quarrel";
+export type CheckTag = "physical" | "mental" | "visual" | "auditory" | "movement" | "melee" | "ranged" | "social" | "magick" | "treatment" | "combat-response";
+export type CheckModifierSourceType = "condition" | "equipment" | "maneuver" | "situational";
+export interface CheckSituationalModifier { id: string; label: string; targetDelta: number; hitsDelta: number; }
+export interface CheckContext {
+  actorUuid: string;
+  statId: ActorCheckStatId;
+  purpose: CheckPurpose;
+  tags: CheckTag[];
+  targetActorUuid?: string;
+  weaponItemId?: string;
+  workflowMessageUuid?: string;
+  attackMode?: CombatAttackMode;
+  locations?: HitLocation[];
+  situationalModifiers?: CheckSituationalModifier[];
+}
+export interface CheckModifierOption {
+  id: string;
+  sourceType: CheckModifierSourceType;
+  sourceUuid?: string;
+  label: string;
+  description?: string;
+  targetDelta: number;
+  hitsDelta: number;
+  selection: "required" | "recommended" | "optional";
+  stackGroup?: string;
+  stackRule?: "stack" | "highest" | "lowest" | "exclusive";
+}
+export interface CheckManeuverOption { id: string; label: string; description?: string; targetDelta: number; hitsDelta: number; }
+export interface CheckSetupSelection { sourceRevision: string; selectedModifierIds: string[]; selectedManeuverId?: string; }
+export interface CheckSetupSnapshot {
+  schemaVersion: typeof CHECK_SETUP_SCHEMA_VERSION;
+  context: CheckContext;
+  sourceRevision: string;
+  baseTarget: number;
+  selectedModifierIds: string[];
+  selectedModifiers: CheckModifierOption[];
+  finalTarget: number;
+  hitsDelta: number;
+  selectedManeuverId?: string;
+  rulesVersion: typeof WITCH_IRON_API_VERSION;
+}
+export interface CheckPreview {
+  context: CheckContext;
+  sourceRevision: string;
+  baseTarget: number;
+  options: CheckModifierOption[];
+  defaultModifierIds: string[];
+  legalManeuvers: CheckManeuverOption[];
+  finalTarget: number;
+  hitsDelta: number;
+}
 
 export interface CheckRequest {
   target: number;
@@ -23,6 +76,8 @@ export interface CheckRequest {
   difficultyModifier?: number;
   hitModifier?: number;
   reverse?: boolean;
+  /** Signed roll adjustment paid for with Luck, applied after Reverse. */
+  luckModifier?: number;
 }
 
 export type CheckRollRequest = Omit<CheckRequest, "target">;
@@ -36,6 +91,7 @@ export interface CheckResult {
   naturalHits: number;
   hits: number;
   outcome: CheckOutcome;
+  setup?: CheckSetupSnapshot;
 }
 
 export interface QuarrelRequest {
@@ -135,6 +191,11 @@ export interface InjuryData {
   appliedConditions: RatedCondition[];
   treatmentType: InjuryTreatmentTypeId;
   treatmentDifficulty: number;
+  treatmentProcedure?: string;
+  failedTreatment?: string;
+  afterCare?: string;
+  afterCareDifficulty?: number;
+  failedAfterCare?: string;
   stabilized: boolean;
   treated: boolean;
 }
@@ -166,6 +227,14 @@ export interface ActorCombatProfile {
 }
 
 export type CombatParticipantRole = "initiator" | "opposition";
+export type CombatAttackMode = "melee" | "ranged";
+export type CombatAttackManeuver = "standard" | "charge" | "calledShot";
+export type CombatResponseManeuver = "melee" | "lightFoot" | "giveGround" | "brace";
+export interface CombatCalledShot {
+  generalLocation: HitLocation;
+  specificLocationRoll: number;
+  specificLocationLabel: string;
+}
 export type CombatWorkflowStatus =
   | "awaitingResponse"
   | "awaitingCost"
@@ -194,6 +263,7 @@ export interface AttackerBattleWearCommitment {
 
 export interface ArmorWearAllocation {
   armorItemId: string;
+  armorItemName?: string;
   amount: number;
 }
 
@@ -217,6 +287,11 @@ export interface ResolvedInjury {
   effect: string;
   treatmentType: string;
   treatmentDifficulty: number;
+  treatmentProcedure?: string;
+  failedTreatment?: string;
+  afterCare?: string;
+  afterCareDifficulty?: number;
+  failedAfterCare?: string;
   appliedConditions: RatedCondition[];
 }
 
@@ -250,7 +325,7 @@ export interface CombatResolutionRecord {
   injuryItemUuid?: string;
   appliedConditions: RatedCondition[];
   weaponRemainingDurability?: number;
-  armorRemainingDurability: Array<{ armorItemId: string; remaining: number }>;
+  armorRemainingDurability: Array<{ armorItemId: string; armorItemName?: string; remaining: number }>;
 }
 
 export interface CombatCancellationRecord {
@@ -277,8 +352,23 @@ export interface CombatWorkflowRecord {
   updatedAt: string;
   initiator: CombatParticipant;
   opposition: CombatParticipant;
+  attack?: { mode: CombatAttackMode; maneuver: CombatAttackManeuver; hitModifier: number; calledShot?: CombatCalledShot };
+  response?: {
+    maneuver: CombatResponseManeuver;
+    hitModifier: number;
+    canCounterInjure: boolean;
+    movementInstruction?: string;
+  };
+  avoidance?: {
+    avoidedBy: "opposition";
+    maneuver: Exclude<CombatResponseManeuver, "melee">;
+    netHits: number;
+    movementInstruction?: string;
+  };
   initiatorCheck: CheckResult;
   oppositionCheck?: CheckResult;
+  checkEdits?: Partial<Record<CombatParticipantRole, CombatCheckEditRecord>>;
+  checkSetups?: Partial<Record<CombatParticipantRole, CheckSetupSnapshot>>;
   quarrel?: QuarrelResult;
   actingAttacker?: CombatParticipantRole;
   actingDefender?: CombatParticipantRole;
@@ -298,6 +388,16 @@ export interface CombatWorkflowRecord {
   resolution?: CombatResolutionRecord;
   cancellation?: CombatCancellationRecord;
   error?: CombatResolutionError;
+}
+
+export interface CombatCheckEditRecord {
+  /** Immutable baseline captured before the first edit or reroll. */
+  originalCheck: CheckResult;
+  luckSpent: number;
+  luckModifier: number;
+  hitModifier: number;
+  rerolls: number;
+  updatedByUserId: string;
 }
 
 export type InjurySeverity = "deflected" | "minor" | "major" | "severe";
@@ -369,6 +469,8 @@ export interface CheckRollCommand {
   label: string;
   request: Omit<CheckRequest, "target"> & { target?: number };
   createChatMessage?: boolean;
+  context?: CheckContext;
+  setup?: CheckSetupSelection;
 }
 
 export interface QuarrelRollCommand {
@@ -430,7 +532,11 @@ export interface CombatStartCommand {
   oppositionActorUuid: string;
   initiatorStatId: ActorCheckStatId;
   initiatorWeaponItemId?: string;
+  attackMode?: CombatAttackMode;
+  attackManeuver?: CombatAttackManeuver;
+  calledShot?: Pick<CombatCalledShot, "generalLocation" | "specificLocationRoll">;
   rollRequest?: CheckRollRequest;
+  checkSetup?: CheckSetupSelection;
 }
 
 interface CombatWorkflowCommandBase {
@@ -443,7 +549,21 @@ export interface CombatRespondCommand extends CombatWorkflowCommandBase {
   type: "combat.respond";
   oppositionStatId: ActorCheckStatId;
   oppositionWeaponItemId?: string;
+  responseManeuver?: CombatResponseManeuver;
   rollRequest?: CheckRollRequest;
+  checkSetup?: CheckSetupSelection;
+}
+
+export interface CombatEditCheckCommand extends CombatWorkflowCommandBase {
+  type: "combat.editCheck";
+  role: CombatParticipantRole;
+  roll?: number;
+  modifiedTarget?: number;
+  hitModifier?: number;
+  reverse?: boolean;
+  luckModifier?: number;
+  reroll?: boolean;
+  reset?: boolean;
 }
 
 export interface CombatRecordCostCommand extends CombatWorkflowCommandBase {
@@ -499,6 +619,7 @@ export type WitchIronCommand =
   | InjuryCreateCommand
   | CombatStartCommand
   | CombatRespondCommand
+  | CombatEditCheckCommand
   | CombatRecordCostCommand
   | CombatChooseLocationCommand
   | CombatAdjustLocationCommand
@@ -530,6 +651,7 @@ export interface WitchIronSystemApi {
   readonly version: typeof WITCH_IRON_API_VERSION;
   checks: {
     resolve(request: CheckRequest): CheckResult;
+    preview(context: CheckContext): Promise<CheckPreview>;
   };
   quarrels: {
     resolve(request: QuarrelRequest): QuarrelResult;

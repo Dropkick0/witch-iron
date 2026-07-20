@@ -24,6 +24,15 @@
     <label>Check
       <select data-attack-stat>{{#each attackStats}}<option value="{{id}}">{{label}}</option>{{/each}}</select>
     </label>
+    <label>Attack
+      <select data-attack-mode><option value="melee">Melee</option><option value="ranged">Ranged</option></select>
+    </label>
+    <label>Maneuver
+      <select data-attack-maneuver>{{#each attackManeuvers}}<option value="{{id}}">{{label}}</option>{{/each}}</select>
+    </label>
+    <label data-called-shot-field hidden>Exact Location
+      <select data-called-shot-location>{{#each calledShotOptions}}<option value="{{value}}">{{label}}</option>{{/each}}</select>
+    </label>
     <label>Weapon
       <select data-attack-weapon><option value="">Automatic / Unarmed</option>{{#each equipment.equippedWeapons}}<option value="{{itemId}}">{{name}} · Damage {{effectiveDamage}}</option>{{/each}}</select>
     </label>

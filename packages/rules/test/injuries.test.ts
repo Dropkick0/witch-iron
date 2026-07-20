@@ -15,15 +15,47 @@ test("specific Injury locations are deterministic and stable for every general l
   }
 });
 
-test("Injury severity produces schema-ready treatment and location-aware Conditions", () => {
+test("canonical Injury tables produce named wounds, title-cased effects, and structured Conditions", () => {
   const minor = resolveInjury("head", 2, { specificLocationRoll: 2 });
   const major = resolveInjury("torso", 5, { specificLocationRoll: 3 });
   const severe = resolveInjury("leftArm", 8, { specificLocationRoll: 4 });
   assert.equal(minor.severity, "minor");
+  assert.equal(minor.name, "Missing Teeth");
+  assert.equal(minor.specificLocationLabel, "Jaw");
+  assert.equal(minor.effect, "Pain 2; d10 Lost");
   assert.deepEqual(minor.appliedConditions, [{ id: "pain", rating: 2 }]);
-  assert.equal(major.treatmentType, "chirurgy");
+  assert.equal(major.name, "Hairline Fracture");
+  assert.equal(major.treatmentType, "none");
   assert.deepEqual(major.appliedConditions, [{ id: "trauma", rating: 2, location: "torso" }]);
-  assert.deepEqual(severe.appliedConditions[0], { id: "trauma", rating: 3, location: "leftArm" });
+  assert.equal(severe.name, "Torn Artery");
+  assert.deepEqual(severe.appliedConditions, [{ id: "bleed", rating: 3 }]);
+});
+
+test("canonical treatment markers resolve to Medical Aid or Surgery difficulty", () => {
+  const aid = resolveInjury("head", 6, { specificLocationRoll: 5 });
+  const surgery = resolveInjury("head", 5, { specificLocationRoll: 3 });
+  assert.equal(aid.name, "Lid Removed");
+  assert.equal(aid.treatmentType, "medical-aid");
+  assert.equal(aid.treatmentDifficulty, 3);
+  assert.equal(surgery.name, "Tinnitus");
+  assert.equal(surgery.specificLocationLabel, "Left Ear");
+  assert.equal(surgery.treatmentType, "surgery");
+  assert.equal(surgery.treatmentDifficulty, 5);
+});
+
+test("severity 8 Left Eye resolves the canonical Popped Out Eye Surgery plan", () => {
+  const injury = resolveInjury("head", 8, { specificLocationRoll: 5 });
+  assert.equal(injury.name, "Popped Out Eye");
+  assert.equal(injury.specificLocationLabel, "Left Eye");
+  assert.equal(injury.effect, "Lost Eye");
+  assert.equal(injury.treatmentType, "surgery");
+  assert.equal(injury.treatmentProcedure, "Eye Reinsertion");
+  assert.equal(injury.treatmentDifficulty, 6);
+  assert.equal(injury.failedTreatment, "Permanent");
+  assert.equal(injury.afterCare, "Clean Up");
+  assert.equal(injury.afterCareDifficulty, 3);
+  assert.equal(injury.failedAfterCare, "Consumption");
+  assert.deepEqual(injury.appliedConditions, []);
 });
 
 test("Injury resolution rejects deflection and invalid explicit rolls", () => {

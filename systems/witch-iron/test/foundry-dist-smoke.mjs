@@ -4,6 +4,7 @@ const hooks = new Map();
 const sheets = [];
 const itemSheets = [];
 const chats = [];
+let applicationRenders = 0;
 
 class MockActorSheetV2 {
   constructor({ actor }) {
@@ -20,7 +21,7 @@ class MockItemSheetV2 {
 }
 
 class MockApplicationV2 {
-  async render() {}
+  async render() { applicationRenders += 1; }
   async close() {}
 }
 
@@ -109,7 +110,8 @@ await DescendantSheet.DEFAULT_OPTIONS.actions.rollStat.call(
   { preventDefault() {} },
   { dataset: { statId: "muscle", label: "Muscle" } },
 );
-assert.equal(chats.length, 1);
+assert.equal(chats.length, 0);
+assert.equal(applicationRenders, 1);
 assert.deepEqual((await sheet._prepareContext({})).equipment.weapons, []);
 
 console.log("Foundry V14 bundle smoke test passed.");

@@ -9,26 +9,65 @@ export function renderCombatWorkflowCard(record: CombatWorkflowRecord): string {
   return `<article class="witch-iron chat-card combat-workflow-card" data-workflow-id="${escape(record.workflowId)}" data-revision="${record.revision}">
     <h2 class="wi-black-bar wi-combat-phase">${phaseBar(record)}</h2>
     <header class="wi-combat-header">${duel(record)}</header>
+    ${checkStrip(record)}
     ${activeContext(record, participant)}
     ${primaryOutcome(record)}
     ${controls}
     <details class="wi-combat-disclosure"><summary>Combat Record</summary><dl class="wi-combat-summary">
-      <dt>Initiator Check</dt><dd>${check(record.initiatorCheck)}</dd>
-      <dt>Opposition Check</dt><dd>${record.oppositionCheck ? check(record.oppositionCheck) : "Awaiting response"}</dd>
+      <dt class="wi-record-section">Opposed Checks</dt><dd class="wi-record-section-spacer"></dd>
+      ${record.attack ? `<dt>Attack</dt><dd>${label(record.attack.mode)} · ${label(record.attack.maneuver)}${record.attack.hitModifier ? ` (${signed(record.attack.hitModifier)} Hits)` : ""}${record.attack.calledShot ? ` · ${escape(record.attack.calledShot.specificLocationLabel)}` : ""}</dd>` : ""}
+      ${record.response ? `<dt>Response</dt><dd>${label(record.response.maneuver)}${record.response.hitModifier ? ` (${signed(record.response.hitModifier)} Hits)` : ""}${record.response.canCounterInjure ? " · may counter-injure" : " · avoids damage only"}</dd>` : ""}
+      <dt>Initiator Check</dt><dd>${check(record.initiatorCheck)}${modifiedMark(record, "initiator")}${checkAudit(record, "initiator")}${checkSetupAudit(record, "initiator")}</dd>
+      <dt>Opposition Check</dt><dd>${record.oppositionCheck ? `${check(record.oppositionCheck)}${modifiedMark(record, "opposition")}${checkAudit(record, "opposition")}${checkSetupAudit(record, "opposition")}` : "Awaiting response"}</dd>
       ${record.quarrel ? `<dt>Quarrel</dt><dd>${escape(record.quarrel.outcome)}; ${signed(record.quarrel.netHits)} Net Hits</dd>` : ""}
       ${record.availableHits !== undefined ? `<dt>Available Hits</dt><dd>${record.availableHits}</dd>` : ""}
       ${record.actingAttacker ? `<dt>Acting Attacker</dt><dd>${participant(record.actingAttacker === "initiator" ? record.initiator : record.opposition)}</dd>` : ""}
       ${record.cost?.note ? `<dt>Victory at a Cost</dt><dd>${escape(record.cost.note)}</dd>` : ""}
-      ${location?.initial ? `<dt>Initial Hit Location</dt><dd>${label(location.initial)}</dd>` : ""}
+      ${record.avoidance ? `<dt>Outcome</dt><dd>Attack avoided with ${label(record.avoidance.maneuver)}.${record.avoidance.movementInstruction ? ` ${escape(record.avoidance.movementInstruction)}` : ""}</dd>` : ""}
+      ${location?.initial ? `<dt class="wi-record-section">Location &amp; Hits</dt><dd class="wi-record-section-spacer"></dd><dt>Initial Hit Location</dt><dd>${label(location.initial)}</dd>` : ""}
       ${location?.path ? `<dt>Adjustment Path</dt><dd>${location.path.map(label).join(" → ")}</dd><dt>Final Hit Location</dt><dd>${label(location.final ?? location.initial!)}</dd>` : ""}
       ${location?.hitsSpent !== undefined ? `<dt>Hits</dt><dd>${location.hitsSpent} spent; ${location.hitsRemaining} remaining</dd>` : ""}
+      ${wear?.attacker || wear?.defender ? `<dt class="wi-record-section">Battle Wear</dt><dd class="wi-record-section-spacer"></dd>` : ""}
       ${wear?.attacker ? `<dt>Weapon Wear</dt><dd>${wear.attacker.weaponWear}</dd>` : ""}
-      ${wear?.defender ? `<dt>Armor Wear</dt><dd>${wear.defender.armorWearAllocations.map((value) => `${escape(value.armorItemId)}: ${value.amount}`).join(", ") || "0"}</dd>` : ""}
-      ${resolution ? resolutionRows(resolution) : ""}
+      ${wear?.defender ? `<dt>Armor Wear</dt><dd>${wear.defender.armorWearAllocations.map((value) => `${escape(value.armorItemName ?? "Armor")}: ${value.amount}`).join(", ") || "0"}</dd>` : ""}
+      ${resolution ? `<dt class="wi-record-section">Damage &amp; Injury</dt><dd class="wi-record-section-spacer"></dd>${resolutionRows(resolution, record)}` : ""}
       ${record.cancellation ? `<dt>Cancelled</dt><dd>${record.cancellation.reason ? escape(record.cancellation.reason) : "No reason recorded"}</dd>` : ""}
       ${record.error ? `<dt>Resolution Error</dt><dd>${escape(record.error.message)}; compensation ${record.error.compensationSucceeded ? "succeeded" : "requires recovery"}</dd>` : ""}
     </dl></details>
   </article>`;
+}
+
+function checkStrip(record: CombatWorkflowRecord): string {
+  if (!(["awaitingResponse", "awaitingCost", "awaitingLocation"].includes(record.status) || record.avoidance)) return "";
+  return `<section class="wi-opposed-check-strip" aria-label="Opposed Checks">
+    ${checkSummary(record, "initiator")}
+    ${record.oppositionCheck ? checkSummary(record, "opposition") : `<div class="wi-check-summary is-waiting"><span>Opposition</span><strong>Awaiting response</strong></div>`}
+    <small><strong>Right-Click to Modify Roll${record.checkEdits?.initiator || record.checkEdits?.opposition ? " · * Modified" : ""}</strong></small>
+  </section>`;
+}
+
+function checkSummary(record: CombatWorkflowRecord, role: CombatParticipantRole): string {
+  const result = role === "initiator" ? record.initiatorCheck : record.oppositionCheck!;
+  const actor = role === "initiator" ? record.initiator : record.opposition;
+  const audit = record.checkEdits?.[role];
+  const bonus = audit?.hitModifier ?? (result.outcome === "success" || result.outcome === "critical" ? result.hits - result.naturalHits : 0);
+  return `<article class="wi-check-summary" tabindex="0" data-wi-check-role="${role}" title="Right-click to modify this Check">
+    <span>${role === "initiator" ? "Initiator" : "Opposition"} · ${escape(actor.actorName)}</span>
+    <strong><b class="wi-number">${result.roll}</b>${audit ? "*" : ""} / ${result.modifiedTarget}% · ${signed(result.hits)} Hits</strong>
+    <small>Natural ${signed(result.naturalHits)} · +Hits ${signed(bonus)}${audit?.luckSpent ? ` · Luck ${signed(audit.luckModifier ?? 0)} (${audit.luckSpent} spent)` : ""}</small>
+  </article>`;
+}
+
+function checkAudit(record: CombatWorkflowRecord, role: CombatParticipantRole): string {
+  const audit = record.checkEdits?.[role];
+  return audit ? ` · +Hits ${signed(audit.hitModifier ?? 0)}; Luck ${signed(audit.luckModifier ?? 0)} (${audit.luckSpent} spent); ${audit.rerolls} reroll${audit.rerolls === 1 ? "" : "s"}` : "";
+}
+
+function checkSetupAudit(record: CombatWorkflowRecord, role: CombatParticipantRole): string {
+  const setup = record.checkSetups?.[role];
+  if (!setup) return "";
+  const sources = setup.selectedModifiers.map((option) => `${escape(option.label)} ${signed(option.targetDelta)}%/${signed(option.hitsDelta)} Hits`).join("; ") || "no numeric sources";
+  return ` · Setup ${setup.baseTarget}%→${setup.finalTarget}%; ${signed(setup.hitsDelta)} Hits (${sources})`;
 }
 
 function duel(record: CombatWorkflowRecord): string {
@@ -42,12 +81,12 @@ function duel(record: CombatWorkflowRecord): string {
 function duelist(value: CombatParticipant, role: CombatParticipantRole, record: CombatWorkflowRecord): string {
   const acting = record.actingAttacker === role ? "Attacker" : record.actingDefender === role ? "Defender" : role === "initiator" ? "Initiator" : "Opposition";
   const result = role === "initiator" ? record.initiatorCheck : record.oppositionCheck;
-  return `<section class="wi-combat-duelist">
+  return `<section class="wi-combat-duelist" data-wi-check-role="${role}" title="${result ? "Right-click to modify this Check" : "Awaiting Check"}">
     <img src="icons/svg/mystery-man.svg" data-wi-participant-portrait data-actor-uuid="${escape(value.actorUuid)}" alt="Portrait of ${escape(value.actorName)}">
     <span class="wi-combat-role">${acting}</span>
     <strong>${escape(value.actorName)}</strong>
     <small>${value.weaponName ? escape(value.weaponName) : "Unarmed"}</small>
-    ${result ? `<span class="wi-combat-roll"><b class="wi-number">${result.roll}</b> / ${result.modifiedTarget}% · <b class="wi-number">${signed(result.hits)}</b> Hits</span>` : `<span class="wi-combat-roll">Awaiting roll</span>`}
+    ${result ? `<span class="wi-combat-roll"><b class="wi-number">${result.roll}</b>${record.checkEdits?.[role] ? "*" : ""} / ${result.modifiedTarget}% · <b class="wi-number">${signed(result.hits)}</b> Hits</span>` : `<span class="wi-combat-roll">Awaiting roll</span>`}
   </section>`;
 }
 
@@ -65,19 +104,19 @@ function phaseControls(record: CombatWorkflowRecord): string {
   const cancel = `<button type="button" class="wi-secondary-action" data-wi-combat-action="cancel" ${common}>Cancel Combat</button>`;
   switch (record.status) {
     case "awaitingResponse": return `<div class="wi-combat-controls"><div data-wi-response-fields></div><button type="button" class="wi-primary-action" data-wi-combat-action="respond" ${common}>Respond</button>${cancel}</div>`;
-    case "awaitingCost": return `<div class="wi-combat-controls"><label>Consequence <input data-wi-cost maxlength="1000" required></label><button type="button" class="wi-primary-action" data-wi-combat-action="recordCost" ${common}>Record Cost</button>${cancel}</div>`;
+    case "awaitingCost": return `<div class="wi-combat-controls"><p>Both sides failed equally. Continue with the agreed cost.</p><button type="button" class="wi-primary-action" data-wi-combat-action="recordCost" ${common}>Continue at a Cost</button>${cancel}</div>`;
     case "awaitingLocation": return locationLauncher(record, "initial", common, cancel);
     case "awaitingAdjustment": return locationLauncher(record, "adjustment", common, cancel);
     case "awaitingBattleWear": {
       const attacker = record.battleWear?.attacker
         ? `<p class="wi-commitment-status">Attacker committed ${record.battleWear.attacker.weaponWear} Weapon Wear.</p>`
-        : `<label>Weapon Wear <input type="number" min="0" step="1" value="0" data-wi-weapon-wear></label><button type="button" class="wi-primary-action" data-wi-combat-action="commitAttackerWear" ${common}>Commit Wear</button>`;
+        : `<div class="wi-wear-equation"><span>Damage</span><strong class="wi-number" data-wi-base-damage>—</strong><span>+</span><output class="wi-number" data-wi-weapon-wear-value>0</output><span>Battle Wear</span></div><label class="wi-wear-slider"><input type="range" min="0" step="1" value="0" data-wi-weapon-wear aria-label="Weapon Battle Wear"></label><button type="button" class="wi-primary-action" data-wi-combat-action="commitAttackerWear" ${common}>Commit Wear</button>`;
       const defender = record.battleWear?.defender
         ? `<p class="wi-commitment-status">Defender committed ${record.battleWear.defender.armorWearAllocations.reduce((sum, value) => sum + value.amount, 0)} Armor Wear.</p>`
-        : `<div data-wi-armor-allocations></div><button type="button" class="${record.battleWear?.attacker ? "wi-primary-action" : "wi-secondary-action"}" data-wi-combat-action="commitDefenderWear" ${common}>Commit Wear</button>`;
+        : `<div class="wi-wear-equation"><span>Soak</span><strong class="wi-number" data-wi-base-soak>—</strong><span>+</span><output class="wi-number" data-wi-armor-dice>0d6</output><span>Battle Wear</span></div><div data-wi-armor-allocations></div><button type="button" class="${record.battleWear?.attacker ? "wi-primary-action" : "wi-secondary-action"}" data-wi-combat-action="commitDefenderWear" ${common}>Commit &amp; Resolve</button>`;
       return `<div class="wi-combat-controls wi-battle-wear-controls"><section class="wi-wear-choice"><h3>Attacker · Weapon Wear</h3>${attacker}</section><section class="wi-wear-choice"><h3>Defender · Armor Wear</h3>${defender}</section>${cancel}</div>`;
     }
-    case "readyToResolve": return `<div class="wi-combat-controls"><label>Armor d6 Rolls <input type="text" data-wi-armor-rolls placeholder="Blank for automatic rolls"></label><button type="button" class="wi-primary-action" data-wi-combat-action="resolve" ${common}>Resolve Combat</button>${cancel}</div>`;
+    case "readyToResolve": return `<div class="wi-combat-controls wi-auto-resolve-status"><strong>Rolling Armor Wear and resolving damage…</strong>${cancel}</div>`;
     default: return "";
   }
 }
@@ -98,6 +137,7 @@ function locationLauncher(record: CombatWorkflowRecord, mode: "initial" | "adjus
 }
 
 function phaseBar(record: CombatWorkflowRecord): string {
+  if (record.avoidance) return "ATTACK AVOIDED";
   return ({
     awaitingResponse: "DEFENDER RESPONDS",
     awaitingCost: "VICTORY AT A COST",
@@ -111,23 +151,28 @@ function phaseBar(record: CombatWorkflowRecord): string {
 }
 
 function primaryOutcome(record: CombatWorkflowRecord): string {
+  if (record.avoidance) return `<section class="wi-combat-outcome" aria-label="Final combat result"><span>${label(record.avoidance.maneuver)}</span><strong>Attack Avoided</strong><span>${signed(record.avoidance.netHits)} Net Hits</span></section>${record.avoidance.movementInstruction ? `<p class="wi-maneuver-consequence">${escape(record.avoidance.movementInstruction)}</p>` : ""}`;
   if (!record.resolution) return "";
   const value = record.resolution;
-  return `<section class="wi-combat-outcome" aria-label="Final combat result"><span>${label(value.finalLocation)}</span><strong class="wi-number">${value.finalDamage} Damage</strong><span>${label(value.severity)}</span></section>`;
+  const injury = value.injury
+    ? `<section class="wi-combat-injury-result" aria-label="Resolved Injury"><span>Injury</span><button type="button" class="wi-injury-link" data-wi-injury-uuid="${escape(value.injuryItemUuid ?? "")}"><i class="fa-solid fa-bone" aria-hidden="true"></i> ${escape(value.injury.name)}</button><small>${escape(value.injury.specificLocationLabel)} · ${escape(value.injury.effect)}</small></section>`
+    : "";
+  return `<section class="wi-combat-outcome" aria-label="Final combat result"><span>${label(value.finalLocation)}</span><strong class="wi-number">${value.finalDamage} Damage</strong><span>${label(value.severity)}</span></section>${injury}`;
 }
 
-function resolutionRows(value: NonNullable<CombatWorkflowRecord["resolution"]>): string {
+function resolutionRows(value: NonNullable<CombatWorkflowRecord["resolution"]>, record: CombatWorkflowRecord): string {
   return `<dt>Damage Sources</dt><dd>${value.actorBaseDamage} base + ${value.weaponEffectiveDamage} weapon + ${value.weaponWearSpent} Wear + ${value.hitsRemaining} Hits</dd>
     <dt>Armor at ${label(value.finalLocation)}</dt><dd>${value.armorAtFinalLocation.map((item) => `${escape(item.armorName)} ${item.effectiveArmor}`).join(", ") || "None"}</dd>
     <dt>Soak</dt><dd>${value.actorBaseSoak} base + ${value.armorEffectiveSoak} armor + ${value.armorWearSoak} Wear = ${value.defenderSoak}</dd>
     <dt>Damage Result</dt><dd>${value.rawDamage} raw; ${value.finalDamage} final (${label(value.severity)})</dd>
     <dt>Armor Rolls</dt><dd>${value.armorWearRolls.join(", ") || "None"}</dd>
-    ${value.injury ? `<dt>Injury</dt><dd>${escape(value.injury.name)} — ${escape(value.injury.specificLocationLabel)}; ${escape(value.injury.effect)}</dd>` : `<dt>Injury</dt><dd>Deflected; none created</dd>`}
+    ${value.injury ? `<dt>Injury</dt><dd><button type="button" class="wi-injury-link" data-wi-injury-uuid="${escape(value.injuryItemUuid ?? "")}"><i class="fa-solid fa-bone" aria-hidden="true"></i> ${escape(value.injury.name)}</button> — ${escape(value.injury.specificLocationLabel)}; ${escape(value.injury.effect)}</dd>` : `<dt>Injury</dt><dd>Deflected; none created</dd>`}
     <dt>Applied Conditions</dt><dd>${value.appliedConditions.map((item) => `${label(item.id)} ${item.rating}${item.location ? ` (${label(item.location)})` : ""}`).join(", ") || "None"}</dd>
-    <dt>Remaining Durability</dt><dd>Weapon ${value.weaponRemainingDurability ?? "—"}; Armor ${value.armorRemainingDurability.map((item) => `${escape(item.armorItemId)} ${item.remaining}`).join(", ") || "—"}</dd>`;
+    <dt>Remaining Durability</dt><dd>Weapon ${record.actingAttacker ? escape((record.actingAttacker === "initiator" ? record.initiator : record.opposition).weaponName ?? "Unarmed") : "—"}: ${value.weaponRemainingDurability ?? "—"}; Armor ${value.armorRemainingDurability.map((item) => `${escape(item.armorItemName ?? value.armorAtFinalLocation.find((armor) => armor.armorItemId === item.armorItemId)?.armorName ?? "Armor")}: ${item.remaining}`).join(", ") || "—"}</dd>`;
 }
 
 function check(value: CombatWorkflowRecord["initiatorCheck"]): string { return `${value.roll} / ${value.modifiedTarget}% — ${signed(value.hits)} Hits (${label(value.outcome)})`; }
+function modifiedMark(record: CombatWorkflowRecord, role: CombatParticipantRole): string { return record.checkEdits?.[role] ? " *" : ""; }
 function signed(value: number): string { return value >= 0 ? `+${value}` : String(value); }
 function label(value: string): string { return escape(value.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/-/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase())); }
 function escape(value: string): string {

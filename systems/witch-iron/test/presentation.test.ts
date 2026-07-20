@@ -48,16 +48,26 @@ test("Actor identity part exposes an always-visible player combat action", async
   assert.match(template, /data-attack-controls/);
   assert.match(template, /data-attack-stat/);
   assert.match(template, /data-attack-weapon/);
+  assert.match(template, /data-attack-mode/);
+  assert.match(template, /data-attack-maneuver/);
   assert.match(template, /data-action="startAttack"/);
   assert.match(template, /Target exactly one token/);
 });
 
 test("combat anatomy and HUD templates use accessible native controls and one root", async () => {
   const card = await readFile(new URL("../src/chat/combat-card.ts", import.meta.url), "utf8");
+  const actions = await readFile(new URL("../src/chat/combat-actions.ts", import.meta.url), "utf8");
   const dialog = (await readFile(new URL("../templates/dialogs/combat-location.hbs", import.meta.url), "utf8")).trim();
   const body = (await readFile(new URL("../templates/shared/anatomy-body.hbs", import.meta.url), "utf8")).trim();
   const hud = (await readFile(new URL("../templates/hud/combat-hud.hbs", import.meta.url), "utf8")).trim();
   assert.match(card, /data-wi-combat-action=\"openLocation\"/);
+  assert.doesNotMatch(card, /data-wi-armor-rolls/);
+  assert.match(card, /data-wi-injury-uuid/);
+  assert.doesNotMatch(card, /Retry Resolution|Armor d6 Rolls|data-wi-combat-action="resolve"/);
+  assert.match(card, /Rolling Armor Wear and resolving damage/);
+  assert.match(card, /Right-Click to Modify Roll/);
+  assert.match(actions, /dataset\.wiResponseManeuver/);
+  assert.match(actions, /record\.status === \"readyToResolve\"[\s\S]*resolveAutomatically/);
   assert.match(body, /role=\"group\" aria-label=\"Hit Locations\"/);
   assert.match(body, /<button type=\"button\" class=\"wi-body-marker/);
   assert.match(dialog, /aria-live=\"polite\"/);
@@ -68,6 +78,8 @@ test("combat anatomy and HUD templates use accessible native controls and one ro
   assert.match(hud, /^<div class="wi-hud-shell/);
   assert.match(hud, /aria-label="Witch Iron combat HUD"/);
   assert.match(hud, /data-action="selectActor"/);
+  assert.match(hud, /aria-pressed="\{\{pinned\}\}"/);
+  assert.doesNotMatch(hud, /data-action="scaleHud"/);
   assert.match(hud, /anatomy-body\.hbs/);
   assert.match(hud, /Effective Weapon Damage/);
   assert.match(hud, /aria-label="\{\{label\}\} Condition icon"/);
@@ -80,9 +92,19 @@ test("combat UI CSS is scoped, bundles local fonts, and has responsive HUD safeg
   assert.match(css, /IMFellEnglishSC-Regular\.ttf/);
   assert.match(css, /EBGaramond-Variable\.ttf/);
   assert.match(css, /\.witch-iron-combat-hud\s*\{/);
+  assert.match(css, /resize:\s*both/);
+  assert.match(css, /\.witch-iron-combat-hud\.wi-hud-minimized/);
   assert.match(css, /\.witch-iron\.actor-sheet \.wi-sheet-tab\s*\{[\s\S]*?overflow-y:\s*auto/);
   assert.match(css, /\.witch-iron\.actor-sheet \.wi-sheet-tabs a\.active\s*\{/);
   assert.match(css, /\.witch-iron-combat-hud \.wi-body-marker\s*\{[\s\S]*?width:/);
+  assert.match(css, /\.wi-body-marker-head\s*\{[^}]*left:\s*1%/);
+  assert.match(css, /\.wi-body-marker-torso\s*\{[^}]*right:\s*1%/);
+  assert.match(css, /\.wi-body-marker-leftLeg\s*\{[^}]*top:\s*252px/);
+  assert.match(css, /\.witch-iron-location-dialog \.wi-body-silhouette\s*\{[^}]*width:\s*172px;[^}]*height:\s*390px/);
+  assert.match(css, /grid-template-rows:\s*auto auto auto auto 402px auto/);
+  assert.match(css, /\.wi-wear-slider input\[type="range"\]/);
+  assert.match(css, /\.wi-opposed-check-strip/);
+  assert.match(css, /\.witch-iron-check-dialog/);
   assert.match(css, /@media \(max-width: 900px\), \(max-height: 720px\)/);
   assert.match(css, /:focus-visible/);
   assert.match(css, /prefers-reduced-motion/);

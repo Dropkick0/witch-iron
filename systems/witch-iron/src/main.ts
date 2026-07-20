@@ -29,6 +29,9 @@ Hooks.once("init", () => {
     choices: { normal: "Normal", compact: "Compact" }, default: "normal",
     onChange: scheduleCombatHudRefresh,
   });
+  for (const [key, type, defaultValue] of [
+    ["combatHudPosition", String, ""], ["combatHudSize", String, ""], ["combatHudMinimized", Boolean, false], ["combatHudPinnedActor", String, ""],
+  ] as const) game.settings.register("witch-iron", key, { name: key, scope: "client", config: false, type, default: defaultValue, onChange: scheduleCombatHudRefresh });
   registerDataModels();
   registerActorSheets();
   registerItemSheets();

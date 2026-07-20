@@ -7,7 +7,7 @@ class MockApplicationV2 { async render() { renders++; } async close() {} }
 Object.assign(globalThis, {
   foundry: { applications: { api: { ApplicationV2: MockApplicationV2, HandlebarsApplicationMixin: (Base: unknown) => Base } } },
   Hooks: { once(name: string, callback: (...args: any[]) => unknown) { hooks.set(name, [...(hooks.get(name) ?? []), callback]); }, on(name: string, callback: (...args: any[]) => unknown) { hooks.set(name, [...(hooks.get(name) ?? []), callback]); } },
-  game: { user: { character: null }, settings: { get(_namespace: string, key: string) { return key === "combatHudVisible" ? true : "normal"; } } },
+  game: { user: { character: null }, settings: { get(_namespace: string, key: string) { return key === "combatHudVisible" ? true : key === "combatHudPinnedActor" ? "" : key === "combatHudMinimized" ? false : "normal"; } } },
   canvas: { tokens: { controlled: [] } },
 });
 
@@ -71,6 +71,17 @@ test("HUD context follows controlled Actors, supports local tab switching, and d
   context = await application._prepareContext();
   assert.equal(context.actorUuid, second.uuid);
   assert.equal(sheetsOpened, 0);
+});
+
+test("HUD accepts token-backed synthetic Actor UUIDs as pinned movement locks", async () => {
+  const synthetic = actor("Scene.scene.Token.token.Actor.synthetic");
+  (globalThis as any).canvas.tokens.controlled = [{ actor: synthetic }];
+  const priorGet = (globalThis as any).game.settings.get;
+  (globalThis as any).game.settings.get = (_namespace: string, key: string) => key === "combatHudPinnedActor" ? synthetic.uuid : key === "combatHudVisible" ? true : key === "combatHudMinimized" ? false : "normal";
+  const context: any = await new CombatHud()._prepareContext();
+  assert.equal(context.actorUuid, synthetic.uuid);
+  assert.equal(context.pinned, true);
+  (globalThis as any).game.settings.get = priorGet;
 });
 
 test("HUD refresh hooks debounce bursts into one render", async () => {

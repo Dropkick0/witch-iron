@@ -1,4 +1,4 @@
-import { WITCH_IRON_API_VERSION, type WitchIronSystemApi } from "@witch-iron/contracts";
+import { WITCH_IRON_API_VERSION, type CheckContext, type WitchIronSystemApi } from "@witch-iron/contracts";
 import {
   overwhelmModifier,
   resolveCheck,
@@ -11,6 +11,7 @@ import { createCommandExecutor } from "./commands.ts";
 import { buildActorCombatProfile } from "./combat-profile.ts";
 import { legalActionsForWorkflow, workflowForMessage } from "./combat-workflow.ts";
 import { executeCombatThroughSocket } from "./socket.ts";
+import { previewCheck } from "./check-builder.ts";
 
 export function createSystemApi(): WitchIronSystemApi {
   const executeLocal = createCommandExecutor();
@@ -31,7 +32,11 @@ export function createSystemApi(): WitchIronSystemApi {
   };
   return Object.freeze({
     version: WITCH_IRON_API_VERSION,
-    checks: Object.freeze({ resolve: resolveCheck }),
+    checks: Object.freeze({ resolve: resolveCheck, async preview(context: CheckContext) {
+      const document = await fromUuid(context.actorUuid);
+      if (!document || document.documentName !== "Actor") throw new Error(`Actor not found: ${context.actorUuid}`);
+      return previewCheck(document, context);
+    } }),
     quarrels: Object.freeze({ resolve: resolveQuarrel }),
     combat: Object.freeze({
       resolveDamage: resolveCombatDamage,

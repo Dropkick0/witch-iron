@@ -9,6 +9,7 @@ declare const game: {
   settings: {
     register(namespace: string, key: string, data: Record<string, unknown>): void;
     get(namespace: string, key: string): unknown;
+    set(namespace: string, key: string, value: unknown): Promise<unknown>;
   };
   user: FoundryUser;
   users: Iterable<FoundryUser> & { get(id: string): FoundryUser | undefined };
@@ -96,11 +97,12 @@ interface FoundryActorDocument {
   system: {
     abilities?: Partial<Record<import("@witch-iron/contracts").AbilityId, { value: number; bonus: number }>>;
     stats?: { score?: number; [key: string]: unknown };
+    luck?: { value: number; max: number };
     conditions?: import("@witch-iron/contracts").RatedCondition[];
     [key: string]: unknown;
   };
   update(changes: Record<string, unknown>): Promise<unknown>;
-  sheet?: { render(force?: boolean): unknown };
+  sheet: { render(force?: boolean): unknown };
   createEmbeddedDocuments(type: "Item", data: Record<string, unknown>[]): Promise<FoundryItemDocument[]>;
   deleteEmbeddedDocuments?(type: "Item", ids: string[]): Promise<unknown>;
   testUserPermission?(user: string | FoundryUser, level: "OWNER"): boolean;

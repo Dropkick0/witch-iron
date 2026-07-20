@@ -51,6 +51,9 @@ export class CombatHud extends ApplicationBase {
     actions: {
       selectActor(this: CombatHud, _event: PointerEvent, target: HTMLElement) { this.selectedActorUuid = target.dataset.actorUuid; void this.render(true); },
       openActor(this: CombatHud) { this.selectedActor?.sheet?.render(true); },
+      toggleMinimize(this: CombatHud) { void game.settings.set("witch-iron", "combatHudMinimized", !game.settings.get("witch-iron", "combatHudMinimized")); },
+      pinActor(this: CombatHud) { void game.settings.set("witch-iron", "combatHudPinnedActor", game.settings.get("witch-iron", "combatHudPinnedActor") === this.selectedActor?.uuid ? "" : this.selectedActor?.uuid ?? ""); },
+      resetHud(this: CombatHud) { void Promise.all([game.settings.set("witch-iron", "combatHudPosition", ""), game.settings.set("witch-iron", "combatHudSize", "")]); },
     },
   };
   static PARTS = { main: { template: "systems/witch-iron/templates/hud/combat-hud.hbs", templates: ["systems/witch-iron/templates/shared/anatomy-body.hbs"], scrollable: [""] } };
@@ -62,12 +65,53 @@ export class CombatHud extends ApplicationBase {
 
   async _prepareContext(): Promise<Record<string, unknown>> {
     this.candidates = eligibleHudActors(canvas?.tokens?.controlled ?? [], game.user.character);
+    const storedPinnedUuid = String(game.settings.get("witch-iron", "combatHudPinnedActor") ?? "");
+    // Linked Actors use Actor.* UUIDs while unlinked token Actors use
+    // Scene.*.Token.* synthetic UUIDs. Both are valid pin targets.
+    const pinnedUuid = storedPinnedUuid;
+    if (pinnedUuid && !this.candidates.some((candidate) => candidate.uuid === pinnedUuid)) {
+      const pinned = await fromUuid(pinnedUuid).catch(() => null);
+      if (pinned?.documentName === "Actor" && pinned.isOwner) this.candidates = Object.freeze([...this.candidates, { uuid: pinned.uuid, name: pinned.name, ...(pinned.img ? { img: pinned.img } : {}), actor: pinned }]);
+    }
+    if (pinnedUuid) this.selectedActorUuid = pinnedUuid;
     if (!this.candidates.some((candidate) => candidate.uuid === this.selectedActorUuid)) this.selectedActorUuid = this.candidates[0]?.uuid;
     const actor = this.selectedActor;
     return {
       empty: !actor, scale: game.settings.get("witch-iron", "combatHudScale") === "compact" ? "compact" : "normal",
+      minimized: game.settings.get("witch-iron", "combatHudMinimized") === true, pinned: Boolean(actor && pinnedUuid === actor.uuid),
       actors: this.candidates.map((candidate) => ({ uuid: candidate.uuid, name: candidate.name, selected: candidate.uuid === actor?.uuid })),
       ...(actor ? buildCombatHudView(actor, this.selectedWeaponItemId) : {}),
+    };
+  }
+
+  _onRender(): void {
+    const element = (this as unknown as { element?: HTMLElement }).element; if (!element) return;
+    const minimized = game.settings.get("witch-iron", "combatHudMinimized") === true;
+    const pinned = Boolean(game.settings.get("witch-iron", "combatHudPinnedActor"));
+    element.classList.toggle("wi-hud-minimized", minimized);
+    element.classList.toggle("wi-hud-pinned", pinned);
+    const saved = String(game.settings.get("witch-iron", "combatHudPosition") ?? "");
+    if (saved) try { const position = JSON.parse(saved); element.style.left = `${position.x}px`; element.style.top = `${position.y}px`; element.style.bottom = "auto"; } catch {}
+    const savedSize = String(game.settings.get("witch-iron", "combatHudSize") ?? "");
+    if (!minimized && savedSize) try { const size = JSON.parse(savedSize); element.style.width = `${size.width}px`; element.style.height = `${size.height}px`; } catch {}
+    const handle = element.querySelector<HTMLElement>("[data-wi-hud-drag]");
+    handle?.addEventListener("pointerdown", (event) => {
+      if (pinned || (event.target as HTMLElement).closest("button")) return;
+      const rect = element.getBoundingClientRect(); const offsetX = event.clientX - rect.left; const offsetY = event.clientY - rect.top;
+      const move = (value: PointerEvent) => { const x = Math.max(0, Math.min(innerWidth - rect.width, value.clientX - offsetX)); const y = Math.max(0, Math.min(innerHeight - 40, value.clientY - offsetY)); element.style.left = `${x}px`; element.style.top = `${y}px`; element.style.bottom = "auto"; };
+      const up = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); void game.settings.set("witch-iron", "combatHudPosition", JSON.stringify({ x: element.offsetLeft, y: element.offsetTop })); };
+      addEventListener("pointermove", move); addEventListener("pointerup", up, { once: true });
+    });
+    element.onpointerdown = (event) => {
+      if (minimized) return;
+      const rect = element.getBoundingClientRect();
+      if (event.clientX < rect.right - 18 || event.clientY < rect.bottom - 18) return;
+      const startWidth = rect.width; const startHeight = rect.height;
+      const up = () => {
+        const resized = element.getBoundingClientRect();
+        if (Math.abs(resized.width - startWidth) > 1 || Math.abs(resized.height - startHeight) > 1) void game.settings.set("witch-iron", "combatHudSize", JSON.stringify({ width: Math.round(resized.width), height: Math.round(resized.height) }));
+      };
+      addEventListener("pointerup", up, { once: true });
     };
   }
 }

@@ -8,8 +8,13 @@ import {
   type ArmorWearAllocation,
   type CombatParticipant,
   type CombatParticipantRole,
+  type CombatCheckEditRecord,
+  type CombatAttackManeuver,
+  type CombatAttackMode,
+  type CombatResponseManeuver,
   type CombatResolutionRecord,
   type CombatWorkflowRecord,
+  type CheckContext,
   type CommandResult,
   type HitLocation,
   type InjuryData,
@@ -28,9 +33,12 @@ import {
   resolveCombatDamage,
   resolveInjury,
   resolveQuarrel,
+  specificInjuryLocations,
 } from "@witch-iron/rules";
 import { buildActorCombatProfile } from "./combat-profile.ts";
 import { renderCombatWorkflowCard } from "./chat/combat-card.ts";
+import { attackManeuverDefinition, responseManeuverDefinition } from "./combat-maneuvers.ts";
+import { assembleCheck } from "./check-builder.ts";
 
 export interface CombatUser { id: string; isGM: boolean }
 export interface CombatMessageDocument {
@@ -92,6 +100,7 @@ export async function legalActionsForWorkflow(
   const ownsRole = (role: CombatParticipantRole | undefined) => role === "initiator" ? ownsInitiator : ownsOpposition;
   const actions: WitchIronCommand["type"][] = [];
   if (record.status === "awaitingResponse" && (gm || ownsOpposition)) actions.push("combat.respond");
+  if ((["awaitingResponse", "awaitingCost", "awaitingLocation"].includes(record.status) || Boolean(record.avoidance)) && (gm || ownsInitiator || (record.oppositionCheck && ownsOpposition))) actions.push("combat.editCheck");
   if (record.status === "awaitingCost" && (gm || ownsRole(record.actingAttacker))) actions.push("combat.recordCost");
   if (record.status === "awaitingLocation" && (gm || ownsRole(record.actingDefender))) actions.push("combat.chooseLocation");
   if (record.status === "awaitingAdjustment" && (gm || ownsRole(record.actingAttacker))) actions.push("combat.adjustLocation");
@@ -115,7 +124,18 @@ async function start(command: Extract<CombatCommand, { type: "combat.start" }>, 
     role: "opposition", actorUuid: oppositionActor.uuid, actorName: oppositionActor.name, statId: statForActor(oppositionActor),
   };
   const target = actorCheckTarget(initiatorActor, command.initiatorStatId);
-  const initiatorCheck = resolveCheck({ ...command.rollRequest, target }, env.random);
+  const attackMode = requireAttackMode(command.attackMode ?? "melee");
+  const attackDefinition = attackManeuverDefinition(command.attackManeuver ?? "standard", attackMode);
+  const attackManeuver = attackDefinition.id;
+  const calledShot = attackManeuver === "calledShot" ? requireCalledShot(command.calledShot) : undefined;
+  if (attackManeuver !== "calledShot" && command.calledShot) throw new Error("Only a Called Shot may select a specific Hit Location.");
+  const attackHitModifier = attackDefinition.hitModifier;
+  const checkContext: CheckContext = { actorUuid: initiatorActor.uuid, statId: command.initiatorStatId, purpose: "combat-initiation",
+    tags: ["physical", "visual", attackMode], targetActorUuid: oppositionActor.uuid, ...(initiator.weaponItemId ? { weaponItemId: initiator.weaponItemId } : {}), attackMode };
+  const checkSetup = command.checkSetup ? assembleCheck(initiatorActor, checkContext, command.checkSetup, env.user()) : undefined;
+  if (checkSetup?.selectedManeuverId !== undefined && checkSetup.selectedManeuverId !== attackManeuver) throw new Error("The assembled Check maneuver does not match the attack maneuver.");
+  const initiatorCheck = { ...resolveCheck({ ...command.rollRequest, target: checkSetup?.finalTarget ?? target,
+    hitModifier: (command.rollRequest?.hitModifier ?? 0) + (checkSetup?.hitsDelta ?? attackHitModifier) }, env.random), ...(checkSetup ? { setup: checkSetup } : {}) };
   const now = iso(env.now());
   const record: CombatWorkflowRecord = {
     schemaVersion: COMBAT_WORKFLOW_SCHEMA_VERSION,
@@ -127,12 +147,17 @@ async function start(command: Extract<CombatCommand, { type: "combat.start" }>, 
     updatedAt: now,
     initiator,
     opposition,
+    attack: { mode: attackMode, maneuver: attackManeuver, hitModifier: attackHitModifier, ...(calledShot ? { calledShot } : {}) },
     initiatorCheck,
+    ...(checkSetup ? { checkSetups: { initiator: checkSetup } } : {}),
   };
   const message = await env.createMessage({
     speaker: ChatMessage.getSpeaker({ actor: initiatorActor }),
     content: renderCombatWorkflowCard(record),
-    flags: { witchIron: { combatWorkflow: record } },
+    // Check setup snapshots are deliberately immutable. Foundry normalizes
+    // ChatMessage flag data in place, so give the document layer a mutable
+    // transport clone instead of the authoritative in-memory snapshot.
+    flags: { witchIron: { combatWorkflow: structuredClone(record) } },
   });
   const createdEvent = workflowEvent(env, "combat.workflowStarted", record, message.uuid, { initiator, opposition, initiatorCheck });
   return success(command.type, { workflowMessageUuid: message.uuid, workflow: snapshot(record) }, createdEvent);
@@ -145,13 +170,14 @@ async function transition(command: Exclude<CombatCommand, { type: "combat.start"
   if (command.type === "combat.resolve" && current.status === "resolved" && current.resolution) {
     return { ok: true, commandType: command.type, data: snapshot(current.resolution), events: [] };
   }
-  if (terminal(current.status)) throw new Error(`Combat workflow is ${current.status} and cannot change.`);
+  if (terminal(current.status) && !(command.type === "combat.editCheck" && current.avoidance)) throw new Error(`Combat workflow is ${current.status} and cannot change.`);
   if (command.expectedRevision !== current.revision) {
     throw new Error(`Stale combat workflow revision: expected ${command.expectedRevision}; current ${current.revision}.`);
   }
   const record = structuredClone(current);
   let eventType = "";
   let eventPayload: Record<string, unknown> = {};
+  let pendingLuck: { actor: FoundryActorDocument; before: number; after: number } | undefined;
 
   switch (command.type) {
     case "combat.respond": {
@@ -160,31 +186,117 @@ async function transition(command: Exclude<CombatCommand, { type: "combat.start"
       authorizeActor(actor, env.user(), "respond to this attack");
       record.opposition = participant(actor, "opposition", command.oppositionStatId, command.oppositionWeaponItemId);
       const target = actorCheckTarget(actor, command.oppositionStatId);
-      const oppositionCheck = resolveCheck({ ...command.rollRequest, target }, env.random);
+      const responseDefinition = responseManeuverDefinition(command.responseManeuver ?? (record.attack?.mode === "ranged" ? "lightFoot" : "melee"), record.attack?.mode ?? "melee");
+      const responseManeuver = responseDefinition.id;
+      const responseHitModifier = responseDefinition.hitModifier;
+      const responseContext: CheckContext = { actorUuid: actor.uuid, statId: command.oppositionStatId, purpose: "combat-response",
+        tags: ["physical", "visual", "combat-response", record.attack?.mode ?? "melee"], targetActorUuid: record.initiator.actorUuid,
+        workflowMessageUuid: command.workflowMessageUuid, ...(record.opposition.weaponItemId ? { weaponItemId: record.opposition.weaponItemId } : {}), attackMode: record.attack?.mode ?? "melee" };
+      const responseSetup = command.checkSetup ? assembleCheck(actor, responseContext, command.checkSetup, env.user()) : undefined;
+      if (responseSetup?.selectedManeuverId !== undefined && responseSetup.selectedManeuverId !== responseManeuver) throw new Error("The assembled Check maneuver does not match the response maneuver.");
+      const oppositionCheck = { ...resolveCheck({ ...command.rollRequest, target: responseSetup?.finalTarget ?? target,
+        hitModifier: (command.rollRequest?.hitModifier ?? 0) + (responseSetup?.hitsDelta ?? responseHitModifier) }, env.random), ...(responseSetup ? { setup: responseSetup } : {}) };
       const quarrel = resolveQuarrel({
         initiator: checkAsRequest(record.initiatorCheck),
         opposition: checkAsRequest(oppositionCheck),
       });
       record.oppositionCheck = oppositionCheck;
+      if (responseSetup) record.checkSetups = { ...(record.checkSetups ?? {}), opposition: responseSetup };
+      record.response = {
+        maneuver: responseManeuver,
+        hitModifier: responseHitModifier,
+        canCounterInjure: responseDefinition.canCounterInjure,
+        ...(responseDefinition.movementInstruction ? { movementInstruction: responseDefinition.movementInstruction } : {}),
+      };
       record.quarrel = { ...quarrel, initiator: record.initiatorCheck, opposition: oppositionCheck };
-      if (record.quarrel.netHits < 0) {
-        record.actingAttacker = "opposition"; record.actingDefender = "initiator";
-        record.availableHits = Math.abs(record.quarrel.netHits); record.status = "awaitingLocation";
-      } else {
-        record.actingAttacker = "initiator"; record.actingDefender = "opposition";
-        record.availableHits = record.quarrel.netHits;
-        if (record.quarrel.netHits === 0) {
-          record.cost = { required: true }; record.status = "awaitingCost";
-        } else record.status = "awaitingLocation";
-      }
+      applyQuarrelState(record);
       eventType = "combat.responseRecorded";
       eventPayload = { oppositionCheck, quarrel: record.quarrel, actingAttacker: record.actingAttacker };
       break;
     }
+    case "combat.editCheck": {
+      if (!(["awaitingResponse", "awaitingCost", "awaitingLocation"].includes(record.status) || record.avoidance)) {
+        throw new Error("Checks can only be edited before a Hit Location is confirmed.");
+      }
+      if (command.role === "opposition" && !record.oppositionCheck) throw new Error("The opposition Check has not been rolled yet.");
+      const actor = await actorForRole(record, command.role, env);
+      authorizeActor(actor, env.user(), "edit this combat Check");
+      const participant = participantFor(record, command.role);
+      const currentCheck = command.role === "initiator" ? record.initiatorCheck : record.oppositionCheck!;
+      const priorEdit = record.checkEdits?.[command.role];
+      if (command.reset) {
+        if (!priorEdit?.originalCheck) throw new Error("This older modified Check has no saved original state to restore.");
+        const currentLuck = Number(actor.system.luck?.value ?? 0);
+        const maximumLuck = Number(actor.system.luck?.max ?? currentLuck);
+        const refundedLuck = Math.min(maximumLuck, currentLuck + priorEdit.luckSpent);
+        if (refundedLuck !== currentLuck) pendingLuck = { actor, before: currentLuck, after: refundedLuck };
+        if (command.role === "initiator") record.initiatorCheck = structuredClone(priorEdit.originalCheck);
+        else record.oppositionCheck = structuredClone(priorEdit.originalCheck);
+        delete record.checkEdits?.[command.role];
+        delete record.cost; delete record.location; delete record.battleWear; delete record.resolution; delete record.avoidance; delete record.error;
+        if (record.oppositionCheck) applyQuarrelState(record);
+        else {
+          record.status = "awaitingResponse";
+          delete record.quarrel; delete record.actingAttacker; delete record.actingDefender; delete record.availableHits;
+        }
+        eventType = "combat.checkEdited";
+        eventPayload = { role: command.role, check: command.role === "initiator" ? record.initiatorCheck : record.oppositionCheck, reset: true };
+        break;
+      }
+      const target = actorCheckTarget(actor, participant.statId);
+      const modifiedTarget = command.modifiedTarget ?? currentCheck.modifiedTarget;
+      if (!Number.isFinite(modifiedTarget) || modifiedTarget < 0) throw new Error("Modified Check target must be a non-negative number.");
+      const luckModifier = command.luckModifier ?? priorEdit?.luckModifier ?? 0;
+      if (!Number.isInteger(luckModifier)) throw new Error("Luck roll modifier must be an integer.");
+      const previousLuckSpent = priorEdit?.luckSpent ?? 0;
+      const luckSpent = Math.abs(luckModifier);
+      const currentLuck = Number(actor.system.luck?.value ?? 0);
+      const maximumLuck = Number(actor.system.luck?.max ?? currentLuck);
+      const availableLuck = currentLuck + previousLuckSpent;
+      if (luckSpent > availableLuck) throw new Error(`${actor.name} has only ${availableLuck} Luck available for this Check.`);
+      const nextLuck = Math.min(maximumLuck, currentLuck + previousLuckSpent - luckSpent);
+      if (nextLuck !== currentLuck) pendingLuck = { actor, before: currentLuck, after: nextLuck };
+      const assembledHitModifier = checkSetupHits(record, command.role);
+      const fallbackHitModifier = priorEdit?.hitModifier
+        ?? (currentCheck.outcome === "success" || currentCheck.outcome === "critical"
+          ? currentCheck.hits - currentCheck.naturalHits - assembledHitModifier : 0);
+      const hitModifier = command.hitModifier ?? fallbackHitModifier;
+      if (!Number.isInteger(hitModifier)) throw new Error("+Hits bonus must be an integer.");
+      const recalculated = resolveCheck({
+        target,
+        ...(command.reroll ? {} : { roll: command.roll ?? currentCheck.originalRoll }),
+        difficultyModifier: modifiedTarget - target,
+        reverse: command.reverse ?? currentCheck.reversed,
+        luckModifier,
+        hitModifier: assembledHitModifier + hitModifier,
+      }, env.random);
+      const setup = record.checkSetups?.[command.role] ?? currentCheck.setup;
+      const edited = { ...recalculated, ...(setup ? { setup: structuredClone(setup) } : {}) };
+      if (command.role === "initiator") record.initiatorCheck = edited;
+      else record.oppositionCheck = edited;
+      record.checkEdits ??= {};
+      record.checkEdits[command.role] = {
+        originalCheck: structuredClone(priorEdit?.originalCheck ?? currentCheck),
+        luckSpent,
+        luckModifier,
+        hitModifier,
+        rerolls: (priorEdit?.rerolls ?? 0) + (command.reroll ? 1 : 0),
+        updatedByUserId: env.user().id,
+      };
+      delete record.cost; delete record.location; delete record.battleWear; delete record.resolution; delete record.avoidance; delete record.error;
+      if (record.oppositionCheck) applyQuarrelState(record);
+      else {
+        record.status = "awaitingResponse";
+        delete record.quarrel; delete record.actingAttacker; delete record.actingDefender; delete record.availableHits;
+      }
+      eventType = "combat.checkEdited";
+      eventPayload = { role: command.role, check: edited, edit: record.checkEdits[command.role] };
+      break;
+    }
     case "combat.recordCost": {
       requireStatus(record, "awaitingCost"); await authorizeRole(record, record.actingAttacker, env, "record the cost");
-      const note = boundedText(command.note, "Victory-at-a-Cost note", 1000, true);
-      record.cost = { required: true, note, recordedByUserId: env.user().id };
+      const note = boundedText(command.note, "Victory-at-a-Cost note", 1000, false);
+      record.cost = { required: true, ...(note ? { note } : {}), recordedByUserId: env.user().id };
       record.status = "awaitingLocation"; eventType = "combat.costRecorded"; eventPayload = { note };
       break;
     }
@@ -241,12 +353,14 @@ async function transition(command: Exclude<CombatCommand, { type: "combat.start"
         validateArmorAllocations(actor, finalLocation, command.armorWearAllocations);
         record.battleWear.defender = {
           role: "defender",
-          armorWearAllocations: command.armorWearAllocations.map((value) => ({ ...value })),
+          armorWearAllocations: command.armorWearAllocations.map((value) => ({ ...value, armorItemName: embedded(actor, value.armorItemId, "armor").name })),
           committedByUserId: env.user().id,
         };
         eventPayload = { role: "defender", armorWearAllocations: command.armorWearAllocations };
       }
-      if (record.battleWear.attacker && record.battleWear.defender) record.status = "readyToResolve";
+      if (record.battleWear.attacker && record.battleWear.defender) {
+        record.status = "readyToResolve";
+      }
       eventType = "combat.battleWearCommitted";
       break;
     }
@@ -266,7 +380,13 @@ async function transition(command: Exclude<CombatCommand, { type: "combat.start"
   }
 
   bump(record, env);
-  await persistMessage(message!, record);
+  if (pendingLuck) await pendingLuck.actor.update({ "system.luck.value": pendingLuck.after });
+  try {
+    await persistMessage(message!, record);
+  } catch (error) {
+    if (pendingLuck) await pendingLuck.actor.update({ "system.luck.value": pendingLuck.before }).catch(() => undefined);
+    throw error;
+  }
   const createdEvent = workflowEvent(env, eventType, record, message!.uuid, eventPayload);
   return success(command.type, snapshot(record), createdEvent);
 }
@@ -319,8 +439,9 @@ async function resolveWorkflow(
     armorWearSpent: totalArmorWear,
     armorRolls: rolls,
   }, env.random);
+  const forcedInjuryRoll = attackerRole === "initiator" ? record.attack?.calledShot?.specificLocationRoll : undefined;
   const injury = damage.finalDamage > 0
-    ? resolveInjury(finalLocation, damage.finalDamage, command.injuryRollRequest, env.random)
+    ? resolveInjury(finalLocation, damage.finalDamage, forcedInjuryRoll === undefined ? command.injuryRollRequest : { specificLocationRoll: forcedInjuryRoll }, env.random)
     : undefined;
   const nextConditions = injury
     ? injury.appliedConditions.reduce((conditions, condition) => applyCondition(conditions, condition), normalizeConditions(defender.system.conditions ?? []))
@@ -353,7 +474,7 @@ async function resolveWorkflow(
     const armorRemainingDurability = allocations.map((allocation, index) => {
       const item = armorItems[index]!;
       const before = snapshots.armorWear[index]!.wear;
-      return { armorItemId: allocation.armorItemId, remaining: Math.max(0, Number(item.system.armorValue) - before - allocation.amount) };
+      return { armorItemId: allocation.armorItemId, armorItemName: item.name, remaining: Math.max(0, Number(item.system.armorValue) - before - allocation.amount) };
     });
     const resolution: CombatResolutionRecord = {
       resolvedAt: iso(env.now()), resolvedByUserId: env.user().id,
@@ -431,8 +552,64 @@ function statForActor(actor: FoundryActorDocument): ActorCheckStatId {
   return actor.system.stats?.score === undefined ? "muscle" : "score";
 }
 
-function checkAsRequest(result: CombatWorkflowRecord["initiatorCheck"]) {
-  return { target: result.target, roll: result.originalRoll, reverse: result.reversed, hitModifier: result.hits - result.naturalHits, difficultyModifier: result.modifiedTarget - result.target };
+function checkAsRequest(result: CombatWorkflowRecord["initiatorCheck"], edit?: CombatCheckEditRecord) {
+  return { target: result.target, roll: result.originalRoll, reverse: result.reversed, luckModifier: edit?.luckModifier ?? 0,
+    hitModifier: result.outcome === "success" || result.outcome === "critical" ? result.hits - result.naturalHits : 0,
+    difficultyModifier: result.modifiedTarget - result.target };
+}
+
+function checkSetupHits(record: CombatWorkflowRecord, role: CombatParticipantRole): number {
+  const setup = record.checkSetups?.[role] ?? (role === "initiator" ? record.initiatorCheck.setup : record.oppositionCheck?.setup);
+  if (setup) return setup.hitsDelta;
+  return role === "initiator" ? (record.attack?.hitModifier ?? 0) : (record.response?.hitModifier ?? 0);
+}
+
+function applyQuarrelState(record: CombatWorkflowRecord): void {
+  if (!record.oppositionCheck) return;
+  const quarrel = resolveQuarrel({ initiator: checkAsRequest(record.initiatorCheck, record.checkEdits?.initiator), opposition: checkAsRequest(record.oppositionCheck, record.checkEdits?.opposition) });
+  record.quarrel = { ...quarrel, initiator: record.initiatorCheck, opposition: record.oppositionCheck };
+  delete record.cost; delete record.avoidance;
+  if (record.quarrel.netHits < 0) {
+    if (record.response?.canCounterInjure !== false) {
+      record.actingAttacker = "opposition"; record.actingDefender = "initiator";
+      record.availableHits = Math.abs(record.quarrel.netHits); record.status = "awaitingLocation";
+    } else {
+      delete record.actingAttacker; delete record.actingDefender; delete record.availableHits;
+      record.avoidance = {
+        avoidedBy: "opposition",
+        maneuver: record.response!.maneuver as Exclude<CombatResponseManeuver, "melee">,
+        netHits: record.quarrel.netHits,
+        ...(record.response?.movementInstruction ? { movementInstruction: record.response.movementInstruction } : {}),
+      };
+      record.status = "resolved";
+    }
+  } else {
+    record.actingAttacker = "initiator"; record.actingDefender = "opposition";
+    record.availableHits = record.quarrel.netHits;
+    const calledShot = record.attack?.calledShot;
+    if (calledShot) {
+      record.location = { initial: calledShot.generalLocation, path: [calledShot.generalLocation], final: calledShot.generalLocation, hitsSpent: 0, hitsRemaining: record.quarrel.netHits };
+      record.status = "awaitingBattleWear";
+    } else record.status = "awaitingLocation";
+  }
+}
+
+function requireAttackMode(value: string): CombatAttackMode {
+  if (value !== "melee" && value !== "ranged") throw new Error("Choose a valid attack mode.");
+  return value;
+}
+
+function requireCalledShot(value: Extract<WitchIronCommand, { type: "combat.start" }>["calledShot"]): NonNullable<CombatWorkflowRecord["attack"]>["calledShot"] {
+  if (!value) throw new Error("Choose the exact location for a Called Shot.");
+  const generalLocation = requireLocation(value.generalLocation);
+  if (!Number.isInteger(value.specificLocationRoll) || value.specificLocationRoll < 1 || value.specificLocationRoll > 10) {
+    throw new Error("A Called Shot specific location must use a roll index from 1 through 10.");
+  }
+  return {
+    generalLocation,
+    specificLocationRoll: value.specificLocationRoll,
+    specificLocationLabel: specificInjuryLocations(generalLocation)[value.specificLocationRoll - 1]!,
+  };
 }
 
 function validateArmorAllocations(actor: FoundryActorDocument, location: HitLocation, allocations: readonly ArmorWearAllocation[]): void {
@@ -453,11 +630,14 @@ function injuryData(injury: NonNullable<CombatResolutionRecord["injury"]>): Inju
   return { schemaVersion: EQUIPMENT_SCHEMA_VERSION, generalLocation: injury.generalLocation, specificLocationId: injury.specificLocationId,
     specificLocationLabel: injury.specificLocationLabel, damage: injury.damage, severity: injury.severity,
     description: injury.description, effect: injury.effect, appliedConditions: injury.appliedConditions.map((value) => ({ ...value })),
-    treatmentType: injury.treatmentType, treatmentDifficulty: injury.treatmentDifficulty, stabilized: false, treated: false };
+    treatmentType: injury.treatmentType, treatmentDifficulty: injury.treatmentDifficulty,
+    treatmentProcedure: injury.treatmentProcedure ?? "", failedTreatment: injury.failedTreatment ?? "",
+    afterCare: injury.afterCare ?? "", afterCareDifficulty: injury.afterCareDifficulty ?? 0,
+    failedAfterCare: injury.failedAfterCare ?? "", stabilized: false, treated: false };
 }
 
 async function persistMessage(message: CombatMessageDocument, record: CombatWorkflowRecord): Promise<void> {
-  await message.update({ "flags.witchIron.combatWorkflow": record, content: renderCombatWorkflowCard(record) });
+  await message.update({ "flags.witchIron.combatWorkflow": structuredClone(record), content: renderCombatWorkflowCard(record) });
 }
 
 function requireRecord(message: CombatMessageDocument | null): CombatWorkflowRecord {
@@ -509,6 +689,7 @@ function boundedText(value: unknown, label: string, max: number, required: boole
 }
 function assertCommandId(value: string): void { if (typeof value !== "string" || !value.trim() || value.length > 200) throw new Error("A bounded command ID is required."); }
 function assertNonNegativeInteger(value: number, label: string): void { if (!Number.isInteger(value) || value < 0) throw new Error(`${label} must be a non-negative integer.`); }
+function requireInteger(value: number, label: string): number { if (!Number.isInteger(value)) throw new Error(`${label} must be an integer.`); return value; }
 function messageFor(error: unknown): string { return error instanceof Error ? error.message || "Combat authorization failed." : String(error); }
 function snapshot<T>(value: T): T { return freezeDeep(structuredClone(value)); }
 function freezeDeep<T>(value: T): T { if (value && typeof value === "object" && !Object.isFrozen(value)) { for (const nested of Object.values(value as Record<string, unknown>)) freezeDeep(nested); Object.freeze(value); } return value; }

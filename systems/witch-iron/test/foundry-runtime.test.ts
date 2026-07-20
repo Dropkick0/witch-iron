@@ -8,6 +8,7 @@ test("system initializes against the Foundry V14 surface and sheet actions use t
   const chats: Record<string, unknown>[] = [];
   const errors: string[] = [];
   const actorUpdates: Record<string, unknown>[] = [];
+  let applicationRenders = 0;
 
   class MockActorSheetV2 {
     actor: any;
@@ -30,7 +31,7 @@ test("system initializes against the Foundry V14 surface and sheet actions use t
   }
 
   class MockApplicationV2 {
-    async render() {}
+    async render() { applicationRenders += 1; }
     async close() {}
   }
 
@@ -149,7 +150,8 @@ test("system initializes against the Foundry V14 surface and sheet actions use t
     { dataset: { statId: "muscle", label: "Muscle" } },
   );
 
-  assert.equal(chats.length, 1);
+  assert.equal(chats.length, 0);
+  assert.equal(applicationRenders, 1);
   assert.equal(errors.length, 0);
 
   await DescendantSheet.DEFAULT_OPTIONS.actions.applyCondition.call(

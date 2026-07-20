@@ -23,6 +23,7 @@ import {
 } from "@witch-iron/rules";
 import { postCheckCard, postQuarrelCard } from "./chat/cards.ts";
 import { executeCombatCommand, type CombatMessageDocument, type CombatUser } from "./combat-workflow.ts";
+import { assembleCheck } from "./check-builder.ts";
 
 export interface CommandEnvironment {
   resolveActor(uuid: string): Promise<FoundryActorDocument | null>;
@@ -79,14 +80,19 @@ export function createCommandExecutor(
           const actor = command.actorUuid
             ? await getActor(environment, command.actorUuid, false)
             : undefined;
-          const target = actor
+          const setup = actor && command.context && command.setup
+            ? assembleCheck(actor, command.context, command.setup, environment.user?.() ?? { id: "local", isGM: false })
+            : undefined;
+          if ((command.context && !command.setup) || (!command.context && command.setup)) throw new Error("Check context and setup selection must be supplied together.");
+          const target = setup?.finalTarget ?? (actor
             ? getActorCheckTarget(actor, command.statId)
-            : getFixedTarget(command.request.target);
-          const data = resolveCheck({ ...command.request, target });
+            : getFixedTarget(command.request.target));
+          const data = { ...resolveCheck({ ...command.request, target, hitModifier: (command.request.hitModifier ?? 0) + (setup?.hitsDelta ?? 0) }), ...(setup ? { setup } : {}) };
           if (command.createChatMessage !== false) await environment.postCheck(command.label, data, actor);
           return success(command.type, data, event(environment, "check.resolved", {
             ...(actor === undefined ? {} : { actorUuid: actor.uuid }),
             label: command.label,
+            ...(setup ? { setup } : {}),
             result: data,
           }));
         }
@@ -253,6 +259,7 @@ function validatedInjury(
   requireLocation(source.generalLocation, "Injury");
   assertNonNegativeInteger(source.damage, "Injury Damage");
   assertNonNegativeInteger(source.treatmentDifficulty, "Injury treatment Difficulty");
+  if (source.afterCareDifficulty !== undefined) assertNonNegativeInteger(source.afterCareDifficulty, "Injury After Care Difficulty");
   if (typeof source.stabilized !== "boolean" || typeof source.treated !== "boolean") {
     throw new Error("Injury treatment state must use boolean values.");
   }
@@ -269,6 +276,11 @@ function validatedInjury(
     description: source.description.trim(),
     effect: source.effect.trim(),
     treatmentType: source.treatmentType.trim(),
+    treatmentProcedure: source.treatmentProcedure?.trim() ?? "",
+    failedTreatment: source.failedTreatment?.trim() ?? "",
+    afterCare: source.afterCare?.trim() ?? "",
+    afterCareDifficulty: source.afterCareDifficulty ?? 0,
+    failedAfterCare: source.failedAfterCare?.trim() ?? "",
     appliedConditions: normalizeConditions(source.appliedConditions),
   };
 }
