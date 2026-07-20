@@ -1,14 +1,25 @@
-import type {
-  ActorCheckStatId,
-  CommandResult,
-  WitchIronCommand,
-  WitchIronEvent,
+import {
+  EQUIPMENT_SCHEMA_VERSION,
+  HIT_LOCATIONS,
+  type ActorCheckStatId,
+  type ArmorData,
+  type CommandResult,
+  type HitLocation,
+  type InjuryData,
+  type WeaponData,
+  type WitchIronCommand,
+  type WitchIronEvent,
 } from "@witch-iron/contracts";
 import {
+  applyArmorWear,
   applyCondition,
+  applyWeaponWear,
+  normalizeConditions,
   reduceCondition,
   resolveCheck,
   resolveQuarrel,
+  setArmorWear,
+  setWeaponWear,
 } from "@witch-iron/rules";
 import { postCheckCard, postQuarrelCard } from "./chat/cards.ts";
 
@@ -25,7 +36,10 @@ export function createCommandExecutor(
   overrides: Partial<CommandEnvironment> = {},
 ): (command: WitchIronCommand) => Promise<CommandResult> {
   const environment: CommandEnvironment = {
-    resolveActor: (uuid) => fromUuid(uuid),
+    resolveActor: async (uuid) => {
+      const document = await fromUuid(uuid);
+      return document?.documentName === "Actor" ? document : null;
+    },
     postCheck: postCheckCard,
     postQuarrel: postQuarrelCard,
     emit: (createdEvent) => Hooks.callAll("witchIron.event", createdEvent),
@@ -90,6 +104,61 @@ export function createCommandExecutor(
             conditions,
           }));
         }
+        case "equipment.setEquipped": {
+          const actor = await getActor(environment, command.actorUuid, true);
+          const item = getEmbeddedItem(actor, command.itemId, ["weapon", "armor"]);
+          if (typeof command.equipped !== "boolean") throw new Error("Equipped state must be a boolean.");
+          await item.update({ "system.equipped": command.equipped });
+          const data = { actorUuid: actor.uuid, itemId: item.id, itemType: item.type, equipped: command.equipped };
+          return success(command.type, data, event(environment, "equipment.equipped", data));
+        }
+        case "equipment.applyWear": {
+          const actor = await getActor(environment, command.actorUuid, true);
+          const item = getEmbeddedItem(actor, command.itemId, ["weapon", "armor"]);
+          assertNonNegativeInteger(command.amount, "Equipment Wear amount");
+          if (item.type === "weapon") {
+            if (command.location !== undefined) throw new Error("Weapon Wear does not use a Hit Location.");
+            const durability = applyWeaponWear(item.system as WeaponData, command.amount);
+            await item.update({ "system.wear": durability.wear });
+            const data = { actorUuid: actor.uuid, itemId: item.id, itemType: item.type, ...durability };
+            return success(command.type, data, event(environment, "equipment.wearApplied", data));
+          }
+          const location = requireLocation(command.location, "Armor Wear");
+          const durability = applyArmorWear(item.system as ArmorData, location, command.amount);
+          await item.update({ [`system.wearByLocation.${location}`]: durability.wearByLocation[location] });
+          const data = { actorUuid: actor.uuid, itemId: item.id, itemType: item.type, location, ...durability };
+          return success(command.type, data, event(environment, "equipment.wearApplied", data));
+        }
+        case "equipment.setWear": {
+          const actor = await getActor(environment, command.actorUuid, true);
+          const item = getEmbeddedItem(actor, command.itemId, ["weapon", "armor"]);
+          assertNonNegativeInteger(command.wear, "Equipment Wear");
+          if (item.type === "weapon") {
+            if (command.location !== undefined) throw new Error("Weapon Wear does not use a Hit Location.");
+            const durability = setWeaponWear(item.system as WeaponData, command.wear);
+            await item.update({ "system.wear": durability.wear });
+            const data = { actorUuid: actor.uuid, itemId: item.id, itemType: item.type, ...durability };
+            return success(command.type, data, event(environment, "equipment.wearSet", data));
+          }
+          const location = requireLocation(command.location, "Armor Wear");
+          const durability = setArmorWear(item.system as ArmorData, location, command.wear);
+          await item.update({ [`system.wearByLocation.${location}`]: durability.wearByLocation[location] });
+          const data = { actorUuid: actor.uuid, itemId: item.id, itemType: item.type, location, ...durability };
+          return success(command.type, data, event(environment, "equipment.wearSet", data));
+        }
+        case "injury.create": {
+          const actor = await getActor(environment, command.actorUuid, true);
+          const injury = validatedInjury(command.injury);
+          if (!command.name.trim()) throw new Error("Injury name is required.");
+          const [created] = await actor.createEmbeddedDocuments("Item", [{
+            name: command.name.trim(),
+            type: "injury",
+            system: injury,
+          }]);
+          if (!created) throw new Error("Foundry did not create the Injury Item.");
+          const data = { actorUuid: actor.uuid, itemId: created.id, itemUuid: created.uuid, injury };
+          return success(command.type, data, event(environment, "injury.created", data));
+        }
       }
     } catch (error) {
       return {
@@ -102,10 +171,7 @@ export function createCommandExecutor(
   };
 }
 
-function getActorCheckTarget(
-  actor: FoundryActorDocument,
-  statId: ActorCheckStatId | undefined,
-): number {
+function getActorCheckTarget(actor: FoundryActorDocument, statId: ActorCheckStatId | undefined): number {
   if (!statId) throw new Error("Actor Checks require a stat ID.");
   if (statId === "score") {
     const score = actor.system.stats?.score;
@@ -133,18 +199,81 @@ async function getActor(
   return actor;
 }
 
+function getEmbeddedItem(
+  actor: FoundryActorDocument,
+  itemId: string,
+  allowedTypes: readonly string[],
+): FoundryItemDocument {
+  const item = actor.items.get(itemId);
+  if (!item) throw new Error(`Embedded Item not found on ${actor.name}: ${itemId}`);
+  if (item.parent !== actor) throw new Error(`Item ${itemId} does not belong to ${actor.name}.`);
+  if (!allowedTypes.includes(item.type)) {
+    throw new Error(`Item ${itemId} must be ${allowedTypes.join(" or ")}; received ${item.type}.`);
+  }
+  return item;
+}
+
+function requireLocation(location: HitLocation | undefined, label: string): HitLocation {
+  if (location === undefined) throw new Error(`${label} requires a Hit Location.`);
+  if (!(HIT_LOCATIONS as readonly string[]).includes(location)) throw new Error(`Unknown Hit Location: ${location}`);
+  return location;
+}
+
+function validatedInjury(
+  source: Omit<InjuryData, "schemaVersion"> & { schemaVersion?: typeof EQUIPMENT_SCHEMA_VERSION },
+): InjuryData {
+  if (source.schemaVersion !== undefined && source.schemaVersion !== EQUIPMENT_SCHEMA_VERSION) {
+    throw new Error(`Unsupported Injury schema version: ${source.schemaVersion}`);
+  }
+  requireLocation(source.generalLocation, "Injury");
+  assertNonNegativeInteger(source.damage, "Injury Damage");
+  assertNonNegativeInteger(source.treatmentDifficulty, "Injury treatment Difficulty");
+  if (typeof source.stabilized !== "boolean" || typeof source.treated !== "boolean") {
+    throw new Error("Injury treatment state must use boolean values.");
+  }
+  if (!(["deflected", "minor", "major", "severe"] as const).includes(source.severity)) {
+    throw new Error(`Unknown Injury severity: ${source.severity}`);
+  }
+  const specificLocationId = source.specificLocationId.trim();
+  if (!specificLocationId) throw new Error("Injury specific Location ID is required.");
+  return {
+    ...source,
+    schemaVersion: EQUIPMENT_SCHEMA_VERSION,
+    specificLocationId,
+    specificLocationLabel: source.specificLocationLabel.trim(),
+    description: source.description.trim(),
+    effect: source.effect.trim(),
+    treatmentType: source.treatmentType.trim(),
+    appliedConditions: normalizeConditions(source.appliedConditions),
+  };
+}
+
+function assertNonNegativeInteger(value: number, label: string): void {
+  if (!Number.isInteger(value) || value < 0) {
+    throw new RangeError(`${label} must be a non-negative integer; received ${value}`);
+  }
+}
+
 function event(
   environment: CommandEnvironment,
   type: string,
   payload: Record<string, unknown>,
 ): WitchIronEvent {
-  const value = Object.freeze({
+  const value = freezeDeep({
     id: environment.createId(),
     type,
     timestamp: environment.now(),
-    payload: Object.freeze(payload),
+    payload,
   });
   environment.emit(value);
+  return value;
+}
+
+function freezeDeep<T>(value: T): T {
+  if (value && typeof value === "object" && !Object.isFrozen(value)) {
+    for (const nested of Object.values(value as Record<string, unknown>)) freezeDeep(nested);
+    Object.freeze(value);
+  }
   return value;
 }
 

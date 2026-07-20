@@ -1,0 +1,159 @@
+import {
+  EQUIPMENT_SCHEMA_VERSION,
+  HIT_LOCATIONS,
+  type ActorCombatProfile,
+  type ArmorData,
+  type ArmorProfile,
+  type EquipmentWear,
+  type HitLocation,
+  type InjuryData,
+  type InjuryProfile,
+  type RatedCondition,
+  type WeaponData,
+  type WeaponProfile,
+} from "@witch-iron/contracts";
+import {
+  aggregateEquippedArmor,
+  armorDurability,
+  selectEquippedWeapon,
+  weaponDurability,
+} from "@witch-iron/rules";
+
+export function buildActorCombatProfile(
+  actor: FoundryActorDocument,
+  selectedWeaponItemId?: string,
+): ActorCombatProfile {
+  const weapons: WeaponProfile[] = [];
+  const armor: ArmorProfile[] = [];
+  const injuries: InjuryProfile[] = [];
+
+  for (const item of actor.items) {
+    if (item.type === "weapon") weapons.push(weaponProfile(item));
+    else if (item.type === "armor") armor.push(armorProfile(item));
+    else if (item.type === "injury") injuries.push(injuryProfile(item));
+  }
+
+  const equippedWeapons = weapons.filter((weapon) => weapon.equipped);
+  const selection = selectEquippedWeapon(equippedWeapons, selectedWeaponItemId);
+  const aggregated = aggregateEquippedArmor(armor);
+  const baseSoak = nonNegativeNumber(actor.system.stats?.soak ?? 0);
+  const legacyArmorValue = nonNegativeNumber(actor.system.stats?.armorValue ?? 0);
+  const armorValueByLocation = locationNumbers((location) =>
+    aggregated.armorValueByLocation[location] + legacyArmorValue
+  );
+  const baseSoakByLocation = locationNumbers(() => baseSoak);
+  const finalSoakByLocation = locationNumbers((location) =>
+    baseSoakByLocation[location] + armorValueByLocation[location]
+  );
+  const trauma = copyConditions(actor.system.conditions ?? []).filter((condition) => condition.id === "trauma");
+
+  const result: ActorCombatProfile = {
+    actorUuid: actor.uuid,
+    weapons,
+    equippedWeapons,
+    ambiguousWeaponItemIds: selection.ambiguousItemIds,
+    armor,
+    armorValueByLocation,
+    baseSoakByLocation,
+    finalSoakByLocation,
+    armorWearCapacityByLocation: aggregated.wearCapacityByLocation,
+    injuries,
+    trauma,
+    ...(selection.selected === undefined ? {} : {
+      selectedWeapon: selection.selected,
+      weaponWearCapacity: selection.selected.wearState,
+    }),
+  };
+  return freezeDeep(result);
+}
+
+function weaponProfile(item: FoundryItemDocument): WeaponProfile {
+  const system = item.system as WeaponData;
+  const durability = weaponDurability(system);
+  return {
+    itemId: item.id,
+    itemUuid: item.uuid,
+    name: item.name,
+    schemaVersion: EQUIPMENT_SCHEMA_VERSION,
+    baseDamage: system.baseDamage,
+    wear: durability.wear,
+    effectiveDamage: durability.effectiveDamage,
+    wearState: durability.wearState,
+    equipped: system.equipped,
+    destroyed: durability.destroyed,
+    range: system.range,
+    traitIds: [...system.traitIds],
+    encumbrance: system.encumbrance,
+    description: system.description,
+  };
+}
+
+function armorProfile(item: FoundryItemDocument): ArmorProfile {
+  const system = item.system as ArmorData;
+  const durability = armorDurability(system);
+  return {
+    itemId: item.id,
+    itemUuid: item.uuid,
+    name: item.name,
+    schemaVersion: EQUIPMENT_SCHEMA_VERSION,
+    armorValue: system.armorValue,
+    coveredLocations: [...system.coveredLocations],
+    wearByLocation: { ...durability.wearByLocation },
+    effectiveArmorByLocation: { ...durability.effectiveArmorByLocation },
+    wearStateByLocation: structuredClone(durability.wearStateByLocation),
+    equipped: system.equipped,
+    destroyedLocations: [...durability.destroyedLocations],
+    destroyed: durability.destroyed,
+    traitIds: [...system.traitIds],
+    encumbrance: system.encumbrance,
+    description: system.description,
+  };
+}
+
+function injuryProfile(item: FoundryItemDocument): InjuryProfile {
+  const system = item.system as InjuryData;
+  return {
+    itemId: item.id,
+    itemUuid: item.uuid,
+    name: item.name,
+    schemaVersion: EQUIPMENT_SCHEMA_VERSION,
+    generalLocation: system.generalLocation,
+    specificLocationId: system.specificLocationId,
+    specificLocationLabel: system.specificLocationLabel,
+    damage: system.damage,
+    severity: system.severity,
+    description: system.description,
+    effect: system.effect,
+    appliedConditions: copyConditions(system.appliedConditions),
+    treatmentType: system.treatmentType,
+    treatmentDifficulty: system.treatmentDifficulty,
+    stabilized: system.stabilized,
+    treated: system.treated,
+  };
+}
+
+function copyConditions(conditions: readonly RatedCondition[]): RatedCondition[] {
+  return conditions.map((condition) => ({
+    id: condition.id,
+    rating: condition.rating,
+    ...(condition.location == null ? {} : { location: condition.location }),
+    ...(condition.source == null ? {} : { source: condition.source }),
+  }));
+}
+
+function locationNumbers(value: (location: HitLocation) => number): Record<HitLocation, number> {
+  return Object.fromEntries(HIT_LOCATIONS.map((location) => [location, value(location)])) as Record<HitLocation, number>;
+}
+
+function nonNegativeNumber(value: unknown): number {
+  const number = Number(value);
+  return Number.isFinite(number) && number >= 0 ? number : 0;
+}
+
+function freezeDeep<T>(value: T): T {
+  if (value && typeof value === "object" && !Object.isFrozen(value)) {
+    for (const nested of Object.values(value as Record<string, unknown>)) freezeDeep(nested);
+    Object.freeze(value);
+  }
+  return value;
+}

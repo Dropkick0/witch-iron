@@ -4,8 +4,10 @@ import test from "node:test";
 test("system initializes against the Foundry V14 surface and sheet actions use the public API", async () => {
   const hooks = new Map<string, (...args: unknown[]) => unknown>();
   const sheets: Array<{ namespace: string; sheet: any; options: Record<string, unknown> }> = [];
+  const itemSheets: Array<{ namespace: string; sheet: any; options: Record<string, unknown> }> = [];
   const chats: Record<string, unknown>[] = [];
   const errors: string[] = [];
+  const actorUpdates: Record<string, unknown>[] = [];
 
   class MockActorSheetV2 {
     actor: any;
@@ -17,6 +19,14 @@ test("system initializes against the Foundry V14 surface and sheet actions use t
     }
 
     async _prepareContext() { return {}; }
+  }
+
+  class MockItemSheetV2 {
+    item: any;
+    isEditable = true;
+    constructor(options: { item: any }) { this.item = options.item; }
+    async _prepareContext() { return {}; }
+    _processFormData(_event: unknown, _form: unknown, formData: any) { return formData.object ?? {}; }
   }
 
   class MockTypeDataModel {
@@ -33,11 +43,13 @@ test("system initializes against the Foundry V14 surface and sheet actions use t
     name: "Runtime Descendant",
     img: "icons/svg/mystery-man.svg",
     isOwner: true,
+    items: new Map(),
     system: {
       abilities: { muscle: { value: 57, bonus: 5 } },
       conditions: [],
     },
-    async update() {},
+    async update(changes: Record<string, unknown>) { actorUpdates.push(changes); },
+    async createEmbeddedDocuments() { return []; },
   };
 
   Object.assign(globalThis, {
@@ -51,7 +63,7 @@ test("system initializes against the Foundry V14 surface and sheet actions use t
         get() { return 3; },
       },
     },
-    CONFIG: { Actor: { dataModels: {} } },
+    CONFIG: { Actor: { dataModels: {} }, Item: { dataModels: {} } },
     foundry: {
       abstract: { TypeDataModel: MockTypeDataModel },
       data: { fields: {
@@ -65,11 +77,15 @@ test("system initializes against the Foundry V14 surface and sheet actions use t
       } },
       applications: {
         api: { HandlebarsApplicationMixin: (Base: unknown) => Base },
-        sheets: { ActorSheetV2: MockActorSheetV2 },
+        sheets: { ActorSheetV2: MockActorSheetV2, ItemSheetV2: MockItemSheetV2 },
       },
       documents: { collections: { Actors: {
         registerSheet(namespace: string, sheet: unknown, options: Record<string, unknown>) {
           sheets.push({ namespace, sheet, options });
+        },
+      }, Items: {
+        registerSheet(namespace: string, sheet: unknown, options: Record<string, unknown>) {
+          itemSheets.push({ namespace, sheet, options });
         },
       } } },
       utils: { escapeHTML: (value: string) => value },
@@ -80,6 +96,7 @@ test("system initializes against the Foundry V14 surface and sheet actions use t
       async create(data: Record<string, unknown>) { chats.push(data); },
     },
     ui: { notifications: { error(message: string) { errors.push(message); } } },
+    Item: { async create() { throw new Error("not used"); } },
   });
 
   await import(`../src/main.ts?runtime=${Date.now()}`);
@@ -88,8 +105,24 @@ test("system initializes against the Foundry V14 surface and sheet actions use t
   assert.ok((globalThis as any).game.witchIron.api);
   assert.equal((globalThis as any).game.witchIron.api.combat.overwhelmModifier(3, 1), 40);
   assert.equal((globalThis as any).game.witchIron.api.combat.sizeModifier("gigantic"), 10);
+  const publicProfile = await (globalThis as any).game.witchIron.api.combat.profileForActor(actor.uuid);
+  assert.equal(publicProfile.actorUuid, actor.uuid);
+  assert.deepEqual(publicProfile.weapons, []);
   assert.equal(Object.keys((globalThis as any).CONFIG.Actor.dataModels).length, 2);
+  assert.deepEqual(Object.keys((globalThis as any).CONFIG.Item.dataModels), ["weapon", "armor", "injury"]);
   assert.deepEqual(sheets.map((entry) => entry.options.types), [["descendant"], ["npc"]]);
+  assert.deepEqual(itemSheets.map((entry) => entry.options.types), [["weapon"], ["armor"], ["injury"]]);
+  const WeaponModel = (globalThis as any).CONFIG.Item.dataModels.weapon;
+  const ArmorModel = (globalThis as any).CONFIG.Item.dataModels.armor;
+  assert.deepEqual(Object.keys(WeaponModel.defineSchema()), [
+    "schemaVersion", "baseDamage", "wear", "equipped", "range", "traitIds", "encumbrance", "description",
+  ]);
+  assert.throws(() => WeaponModel.validateJoint({ baseDamage: 3, wear: 4 }), /cannot exceed/);
+  assert.throws(() => ArmorModel.validateJoint({
+    armorValue: 2,
+    coveredLocations: ["torso"],
+    wearByLocation: { head: 1, torso: 0, leftArm: 0, rightArm: 0, leftLeg: 0, rightLeg: 0 },
+  }), /uncovered/);
 
   const DescendantSheet = sheets[0]?.sheet;
   const sheet = new DescendantSheet({ actor });
@@ -102,4 +135,42 @@ test("system initializes against the Foundry V14 surface and sheet actions use t
 
   assert.equal(chats.length, 1);
   assert.equal(errors.length, 0);
+
+  await DescendantSheet.DEFAULT_OPTIONS.actions.applyCondition.call(
+    sheet,
+    { preventDefault() {} },
+    { closest() { return { querySelector(selector: string) {
+      if (selector === "[data-condition-id]") return { value: "pain" };
+      if (selector === "[data-condition-rating]") return { value: "2" };
+      if (selector === "[data-condition-location]") return { value: "" };
+      return null;
+    } }; } },
+  );
+  assert.deepEqual(actorUpdates, [{ "system.conditions": [{ id: "pain", rating: 2 }] }]);
+
+  const context = await sheet._prepareContext({});
+  assert.deepEqual(context.equipment.weapons, []);
+  assert.deepEqual(context.equipment.armor, []);
+
+  for (const entry of itemSheets) {
+    assert.ok(entry.sheet.prototype instanceof MockItemSheetV2);
+  }
+  const WeaponSheet = itemSheets[0]?.sheet;
+  const weaponSheet = new WeaponSheet({ item: {
+    id: "weapon-runtime",
+    uuid: "Actor.runtime.Item.weapon-runtime",
+    name: "Runtime Sword",
+    type: "weapon",
+    system: {
+      schemaVersion: 1,
+      baseDamage: 7,
+      wear: 2,
+      equipped: true,
+      range: 0,
+      traitIds: ["balanced"],
+      encumbrance: 1,
+      description: "",
+    },
+  } });
+  assert.equal((await weaponSheet._prepareContext({})).durability.effectiveDamage, 5);
 });

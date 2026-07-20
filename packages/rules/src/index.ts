@@ -23,3 +23,19 @@ export {
   type ConditionCheckContext,
   type ConditionInterval,
 } from "./conditions.ts";
+export {
+  aggregateEquippedArmor,
+  applyArmorWear,
+  applyWeaponWear,
+  armorDurability,
+  effectiveArmorValue,
+  effectiveWeaponDamage,
+  selectEquippedWeapon,
+  setArmorWear,
+  setWeaponWear,
+  weaponDurability,
+  type AggregatedArmor,
+  type ArmorDurabilityResult,
+  type WeaponDurabilityResult,
+  type WeaponSelection,
+} from "./equipment.ts";

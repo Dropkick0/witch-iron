@@ -1,3 +1,5 @@
+import { HIT_LOCATIONS, RATED_CONDITION_IDS } from "@witch-iron/contracts";
+
 const {
   ArrayField,
   BooleanField,
@@ -20,9 +22,9 @@ export {
 
 export function ratedConditionField(): unknown {
   return new SchemaField({
-    id: new StringField({ required: true, blank: false }),
+    id: new StringField({ required: true, blank: false, choices: RATED_CONDITION_IDS }),
     rating: new NumberField({ required: true, nullable: false, integer: true, min: 0, initial: 1 }),
-    location: new StringField({ required: false, nullable: true, initial: null }),
+    location: new StringField({ required: false, nullable: true, choices: HIT_LOCATIONS, initial: null }),
     source: new StringField({ required: false, nullable: true, initial: null }),
   });
 }

@@ -1,0 +1,50 @@
+<section class="wi-section wi-equipment">
+  <header class="wi-section-heading">
+    <h2>Equipment &amp; Injuries</h2>
+    {{#if editable}}
+      <div class="wi-create-buttons">
+        <button type="button" data-action="createItem" data-item-type="weapon">+ Weapon</button>
+        <button type="button" data-action="createItem" data-item-type="armor">+ Armor</button>
+        <button type="button" data-action="createItem" data-item-type="injury">+ Injury</button>
+      </div>
+    {{/if}}
+  </header>
+
+  <h3>Weapons</h3>
+  {{#if equipment.ambiguousWeaponItemIds.length}}<p class="wi-warning">Multiple Weapons are equipped; select one explicitly when requesting a combat profile.</p>{{/if}}
+  <div class="wi-item-list">
+    {{#each equipment.weapons}}
+      <div class="wi-item-row {{#if destroyed}}wi-destroyed{{/if}}">
+        <button type="button" class="wi-item-name" data-action="openItem" data-item-id="{{itemId}}">{{name}}</button>
+        <span>Damage {{effectiveDamage}} / {{baseDamage}}</span>
+        <span>Wear {{wearState.current}} / {{wearState.maximum}}</span>
+        {{#if ../editable}}<button type="button" data-action="toggleEquipped" data-item-id="{{itemId}}" data-equipped="{{equipped}}">{{#if equipped}}Unequip{{else}}Equip{{/if}}</button>{{else}}<span>{{#if equipped}}Equipped{{else}}Stored{{/if}}</span>{{/if}}
+      </div>
+    {{else}}<p class="wi-empty">No Weapons.</p>{{/each}}
+  </div>
+
+  <h3>Armor</h3>
+  <div class="wi-item-list">
+    {{#each equipment.armor}}
+      <div class="wi-item-row {{#if destroyed}}wi-destroyed{{/if}}">
+        <button type="button" class="wi-item-name" data-action="openItem" data-item-id="{{itemId}}">{{name}}</button>
+        <span>Coverage {{coverageLabel}}</span>
+        <span>Effective AV {{effectiveArmorLabel}}</span>
+        <span>Wear {{wearLabel}}</span>
+        {{#if ../editable}}<button type="button" data-action="toggleEquipped" data-item-id="{{itemId}}" data-equipped="{{equipped}}">{{#if equipped}}Unequip{{else}}Equip{{/if}}</button>{{else}}<span>{{#if equipped}}Equipped{{else}}Stored{{/if}}</span>{{/if}}
+      </div>
+    {{else}}<p class="wi-empty">No Armor.</p>{{/each}}
+  </div>
+
+  <h3>Injuries</h3>
+  <div class="wi-item-list">
+    {{#each equipment.injuries}}
+      <div class="wi-item-row">
+        <button type="button" class="wi-item-name" data-action="openItem" data-item-id="{{itemId}}">{{name}}</button>
+        <span>{{locationLabel}}</span>
+        <span>{{severity}} ({{damage}} Damage)</span>
+        <span>{{#if treated}}Treated{{else if stabilized}}Stabilized{{else}}Untreated{{/if}}</span>
+      </div>
+    {{else}}<p class="wi-empty">No Injuries.</p>{{/each}}
+  </div>
+</section>

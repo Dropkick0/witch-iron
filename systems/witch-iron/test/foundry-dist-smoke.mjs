@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 
 const hooks = new Map();
 const sheets = [];
+const itemSheets = [];
 const chats = [];
 
 class MockActorSheetV2 {
@@ -10,6 +11,12 @@ class MockActorSheetV2 {
     this.isEditable = true;
   }
   async _prepareContext() { return {}; }
+}
+
+class MockItemSheetV2 {
+  constructor({ item }) { this.item = item; this.isEditable = true; }
+  async _prepareContext() { return {}; }
+  _processFormData(_event, _form, formData) { return formData.object ?? {}; }
 }
 
 class MockTypeDataModel {
@@ -25,8 +32,10 @@ const actor = {
   uuid: "Actor.dist-smoke",
   name: "Bundled Descendant",
   isOwner: true,
+  items: new Map(),
   system: { abilities: { muscle: { value: 61, bonus: 6 } }, conditions: [] },
   async update() {},
+  async createEmbeddedDocuments() { return []; },
 };
 
 Object.assign(globalThis, {
@@ -35,7 +44,7 @@ Object.assign(globalThis, {
     callAll() {},
   },
   game: { settings: { register() {}, get() { return 3; } } },
-  CONFIG: { Actor: { dataModels: {} } },
+  CONFIG: { Actor: { dataModels: {} }, Item: { dataModels: {} } },
   foundry: {
     abstract: { TypeDataModel: MockTypeDataModel },
     data: { fields: {
@@ -49,10 +58,12 @@ Object.assign(globalThis, {
     } },
     applications: {
       api: { HandlebarsApplicationMixin: (Base) => Base },
-      sheets: { ActorSheetV2: MockActorSheetV2 },
+      sheets: { ActorSheetV2: MockActorSheetV2, ItemSheetV2: MockItemSheetV2 },
     },
     documents: { collections: { Actors: {
       registerSheet(namespace, sheet, options) { sheets.push({ namespace, sheet, options }); },
+    }, Items: {
+      registerSheet(namespace, sheet, options) { itemSheets.push({ namespace, sheet, options }); },
     } } },
     utils: { escapeHTML: (value) => value },
   },
@@ -62,16 +73,19 @@ Object.assign(globalThis, {
     async create(data) { chats.push(data); },
   },
   ui: { notifications: { error(message) { throw new Error(message); } } },
+  Item: { async create() { throw new Error("not used"); } },
 });
 
 await import(`../dist/scripts/witch-iron.js?smoke=${Date.now()}`);
 await hooks.get("init")?.();
 
-assert.equal(game.witchIron.api.version, "0.4.0");
+assert.equal(game.witchIron.api.version, "0.5.0");
 assert.equal(game.witchIron.api.combat.resolveMobDamage({ bodies: 21, netDamage: 10 }).remainingBodies, 19);
 assert.equal(game.witchIron.api.combat.sizeModifier("gigantic"), 10);
 assert.deepEqual(Object.keys(CONFIG.Actor.dataModels), ["descendant", "npc"]);
+assert.deepEqual(Object.keys(CONFIG.Item.dataModels), ["weapon", "armor", "injury"]);
 assert.equal(sheets.length, 2);
+assert.equal(itemSheets.length, 3);
 assert.equal(sheets[0].namespace, "witch-iron");
 
 const DescendantSheet = sheets[0].sheet;
@@ -82,5 +96,6 @@ await DescendantSheet.DEFAULT_OPTIONS.actions.rollStat.call(
   { dataset: { statId: "muscle", label: "Muscle" } },
 );
 assert.equal(chats.length, 1);
+assert.deepEqual((await sheet._prepareContext({})).equipment.weapons, []);
 
 console.log("Foundry V14 bundle smoke test passed.");

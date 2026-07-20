@@ -8,6 +8,7 @@ import {
   sizeModifier,
 } from "@witch-iron/rules";
 import { createCommandExecutor } from "./commands.ts";
+import { buildActorCombatProfile } from "./combat-profile.ts";
 
 export function createSystemApi(): WitchIronSystemApi {
   const execute = createCommandExecutor();
@@ -20,6 +21,11 @@ export function createSystemApi(): WitchIronSystemApi {
       resolveMobDamage,
       overwhelmModifier,
       sizeModifier,
+      async profileForActor(actorUuid: string, selectedWeaponItemId?: string) {
+        const document = await fromUuid(actorUuid);
+        if (!document || document.documentName !== "Actor") throw new Error(`Actor not found: ${actorUuid}`);
+        return buildActorCombatProfile(document, selectedWeaponItemId);
+      },
     }),
     commands: Object.freeze({ execute }),
   });

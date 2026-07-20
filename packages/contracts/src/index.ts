@@ -1,4 +1,5 @@
-export const WITCH_IRON_API_VERSION = "0.4.0" as const;
+export const WITCH_IRON_API_VERSION = "0.5.0" as const;
+export const EQUIPMENT_SCHEMA_VERSION = 1 as const;
 
 export type CheckOutcome = "critical" | "success" | "failure" | "fumble";
 export type QuarrelOutcome = "victory" | "victory-at-cost" | "failure";
@@ -65,6 +66,97 @@ export const RATED_CONDITION_IDS = [
 export type RatedConditionId = (typeof RATED_CONDITION_IDS)[number];
 export const HIT_LOCATIONS = ["head", "torso", "leftArm", "rightArm", "leftLeg", "rightLeg"] as const;
 export type HitLocation = (typeof HIT_LOCATIONS)[number];
+
+export type EquipmentItemType = "weapon" | "armor" | "injury";
+export type WeaponTraitId = string;
+export type ArmorTraitId = string;
+export type InjurySpecificLocationId = string;
+export type InjuryTreatmentTypeId = string;
+
+export interface EquipmentWear {
+  current: number;
+  maximum: number;
+  remaining: number;
+}
+
+export interface WeaponData {
+  schemaVersion: typeof EQUIPMENT_SCHEMA_VERSION;
+  baseDamage: number;
+  wear: number;
+  equipped: boolean;
+  range: number;
+  traitIds: WeaponTraitId[];
+  encumbrance: number;
+  description: string;
+}
+
+export interface WeaponProfile extends WeaponData {
+  itemId: string;
+  itemUuid: string;
+  name: string;
+  effectiveDamage: number;
+  wearState: EquipmentWear;
+  destroyed: boolean;
+}
+
+export interface ArmorData {
+  schemaVersion: typeof EQUIPMENT_SCHEMA_VERSION;
+  armorValue: number;
+  coveredLocations: HitLocation[];
+  wearByLocation: Record<HitLocation, number>;
+  equipped: boolean;
+  traitIds: ArmorTraitId[];
+  encumbrance: number;
+  description: string;
+}
+
+export interface ArmorProfile extends ArmorData {
+  itemId: string;
+  itemUuid: string;
+  name: string;
+  effectiveArmorByLocation: Record<HitLocation, number>;
+  wearStateByLocation: Record<HitLocation, EquipmentWear>;
+  destroyedLocations: HitLocation[];
+  destroyed: boolean;
+}
+
+export interface InjuryData {
+  schemaVersion: typeof EQUIPMENT_SCHEMA_VERSION;
+  generalLocation: HitLocation;
+  specificLocationId: InjurySpecificLocationId;
+  specificLocationLabel: string;
+  damage: number;
+  severity: InjurySeverity;
+  description: string;
+  effect: string;
+  appliedConditions: RatedCondition[];
+  treatmentType: InjuryTreatmentTypeId;
+  treatmentDifficulty: number;
+  stabilized: boolean;
+  treated: boolean;
+}
+
+export interface InjuryProfile extends InjuryData {
+  itemId: string;
+  itemUuid: string;
+  name: string;
+}
+
+export interface ActorCombatProfile {
+  actorUuid: string;
+  selectedWeapon?: WeaponProfile;
+  weapons: WeaponProfile[];
+  equippedWeapons: WeaponProfile[];
+  ambiguousWeaponItemIds: string[];
+  armor: ArmorProfile[];
+  armorValueByLocation: Record<HitLocation, number>;
+  baseSoakByLocation: Record<HitLocation, number>;
+  finalSoakByLocation: Record<HitLocation, number>;
+  weaponWearCapacity?: EquipmentWear;
+  armorWearCapacityByLocation: Record<HitLocation, EquipmentWear>;
+  injuries: InjuryProfile[];
+  trauma: RatedCondition[];
+}
 
 export type InjurySeverity = "deflected" | "minor" | "major" | "severe";
 export type MobScale = "none" | "small" | "medium" | "large" | "huge";
@@ -159,11 +251,45 @@ export interface ConditionReduceCommand {
   location?: HitLocation;
 }
 
+export interface EquipmentSetEquippedCommand {
+  type: "equipment.setEquipped";
+  actorUuid: string;
+  itemId: string;
+  equipped: boolean;
+}
+
+export interface EquipmentApplyWearCommand {
+  type: "equipment.applyWear";
+  actorUuid: string;
+  itemId: string;
+  amount: number;
+  location?: HitLocation;
+}
+
+export interface EquipmentSetWearCommand {
+  type: "equipment.setWear";
+  actorUuid: string;
+  itemId: string;
+  wear: number;
+  location?: HitLocation;
+}
+
+export interface InjuryCreateCommand {
+  type: "injury.create";
+  actorUuid: string;
+  name: string;
+  injury: Omit<InjuryData, "schemaVersion"> & { schemaVersion?: typeof EQUIPMENT_SCHEMA_VERSION };
+}
+
 export type WitchIronCommand =
   | CheckRollCommand
   | QuarrelRollCommand
   | ConditionApplyCommand
-  | ConditionReduceCommand;
+  | ConditionReduceCommand
+  | EquipmentSetEquippedCommand
+  | EquipmentApplyWearCommand
+  | EquipmentSetWearCommand
+  | InjuryCreateCommand;
 
 export interface WitchIronEvent {
   id: string;
@@ -193,6 +319,7 @@ export interface WitchIronSystemApi {
     resolveMobDamage(request: MobDamageRequest): MobDamageResult;
     overwhelmModifier(attackers: number, defenders: number): number;
     sizeModifier(size: CreatureSize): number;
+    profileForActor(actorUuid: string, selectedWeaponItemId?: string): Promise<ActorCombatProfile>;
   };
   commands: {
     execute(command: WitchIronCommand): Promise<CommandResult>;

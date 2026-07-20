@@ -2,7 +2,7 @@
   "id": "witch-iron",
   "title": "Witch Iron",
   "description": "The official Foundry VTT system for Witch Iron.",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "compatibility": {
     "minimum": "14",
     "verified": "14.365"
@@ -30,6 +30,7 @@
       "item": {},
       "weapon": {},
       "armor": {},
+      "injury": {},
       "skill": {},
       "talent": {},
       "spell": {},

@@ -36,8 +36,10 @@ This review compares the combat implementation in `Dropkick0/witch-iron` with th
 - Automatic injury persistence before the final Battle Wear roll and GM/player confirmation.
 - Ghost followers implemented as overhead Tiles without collision/lifecycle ownership. The visual concept remains, but its V14 implementation needs a dedicated scene adapter.
 
-## Current 0.4.0 boundary
+## Current 0.5.0 boundary
 
-The deterministic rules package now owns Hit Location movement, Damage, Battle Wear dice, Injury severity, Mob casualties/scales/attacks, Rout triggers, and Overwhelm modifiers. These calculations are exposed read-only under `game.witchIron.api.combat`.
+The deterministic rules package owns Hit Location movement, Damage, Battle Wear dice, Injury severity, Mob calculations, Weapon/Armor durability, destruction, and Armor aggregation. The Foundry system now owns migration-versioned Weapon, Armor, and Injury Item models, V14 Item sheets, validated equipment commands, and one public Actor combat profile.
 
-Persistent combat commands, Item durability, structured Injuries, interactive chat cards, and scene formation visuals are deliberately deferred until their Actor/Item schemas can enforce ownership and validation.
+Unlike the legacy system, source Item data is authoritative while effective Damage, effective AV, and destruction are derived. Embedded Items are resolved by ID under an Actor UUID, and multiple equipped Weapons produce an explicit ambiguity rather than a name-based or first-item selection.
+
+The final persistent combat transaction, interactive combat cards, repair automation, initiative, Mob formations, and scene visuals remain deliberately deferred to later iterations.

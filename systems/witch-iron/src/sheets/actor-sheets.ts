@@ -6,6 +6,7 @@ import {
   type RatedConditionId,
   type WitchIronSystemApi,
 } from "@witch-iron/contracts";
+import { buildActorCombatProfile } from "../combat-profile.ts";
 
 const ActorSheetBase = foundry.applications.api.HandlebarsApplicationMixin(
   foundry.applications.sheets.ActorSheetV2,
@@ -98,6 +99,47 @@ async function reduceConditionFromSheet(
   }));
 }
 
+async function openItem(
+  this: WitchIronActorSheet,
+  event: PointerEvent,
+  target: HTMLElement,
+): Promise<void> {
+  event.preventDefault();
+  const item = target.dataset.itemId ? this.actor.items.get(target.dataset.itemId) : undefined;
+  if (!item) return ui.notifications.error("The embedded Item could not be found.");
+  item.sheet.render(true);
+}
+
+async function createItem(
+  this: WitchIronActorSheet,
+  event: PointerEvent,
+  target: HTMLElement,
+): Promise<void> {
+  event.preventDefault();
+  const type = target.dataset.itemType;
+  if (!type || !["weapon", "armor", "injury"].includes(type)) {
+    return ui.notifications.error("Choose a supported Item type.");
+  }
+  const item = await Item.create({ name: `New ${label(type)}`, type }, { parent: this.actor });
+  item.sheet.render(true);
+}
+
+async function toggleEquipped(
+  this: WitchIronActorSheet,
+  event: PointerEvent,
+  target: HTMLElement,
+): Promise<void> {
+  event.preventDefault();
+  const itemId = target.dataset.itemId;
+  if (!itemId) return ui.notifications.error("The embedded Item could not be found.");
+  await report(await api().commands.execute({
+    type: "equipment.setEquipped",
+    actorUuid: this.actor.uuid,
+    itemId,
+    equipped: target.dataset.equipped !== "true",
+  }));
+}
+
 abstract class WitchIronActorSheet extends ActorSheetBase {
   static DEFAULT_OPTIONS = {
     classes: ["witch-iron", "actor-sheet"],
@@ -108,11 +150,15 @@ abstract class WitchIronActorSheet extends ActorSheetBase {
       rollStat,
       applyCondition: applyConditionFromSheet,
       reduceCondition: reduceConditionFromSheet,
+      openItem,
+      createItem,
+      toggleEquipped,
     },
   };
 
   async _prepareContext(options: Record<string, unknown>): Promise<Record<string, unknown>> {
     const context = await super._prepareContext(options);
+    const profile = buildActorCombatProfile(this.actor);
     return {
       ...context,
       actor: this.actor,
@@ -125,6 +171,24 @@ abstract class WitchIronActorSheet extends ActorSheetBase {
       })),
       conditionOptions: RATED_CONDITION_IDS.map((id) => ({ id, label: label(id) })),
       hitLocations: HIT_LOCATIONS.map((id) => ({ id, label: label(id) })),
+      equipment: {
+        weapons: profile.weapons,
+        armor: profile.armor.map((item) => ({
+          ...item,
+          coverageLabel: item.coveredLocations.map((location) => label(location)).join(", ") || "None",
+          effectiveArmorLabel: item.coveredLocations.map((location) =>
+            `${label(location)} ${item.effectiveArmorByLocation[location]}`
+          ).join("; ") || "—",
+          wearLabel: item.coveredLocations.map((location) =>
+            `${label(location)} ${item.wearStateByLocation[location].current}/${item.wearStateByLocation[location].maximum}`
+          ).join("; ") || "—",
+        })),
+        injuries: profile.injuries.map((item) => ({
+          ...item,
+          locationLabel: item.specificLocationLabel || label(item.generalLocation),
+        })),
+        ambiguousWeaponItemIds: profile.ambiguousWeaponItemIds,
+      },
     };
   }
 }
@@ -132,6 +196,7 @@ abstract class WitchIronActorSheet extends ActorSheetBase {
 export class DescendantSheet extends WitchIronActorSheet {
   static PARTS = {
     main: { template: "systems/witch-iron/templates/actor/descendant.hbs" },
+    equipment: { template: "systems/witch-iron/templates/actor/parts/equipment.hbs" },
   };
 
   async _prepareContext(options: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -150,6 +215,7 @@ export class DescendantSheet extends WitchIronActorSheet {
 export class NpcSheet extends WitchIronActorSheet {
   static PARTS = {
     main: { template: "systems/witch-iron/templates/actor/npc.hbs" },
+    equipment: { template: "systems/witch-iron/templates/actor/parts/equipment.hbs" },
   };
 }
 

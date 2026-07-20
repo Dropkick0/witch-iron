@@ -15,6 +15,9 @@ declare const CONFIG: {
   Actor: {
     dataModels: Record<string, unknown>;
   };
+  Item: {
+    dataModels: Record<string, unknown>;
+  };
 };
 
 declare const foundry: {
@@ -44,11 +47,20 @@ declare const foundry: {
         isEditable: boolean;
         _prepareContext(options: Record<string, unknown>): Promise<Record<string, unknown>>;
       };
+      ItemSheetV2: new (...args: any[]) => {
+        item: FoundryItemDocument;
+        isEditable: boolean;
+        _prepareContext(options: Record<string, unknown>): Promise<Record<string, unknown>>;
+        _processFormData(event: unknown, form: unknown, formData: unknown): Record<string, any>;
+      };
     };
   };
   documents: {
     collections: {
       Actors: {
+        registerSheet(namespace: string, sheet: unknown, options: Record<string, unknown>): void;
+      };
+      Items: {
         registerSheet(namespace: string, sheet: unknown, options: Record<string, unknown>): void;
       };
     };
@@ -63,6 +75,10 @@ interface FoundryActorDocument {
   uuid: string;
   name: string;
   isOwner: boolean;
+  items: {
+    get(id: string): FoundryItemDocument | undefined;
+    [Symbol.iterator](): Iterator<FoundryItemDocument>;
+  };
   system: {
     abilities?: Partial<Record<import("@witch-iron/contracts").AbilityId, { value: number; bonus: number }>>;
     stats?: { score?: number; [key: string]: unknown };
@@ -70,9 +86,27 @@ interface FoundryActorDocument {
     [key: string]: unknown;
   };
   update(changes: Record<string, unknown>): Promise<unknown>;
+  createEmbeddedDocuments(type: "Item", data: Record<string, unknown>[]): Promise<FoundryItemDocument[]>;
 }
 
-declare function fromUuid(uuid: string): Promise<FoundryActorDocument | null>;
+interface FoundryItemDocument {
+  documentName: "Item";
+  id: string;
+  uuid: string;
+  name: string;
+  type: string;
+  isOwner: boolean;
+  parent: FoundryActorDocument | null;
+  system: Record<string, any>;
+  sheet: { render(force?: boolean): unknown };
+  update(changes: Record<string, unknown>): Promise<unknown>;
+}
+
+declare function fromUuid(uuid: string): Promise<FoundryActorDocument | FoundryItemDocument | null>;
+
+declare const Item: {
+  create(data: Record<string, unknown>, options?: { parent?: FoundryActorDocument }): Promise<FoundryItemDocument>;
+};
 
 declare const ChatMessage: {
   getSpeaker(data?: Record<string, unknown>): Record<string, unknown>;

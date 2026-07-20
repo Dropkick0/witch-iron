@@ -37,9 +37,24 @@ Open question: confirm whether the document's alternate `95-00` wording exists i
 - Overwhelm grants `+20%` at `2:1`, `+40%` at `3:1`, and `+60%` at `4:1` or greater.
 - Huge and Gigantic creatures both apply `+10` Damage and Soak; the legacy VTT's `+20` Gigantic value is obsolete.
 
+## WI-RULE-005: Equipment durability and aggregation
+
+- Effective Weapon Damage is `max(0, base Damage - Wear)`.
+- Effective Armor Value at a covered Hit Location is `max(0, base AV - Wear at that location)`.
+- Weapon Wear capacity equals base Damage. Armor Wear capacity at each covered location equals base AV.
+- Validated commands clamp Wear to capacity; Item source validation rejects direct values above capacity. This prevents negative effective values while preserving an explicit destroyed state at zero effectiveness.
+- Wear at uncovered Armor locations is invalid and cannot partially update the Item.
+- An Armor location is destroyed when its effective AV reaches zero. An Armor Item is completely destroyed when every covered location is destroyed.
+- Equipped Armor Items currently aggregate by adding their effective AV at each covered location. An NPC's existing scalar Armor Value applies at every location and is added to embedded Armor until the exact Armor stacking rule is resolved.
+- Multiple Weapons may be marked equipped, but the combat profile does not silently choose one. A caller must supply an equipped embedded Item ID or handle the reported ambiguity.
+- Repair automation is intentionally absent. Trade Checks, tools, time, failed-repair consequences, and possible destruction require a later validated workflow.
+
 ## Unresolved blockers
 
 - Encumbrance capacity is stated as both `(MB + RB) x 2` and `(MB + RB) x 3`.
 - Side initiative in v4 conflicts with individual initiative in the legacy VTT.
 - Attack/Action/extra-turn stacking needs a formal timing rule.
 - Scores above 100 require explicit success, Critical, and Fumble behavior.
+- Exact Armor stacking limitations remain unresolved; the current additive profile is provisional.
+- Whether multiple Weapons may remain equipped simultaneously remains unresolved; 0.5.0 surfaces ambiguity.
+- The full repair workflow and failed-repair destruction remain unresolved.

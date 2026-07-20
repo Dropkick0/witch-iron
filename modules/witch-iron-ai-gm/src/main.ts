@@ -13,7 +13,7 @@ function connect(api: WitchIronSystemApi): void {
 
   const groq = new GroqProvider({ getApiKey: () => sessionApiKey });
   game.witchIronAiGm = Object.freeze({
-    version: "0.4.0",
+    version: "0.5.0",
     provider: groq,
     setSessionApiKey(value: string | undefined) {
       sessionApiKey = value;

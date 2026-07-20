@@ -4,6 +4,11 @@
     "Actor": {
       "descendant": "Descendant",
       "npc": "NPC"
+    },
+    "Item": {
+      "weapon": "Weapon",
+      "armor": "Armor",
+      "injury": "Injury"
     }
   }
 }
