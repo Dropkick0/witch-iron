@@ -2,17 +2,14 @@ import {
   ABILITY_IDS,
   RATED_CONDITION_IDS,
   type ActorCheckStatId,
-  type CombatAttackManeuver,
-  type CombatAttackMode,
   type HitLocation,
   type RatedConditionId,
   type WitchIronSystemApi,
   type CheckContext,
 } from "@witch-iron/contracts";
 import { buildActorCombatProfile } from "../combat-profile.ts";
-import { specificInjuryLocations } from "@witch-iron/rules";
-import { ATTACK_MANEUVERS } from "../combat-maneuvers.ts";
 import { openCheckBuilder } from "../check-builder-dialog.ts";
+import { createCommandId } from "../ids.ts";
 
 const ActorSheetBase = foundry.applications.api.HandlebarsApplicationMixin(
   foundry.applications.sheets.ActorSheetV2,
@@ -83,6 +80,8 @@ async function applyConditionFromSheet(
     : undefined;
   await report(await api().commands.execute({
     type: "condition.apply",
+    commandId: createCommandId(),
+    expectedEffectRevision: this.actor.system.effects?.revision ?? 0,
     actorUuid: this.actor.uuid,
     condition: { id, rating, ...(location === undefined ? {} : { location }) },
   }));
@@ -98,6 +97,8 @@ async function reduceConditionFromSheet(
   const location = target.dataset.location as HitLocation | undefined;
   await report(await api().commands.execute({
     type: "condition.reduce",
+    commandId: createCommandId(),
+    expectedEffectRevision: this.actor.system.effects?.revision ?? 0,
     actorUuid: this.actor.uuid,
     conditionId: id,
     amount: 1,
@@ -152,31 +153,27 @@ async function startAttack(
   target: HTMLElement,
 ): Promise<void> {
   event.preventDefault();
-  const controls = target.closest<HTMLElement>("[data-attack-controls]");
-  const statId = controls?.querySelector<HTMLSelectElement>("[data-attack-stat]")?.value as ActorCheckStatId | undefined;
-  const weaponItemId = controls?.querySelector<HTMLSelectElement>("[data-attack-weapon]")?.value || undefined;
-  const attackMode = (controls?.querySelector<HTMLSelectElement>("[data-attack-mode]")?.value ?? "melee") as CombatAttackMode;
-  const attackManeuver = (controls?.querySelector<HTMLSelectElement>("[data-attack-maneuver]")?.value ?? "standard") as CombatAttackManeuver;
-  const calledShotValue = controls?.querySelector<HTMLSelectElement>("[data-called-shot-location]")?.value;
+  const weaponItemId = target.dataset.itemId;
+  if (!weaponItemId) return ui.notifications.error("Choose a Weapon from the equipment list.");
+  const weapon = weaponItemId ? this.actor.items.get(weaponItemId) : undefined;
+  if (!weapon || weapon.type !== "weapon") return ui.notifications.error("Choose a Weapon from the equipment list.");
+  if (weapon.system.equipped !== true) return ui.notifications.error("Equip this Weapon before attacking with it.");
+  if (weapon.system.configurationStatus !== "configured") return ui.notifications.error(`${weapon.name} needs its Attack Type and Attack Check confirmed before use.`);
+  const attackMode = weapon.system.attackMode;
+  const statId = weapon.system.checkStatId as ActorCheckStatId;
   const targets = [...game.user.targets].map((token) => token.actor).filter(Boolean) as FoundryActorDocument[];
   if (targets.length !== 1) return ui.notifications.error("Target exactly one token with an Actor before attacking.");
   const opposition = targets[0]!;
   if (opposition.uuid === this.actor.uuid) return ui.notifications.error("An Actor cannot attack itself.");
-  if (!statId) return ui.notifications.error("Choose an Actor stat for the attack.");
-  const profile = buildActorCombatProfile(this.actor);
-  if (!weaponItemId && profile.ambiguousWeaponItemIds.length > 1) {
-    return ui.notifications.error("Choose one equipped Weapon for the attack.");
-  }
-  const resolvedWeaponItemId = weaponItemId ?? profile.selectedWeapon?.itemId;
+  if (statId === "score" ? this.actor.system.stats?.score === undefined : this.actor.system.abilities?.[statId]?.value === undefined) return ui.notifications.error(`${weapon.name} uses ${label(statId)}, which this Actor does not have.`);
   const context: CheckContext = { actorUuid: this.actor.uuid, statId, purpose: "combat-initiation",
-    tags: ["physical", "visual", attackMode], targetActorUuid: opposition.uuid, attackMode, ...(resolvedWeaponItemId ? { weaponItemId: resolvedWeaponItemId } : {}) };
-  openCheckBuilder(context, `${label(attackMode)} Attack`, attackManeuver, async (_assembledContext, checkSetup) => {
-    const selectedManeuver = (checkSetup.selectedManeuverId ?? attackManeuver) as CombatAttackManeuver;
-    await report(await api().commands.execute({ type: "combat.start", commandId: crypto.randomUUID(),
+    tags: ["physical", "visual", attackMode], targetActorUuid: opposition.uuid, attackMode, combatActionId: "weaponAttack", weaponItemId };
+  openCheckBuilder(context, `${weapon.name} Attack`, undefined, async (_assembledContext, checkSetup) => {
+    const attackManeuvers = checkSetup.selectedManeuverIds ?? [];
+    await report(await api().commands.execute({ type: "combat.start", commandId: createCommandId(),
       initiatorActorUuid: this.actor.uuid, oppositionActorUuid: opposition.uuid, initiatorStatId: statId,
-      attackMode, attackManeuver: selectedManeuver, checkSetup,
-      ...(selectedManeuver === "calledShot" && calledShotValue ? { calledShot: parseCalledShot(calledShotValue) } : {}),
-      ...(resolvedWeaponItemId ? { initiatorWeaponItemId: resolvedWeaponItemId } : {}) }));
+      attackMode, attackManeuvers: attackManeuvers as any, checkSetup,
+      ...(checkSetup.calledShot ? { calledShot: checkSetup.calledShot } : {}), initiatorWeaponItemId: weaponItemId }));
   });
 }
 
@@ -196,19 +193,6 @@ abstract class WitchIronActorSheet extends ActorSheetBase {
       startAttack,
     },
   };
-
-  _onRender(context: Record<string, unknown>, options: Record<string, unknown>): void {
-    (ActorSheetBase.prototype as { _onRender?: (context: Record<string, unknown>, options: Record<string, unknown>) => void })._onRender?.call(this, context, options);
-    const element = (this as unknown as { element?: HTMLElement }).element;
-    if (!element) return;
-    for (const controls of element.querySelectorAll<HTMLElement>("[data-attack-controls]")) {
-      const maneuver = controls.querySelector<HTMLSelectElement>("[data-attack-maneuver]");
-      const calledShot = controls.querySelector<HTMLElement>("[data-called-shot-field]");
-      const sync = () => { if (calledShot) calledShot.hidden = maneuver?.value !== "calledShot"; };
-      maneuver?.addEventListener("change", sync);
-      sync();
-    }
-  }
 
   static TABS = {
     sheet: {
@@ -236,7 +220,11 @@ abstract class WitchIronActorSheet extends ActorSheetBase {
       conditionOptions: RATED_CONDITION_IDS.map((id) => ({ id, label: label(id) })),
       hitLocations: HIT_LOCATIONS.map((id) => ({ id, label: label(id) })),
       equipment: {
-        weapons: profile.weapons,
+        weapons: profile.weapons.map((item) => ({
+          ...item,
+          configured: item.configurationStatus === "configured",
+          needsConfiguration: item.configurationStatus !== "configured",
+        })),
         armor: profile.armor.map((item) => ({
           ...item,
           coverageLabel: item.coveredLocations.map((location) => label(location)).join(", ") || "None",
@@ -254,11 +242,6 @@ abstract class WitchIronActorSheet extends ActorSheetBase {
         ambiguousWeaponItemIds: profile.ambiguousWeaponItemIds,
         equippedWeapons: profile.equippedWeapons,
       },
-      attackStats: this.actor.system.stats?.score === undefined
-        ? ABILITY_IDS.map((id) => ({ id, label: label(id) }))
-        : [{ id: "score", label: "Score" }],
-      calledShotOptions: calledShotOptions(),
-      attackManeuvers: ATTACK_MANEUVERS,
     };
   }
 
@@ -272,27 +255,6 @@ abstract class WitchIronActorSheet extends ActorSheetBase {
     if (partId === "tabs") partContext.tabClasses = "wi-sheet-tabs";
     return partContext;
   }
-}
-
-function parseCalledShot(value: string): { generalLocation: HitLocation; specificLocationRoll: number } {
-  const [location, rollText] = value.split(":");
-  if (!HIT_LOCATIONS.includes(location as HitLocation)) throw new Error("Choose a valid Called Shot location.");
-  const specificLocationRoll = Number(rollText);
-  if (!Number.isInteger(specificLocationRoll) || specificLocationRoll < 1 || specificLocationRoll > 10) throw new Error("Choose a valid Called Shot location.");
-  return { generalLocation: location as HitLocation, specificLocationRoll };
-}
-
-function calledShotOptions(): Array<{ value: string; label: string }> {
-  const options: Array<{ value: string; label: string }> = [];
-  for (const generalLocation of HIT_LOCATIONS) {
-    const seen = new Set<string>();
-    specificInjuryLocations(generalLocation).forEach((specificLocationLabel, index) => {
-      if (seen.has(specificLocationLabel)) return;
-      seen.add(specificLocationLabel);
-      options.push({ value: `${generalLocation}:${index + 1}`, label: `${label(generalLocation)} — ${specificLocationLabel}` });
-    });
-  }
-  return options;
 }
 
 export class DescendantSheet extends WitchIronActorSheet {

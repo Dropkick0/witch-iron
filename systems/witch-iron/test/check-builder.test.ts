@@ -1,15 +1,28 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { CheckContext } from "@witch-iron/contracts";
-import { assembleCheck, previewCheck } from "../src/check-builder.ts";
+import { assembleCheck, canonicalCalledShotOptions, previewCheck } from "../src/check-builder.ts";
 
 function actor() {
-  const item: any = { id: "blade", uuid: "Actor.test.Item.blade", name: "Iron Blade", type: "weapon", system: { equipped: true, wear: 0, baseDamage: 5 } };
+  const item: any = { id: "blade", uuid: "Actor.test.Item.blade", name: "Iron Blade", type: "weapon", system: { equipped: true, wear: 0, baseDamage: 5, attackMode: "melee", checkStatId: "muscle", configurationStatus: "configured", mechanicsSource: "explicit", traitIds: [] } };
   const items: any = { get: (id: string) => id === item.id ? item : undefined, *[Symbol.iterator]() { yield item; } };
-  return { documentName: "Actor", uuid: "Actor.test", name: "Test", items,
+  return { documentName: "Actor", uuid: "Actor.test", name: "Test", items, flags: { witchIron: { braceReady: true } },
     system: { abilities: { muscle: { value: 60 } }, conditions: [{ id: "pain", rating: 2 }, { id: "blind", rating: 1 }, { id: "deaf", rating: 3 }] } } as any;
 }
 const context = (): CheckContext => ({ actorUuid: "Actor.test", statId: "muscle", purpose: "combat-initiation", tags: ["physical", "visual", "melee"], weaponItemId: "blade", attackMode: "melee" });
+
+test("Called Shot selection exposes exactly 27 unique canonical Injury targets", () => {
+  const options = canonicalCalledShotOptions();
+  assert.equal(options.length, 27);
+  assert.equal(new Set(options.map((option) => option.targetId)).size, 27);
+  assert.equal(new Set(options.map((option) => option.value)).size, 27);
+  assert.deepEqual(options.find((option) => option.targetId === "head.eye.left"), {
+    targetId: "head.eye.left", generalLocation: "head", specificLocationRoll: 5, value: "head:5", label: "Head · Left Eye",
+  });
+  assert.deepEqual(options.find((option) => option.targetId === "arm.forearm.right"), {
+    targetId: "arm.forearm.right", generalLocation: "rightArm", specificLocationRoll: 4, value: "rightArm:4", label: "Right Arm · Right Forearm",
+  });
+});
 
 test("preview discovers only applicable required Conditions, equipped Items, and legal typed Maneuvers", () => {
   const preview = previewCheck(actor(), context());
@@ -37,6 +50,21 @@ test("Maneuver and GM situational providers assemble exactly once with immutable
   assert.equal(Object.isFrozen(setup), true); assert.equal(Object.isFrozen(setup.selectedModifiers), true);
 });
 
+test("action-scoped combat maneuvers stack while inapplicable maneuvers stay unavailable", () => {
+  const value = actor();
+  const attack = { ...context(), combatActionId: "weaponAttack" as const };
+  const preview = previewCheck(value, attack);
+  assert.deepEqual(preview.legalManeuvers.map((option) => option.id), ["charge", "calledShot"]);
+  const setup = assembleCheck(value, attack, { sourceRevision: preview.sourceRevision, selectedModifierIds: preview.defaultModifierIds,
+    selectedManeuverIds: ["charge", "calledShot"], calledShot: { generalLocation: "head", specificLocationRoll: 5 } }, { isGM: false });
+  assert.deepEqual(setup.selectedManeuverIds, ["charge", "calledShot"]);
+  assert.equal(setup.hitsDelta, -2);
+  const dodge: CheckContext = { ...context(), purpose: "combat-response", combatActionId: "dodge" };
+  assert.deepEqual(previewCheck(value, dodge).legalManeuvers.map((option) => option.id), ["giveGround"]);
+  const weaponResponse: CheckContext = { ...dodge, combatActionId: "weaponResponse" };
+  assert.deepEqual(previewCheck(value, weaponResponse).legalManeuvers.map((option) => option.id), ["brace"]);
+});
+
 test("stacked penalties clamp the authoritative target at zero", () => {
   const value = actor();
   value.system.conditions = [{ id: "pain", rating: 8 }, { id: "blind", rating: 4 }];
@@ -53,4 +81,24 @@ test("transport-only UUID normalization does not stale a Check setup", () => {
   const gmContext = { ...playerContext, targetActorUuid: "Actor.target", workflowMessageUuid: "ChatMessage.workflow" };
   const setup = assembleCheck(value, gmContext, { sourceRevision: preview.sourceRevision, selectedModifierIds: preview.defaultModifierIds, selectedManeuverId: "standard" }, { isGM: true });
   assert.equal(setup.sourceRevision, preview.sourceRevision);
+});
+
+test("Weapon qualities enter immutable Check assembly and constrain Maneuver visibility", () => {
+  const value = actor();
+  value.items.get("blade").system.traitIds = ["accurate:2", "inaccurate:1"];
+  const attack = { ...context(), combatActionId: "weaponAttack" as const };
+  let preview = previewCheck(value, attack);
+  assert.deepEqual(preview.options.filter((option) => option.id.startsWith("quality:")).map((option) => [option.label, option.hitsDelta]),
+    [["Accurate 2", 2], ["Inaccurate 1", -1]]);
+  const setup = assembleCheck(value, attack, { sourceRevision: preview.sourceRevision, selectedModifierIds: preview.defaultModifierIds }, { isGM: false });
+  assert.equal(setup.hitsDelta, 1);
+
+  const defense = { ...context(), purpose: "combat-response" as const, combatActionId: "weaponResponse" as const };
+  assert.deepEqual(previewCheck(value, defense).options.filter((option) => option.id.startsWith("quality:")), []);
+
+  value.items.get("blade").system.traitIds = ["area:1"];
+  preview = previewCheck(value, attack);
+  assert.deepEqual(preview.legalManeuvers.map((option) => option.id), ["charge"]);
+  value.flags.witchIron.braceReady = false;
+  assert.deepEqual(previewCheck(value, defense).legalManeuvers, []);
 });

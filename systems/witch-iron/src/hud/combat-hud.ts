@@ -1,5 +1,6 @@
 import { HIT_LOCATIONS, type ActorCombatProfile, type HitLocation, type RatedCondition } from "@witch-iron/contracts";
 import { buildActorCombatProfile } from "../combat-profile.ts";
+import { buildActorAnatomyProfile } from "../anatomy-profile.ts";
 
 const ApplicationBase = foundry.applications.api.HandlebarsApplicationMixin(foundry.applications.api.ApplicationV2);
 const CONDITION_DETAILS: Record<string, { icon: string; tooltip: string }> = {
@@ -33,14 +34,15 @@ export function buildCombatHudView(actor: FoundryActorDocument, selectedWeaponIt
   let profile = buildActorCombatProfile(actor, selectedWeaponItemId);
   if (!profile.selectedWeapon && profile.equippedWeapons.length) profile = buildActorCombatProfile(actor, profile.equippedWeapons[0]!.itemId);
   const weapon = profile.selectedWeapon;
+  const anatomyProfile = buildActorAnatomyProfile(actor);
   return freezeDeep({
     actorUuid: actor.uuid, actorName: actor.name, actorImg: actor.img ?? "icons/svg/mystery-man.svg",
     weapon: weapon ? { name: weapon.name, effectiveDamage: weapon.effectiveDamage, wear: weapon.wearState.current, wearMaximum: weapon.wearState.maximum } : { name: "Unarmed", effectiveDamage: 0, wear: 0, wearMaximum: 0 },
     weaponAmbiguous: profile.equippedWeapons.length > 1,
-    anatomy: HIT_LOCATIONS.map((location) => anatomyView(profile, location)),
-    body: { interactive: false, compact: true, locations: HIT_LOCATIONS.map((location) => anatomyView(profile, location)) },
+    anatomy: HIT_LOCATIONS.map((location) => anatomyView(profile, anatomyProfile, location)),
+    body: { interactive: false, compact: true, locations: HIT_LOCATIONS.map((location) => anatomyView(profile, anatomyProfile, location)) },
     conditions: (actor.system.conditions ?? []).filter((condition) => condition.rating > 0).map(conditionView),
-    injuries: profile.injuries.map((injury) => ({ name: injury.name, location: injury.specificLocationLabel, severity: label(injury.severity), damage: injury.damage, effect: injury.effect })),
+    injuries: profile.injuries.map((injury) => ({ itemId: injury.itemId, name: injury.name, location: injury.specificLocationLabel, severity: label(injury.severity), damage: injury.damage, effect: injury.effect })),
   });
 }
 
@@ -51,6 +53,11 @@ export class CombatHud extends ApplicationBase {
     actions: {
       selectActor(this: CombatHud, _event: PointerEvent, target: HTMLElement) { this.selectedActorUuid = target.dataset.actorUuid; void this.render(true); },
       openActor(this: CombatHud) { this.selectedActor?.sheet?.render(true); },
+      openInjury(this: CombatHud, _event: PointerEvent, target: HTMLElement) {
+        const item = this.selectedActor?.items.get(String(target.dataset.itemId ?? ""));
+        if (!item || item.type !== "injury") return ui.notifications.error("That Injury is no longer available on the selected Actor.");
+        item.sheet?.render(true);
+      },
       toggleMinimize(this: CombatHud) { void game.settings.set("witch-iron", "combatHudMinimized", !game.settings.get("witch-iron", "combatHudMinimized")); },
       pinActor(this: CombatHud) { void game.settings.set("witch-iron", "combatHudPinnedActor", game.settings.get("witch-iron", "combatHudPinnedActor") === this.selectedActor?.uuid ? "" : this.selectedActor?.uuid ?? ""); },
       resetHud(this: CombatHud) { void Promise.all([game.settings.set("witch-iron", "combatHudPosition", ""), game.settings.set("witch-iron", "combatHudSize", "")]); },
@@ -131,10 +138,17 @@ export function scheduleCombatHudRefresh(): void {
   }, 75);
 }
 
-function anatomyView(profile: ActorCombatProfile, location: HitLocation): Readonly<Record<string, unknown>> {
+function anatomyView(profile: ActorCombatProfile, anatomyProfile: ReturnType<typeof buildActorAnatomyProfile>, location: HitLocation): Readonly<Record<string, unknown>> {
   const armor = profile.armor.filter((item) => item.equipped && item.coveredLocations.includes(location)).map((item) => ({ name: item.name, armorValue: item.effectiveArmorByLocation[location], wear: item.wearStateByLocation[location].current, wearMaximum: item.wearStateByLocation[location].maximum }));
   const trauma = profile.trauma.filter((condition) => condition.location === location).reduce((sum, condition) => sum + condition.rating, 0);
-  return { id: location, label: label(location), finalSoak: profile.finalSoakByLocation[location], armorValue: profile.armorValueByLocation[location], wear: profile.armorWearCapacityByLocation[location].current, wearMaximum: profile.armorWearCapacityByLocation[location].maximum, trauma, armor };
+  const side = location.startsWith("left") ? "left" : location.startsWith("right") ? "right" : "none";
+  const rootPartId = location === "head" || location === "torso" ? location : location.endsWith("Arm") ? "arm" : "leg";
+  const root = anatomyProfile.parts.find((part) => part.partId === rootPartId && part.side === side);
+  const state = root?.state;
+  const stateLabel = state?.integrity === "missing" ? `Missing${state.permanence === "permanent" ? " · Permanent" : ""}` : state?.function === "lost" ? "Function Lost" : state?.function === "impaired" ? "Impaired" : state?.integrity === "damaged" ? "Damaged" : "";
+  const sensoryLosses = location === "head" ? anatomyProfile.parts.filter((part) => part.categories.includes("sensory") && (part.state.integrity === "missing" || part.state.function !== "functional")).map((part) => part.label) : [];
+  const stateClass = state?.integrity === "missing" ? "is-missing" : state?.function === "lost" ? "is-function-lost" : state?.function === "impaired" ? "is-impaired" : state?.integrity === "damaged" ? "is-damaged" : "";
+  return { id: location, label: label(location), finalSoak: profile.finalSoakByLocation[location], armorValue: profile.armorValueByLocation[location], wear: profile.armorWearCapacityByLocation[location].current, wearMaximum: profile.armorWearCapacityByLocation[location].maximum, trauma, armor, stateClass, stateLabel, sensoryLosses: sensoryLosses.join(", ") };
 }
 
 function conditionView(condition: RatedCondition): Readonly<Record<string, unknown>> {

@@ -39,4 +39,20 @@ export {
   type WeaponDurabilityResult,
   type WeaponSelection,
 } from "./equipment.ts";
-export { resolveInjury, specificInjuryLocations } from "./injuries.ts";
+export { resolveInjury, specificInjuryLocations, injuryTargetLabel } from "./injuries.ts";
+export { CANONICAL_INJURY_REGISTRY, canonicalInjuryEntry } from "./injury-registry.ts";
+export {
+  HUMANOID_ANATOMY_PROFILE,
+  buildAnatomyProjection,
+  resolveAnatomySelector,
+  validateCanonicalSelectors,
+  validateProfile,
+} from "./anatomy.ts";
+export { buildActorEffectProjections, type ActorEffectProjections } from "./effects.ts";
+export {
+  resolveWeaponQualities,
+  unsupportedWeaponQualityIds,
+  type ResolvedWeaponQuality,
+  type SupportedWeaponQualityId,
+  type WeaponQualityEffects,
+} from "./weapon-qualities.ts";

@@ -1,4 +1,4 @@
-import { HIT_LOCATIONS, type ArmorData, type HitLocation, type WeaponData } from "@witch-iron/contracts";
+import { ABILITY_IDS, HIT_LOCATIONS, type ArmorData, type HitLocation, type WeaponData } from "@witch-iron/contracts";
 import { armorDurability, weaponDurability } from "@witch-iron/rules";
 
 const ItemSheetBase = foundry.applications.api.HandlebarsApplicationMixin(
@@ -57,7 +57,20 @@ export class WeaponSheet extends WitchIronItemSheet {
       ...await super._prepareContext(options),
       durability: weaponDurability(system),
       traitIdsText: system.traitIds.join(", "),
+      attackModes: ["melee", "ranged"].map((id) => ({ id, label: label(id), selected: (system.attackMode ?? "melee") === id })),
+      checkStats: [...ABILITY_IDS, "score"].map((id) => ({ id, label: label(id), selected: (system.checkStatId ?? "muscle") === id })),
+      configurationStatuses: [
+        { id: "needsConfiguration", label: "Needs Configuration" },
+        { id: "configured", label: "Configured" },
+      ].map((entry) => ({ ...entry, selected: system.configurationStatus === entry.id })),
     };
+  }
+
+  override _processFormData(event: unknown, form: unknown, formData: unknown): Record<string, any> {
+    const data = super._processFormData(event, form, formData);
+    if (data.system?.configurationStatus === "configured") data.system.mechanicsSource = "explicit";
+    else if (data.system) data.system.mechanicsSource = "provisional";
+    return data;
   }
 }
 

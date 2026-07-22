@@ -13,6 +13,7 @@ Object.assign(globalThis, {
 
 const { CombatHud, buildCombatHudView, eligibleHudActors, registerCombatHud } = await import("../src/hud/combat-hud.ts");
 const { buildActorCombatProfile } = await import("../src/combat-profile.ts");
+const { emptyActorEffectState } = await import("../src/effect-state.ts");
 const zeroWear = { head: 0, torso: 0, leftArm: 0, rightArm: 0, leftLeg: 0, rightLeg: 0 };
 class ItemCollection extends Map<string, any> { [Symbol.iterator](): MapIterator<any> { return this.values(); } }
 function actor(uuid: string, owner = true): any {
@@ -43,10 +44,34 @@ test("HUD derives Damage, anatomy, armor details, Trauma, Conditions, and Injuri
   assert.equal(view.anatomy.find((entry: any) => entry.id === "head").armor[1].name, "Helm");
   assert.equal(view.conditions[0].location, "Head");
   assert.equal(view.conditions.length, 1);
+  assert.equal(view.injuries[0].itemId, "scar");
   assert.equal(view.injuries[0].location, "Brow");
   assert.equal(Object.isFrozen(view), true);
   assert.deepEqual(value.system, before);
   assert.deepEqual([...value.items].map((item: any) => item.system), itemSystems);
+});
+
+test("HUD Injury links open the selected Actor's embedded Injury sheet", async () => {
+  let opened = 0;
+  const value = actor("Actor.injury-link");
+  value.items.get("scar").sheet = { render(force: boolean) { assert.equal(force, true); opened++; } };
+  (globalThis as any).canvas.tokens.controlled = [{ actor: value }];
+  (globalThis as any).game.user.character = null;
+  const application = new CombatHud();
+  await application._prepareContext();
+  (CombatHud as any).DEFAULT_OPTIONS.actions.openInjury.call(application, {}, { dataset: { itemId: "scar" } });
+  assert.equal(opened, 1);
+});
+
+test("HUD repairs an incomplete stored anatomy projection for its read-only view", () => {
+  const value = actor("Actor.partial-profile");
+  const effects: any = structuredClone(emptyActorEffectState());
+  effects.revision = 2;
+  delete effects.anatomy.parts["humanoid-007"];
+  value.system.effects = effects;
+  const view: any = buildCombatHudView(value);
+  assert.equal(view.anatomy.find((entry: any) => entry.id === "head").stateLabel, "");
+  assert.equal(Object.prototype.hasOwnProperty.call(value.system.effects.anatomy.parts, "humanoid-007"), false);
 });
 
 test("HUD prepares a safe empty state without an eligible Actor", async () => {

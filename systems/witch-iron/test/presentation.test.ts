@@ -43,15 +43,14 @@ test("Condition selector retains a readable practical width", async () => {
   assert.match(css, /\.wi-condition-entry select:first-child[\s\S]*?min-width:\s*10rem/);
 });
 
-test("Actor identity part exposes an always-visible player combat action", async () => {
-  const template = await readFile(new URL("../templates/actor/parts/identity.hbs", import.meta.url), "utf8");
-  assert.match(template, /data-attack-controls/);
-  assert.match(template, /data-attack-stat/);
-  assert.match(template, /data-attack-weapon/);
-  assert.match(template, /data-attack-mode/);
-  assert.match(template, /data-attack-maneuver/);
-  assert.match(template, /data-action="startAttack"/);
-  assert.match(template, /Target exactly one token/);
+test("equipped Weapon rows own combat initiation and the identity header has no attack form", async () => {
+  const identity = await readFile(new URL("../templates/actor/parts/identity.hbs", import.meta.url), "utf8");
+  const equipment = await readFile(new URL("../templates/actor/parts/equipment.hbs", import.meta.url), "utf8");
+  const weapon = await readFile(new URL("../templates/item/weapon.hbs", import.meta.url), "utf8");
+  assert.doesNotMatch(identity, /data-attack-controls|Attack a Target|data-action="startAttack"/);
+  assert.match(equipment, /#if equipped[\s\S]*data-action="startAttack"[\s\S]*data-item-id="{{itemId}}"/);
+  assert.match(weapon, /name="system\.attackMode"/);
+  assert.match(weapon, /name="system\.checkStatId"/);
 });
 
 test("combat anatomy and HUD templates use accessible native controls and one root", async () => {
@@ -66,8 +65,11 @@ test("combat anatomy and HUD templates use accessible native controls and one ro
   assert.doesNotMatch(card, /Retry Resolution|Armor d6 Rolls|data-wi-combat-action="resolve"/);
   assert.match(card, /Rolling Armor Wear and resolving damage/);
   assert.match(card, /Right-Click to Modify Roll/);
-  assert.match(actions, /dataset\.wiResponseManeuver/);
+  assert.match(actions, /dataset\.wiResponseAction/);
+  assert.doesNotMatch(actions, /dataset\.wiResponseManeuver|dataset\.wiResponseStat|dataset\.wiResponseWeapon/);
   assert.match(actions, /record\.status === \"readyToResolve\"[\s\S]*resolveAutomatically/);
+  assert.match(actions, /confirmCombatCancellation/);
+  assert.doesNotMatch(actions, /\bprompt\s*\(/);
   assert.match(body, /role=\"group\" aria-label=\"Hit Locations\"/);
   assert.match(body, /<button type=\"button\" class=\"wi-body-marker/);
   assert.match(dialog, /aria-live=\"polite\"/);
@@ -76,6 +78,7 @@ test("combat anatomy and HUD templates use accessible native controls and one ro
   assert.doesNotMatch(card, /style=/);
   assert.doesNotMatch(dialog + body, /style=/);
   assert.match(hud, /^<div class="wi-hud-shell/);
+  assert.match(hud, /<button type="button" class="wi-hud-injury-link" data-action="openInjury" data-item-id="{{itemId}}"/);
   assert.match(hud, /aria-label="Witch Iron combat HUD"/);
   assert.match(hud, /data-action="selectActor"/);
   assert.match(hud, /aria-pressed="\{\{pinned\}\}"/);

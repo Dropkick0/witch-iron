@@ -15,8 +15,10 @@ export function renderCombatWorkflowCard(record: CombatWorkflowRecord): string {
     ${controls}
     <details class="wi-combat-disclosure"><summary>Combat Record</summary><dl class="wi-combat-summary">
       <dt class="wi-record-section">Opposed Checks</dt><dd class="wi-record-section-spacer"></dd>
-      ${record.attack ? `<dt>Attack</dt><dd>${label(record.attack.mode)} · ${label(record.attack.maneuver)}${record.attack.hitModifier ? ` (${signed(record.attack.hitModifier)} Hits)` : ""}${record.attack.calledShot ? ` · ${escape(record.attack.calledShot.specificLocationLabel)}` : ""}</dd>` : ""}
-      ${record.response ? `<dt>Response</dt><dd>${label(record.response.maneuver)}${record.response.hitModifier ? ` (${signed(record.response.hitModifier)} Hits)` : ""}${record.response.canCounterInjure ? " · may counter-injure" : " · avoids damage only"}</dd>` : ""}
+      ${record.attack ? `<dt>Attack</dt><dd>${label(record.attack.mode)} · ${maneuverLabels(record.attack.maneuvers, record.attack.maneuver)}${record.attack.hitModifier ? ` (${signed(record.attack.hitModifier)} Hits)` : ""}${record.attack.calledShot ? ` · ${escape(record.attack.calledShot.specificLocationLabel)}` : ""}</dd>` : ""}
+      <dt>Attack Action</dt><dd>${participantAudit(record.initiator, "Weapon Attack")}</dd>
+      ${record.response ? `<dt>Response</dt><dd>${maneuverLabels(record.response.maneuvers, record.response.maneuver)}${record.response.hitModifier ? ` (${signed(record.response.hitModifier)} Hits)` : ""}${record.response.canCounterInjure ? " · may counter-injure" : " · avoids damage only"}</dd>` : ""}
+      ${record.oppositionCheck ? `<dt>Response Action</dt><dd>${participantAudit(record.opposition, record.opposition.weaponItemId ? "Weapon Response" : "Dodge")}</dd>` : ""}
       <dt>Initiator Check</dt><dd>${check(record.initiatorCheck)}${modifiedMark(record, "initiator")}${checkAudit(record, "initiator")}${checkSetupAudit(record, "initiator")}</dd>
       <dt>Opposition Check</dt><dd>${record.oppositionCheck ? `${check(record.oppositionCheck)}${modifiedMark(record, "opposition")}${checkAudit(record, "opposition")}${checkSetupAudit(record, "opposition")}` : "Awaiting response"}</dd>
       ${record.quarrel ? `<dt>Quarrel</dt><dd>${escape(record.quarrel.outcome)}; ${signed(record.quarrel.netHits)} Net Hits</dd>` : ""}
@@ -67,7 +69,9 @@ function checkSetupAudit(record: CombatWorkflowRecord, role: CombatParticipantRo
   const setup = record.checkSetups?.[role];
   if (!setup) return "";
   const sources = setup.selectedModifiers.map((option) => `${escape(option.label)} ${signed(option.targetDelta)}%/${signed(option.hitsDelta)} Hits`).join("; ") || "no numeric sources";
-  return ` · Setup ${setup.baseTarget}%→${setup.finalTarget}%; ${signed(setup.hitsDelta)} Hits (${sources})`;
+  const selectedManeuvers = setup.selectedManeuverIds ?? (setup.selectedManeuverId ? [setup.selectedManeuverId] : []);
+  const maneuvers = selectedManeuvers.length ? `; maneuvers ${selectedManeuvers.map(label).join(" + ")}` : "";
+  return ` · Setup ${setup.baseTarget}%→${setup.finalTarget}%; ${signed(setup.hitsDelta)} Hits (${sources}${maneuvers})`;
 }
 
 function duel(record: CombatWorkflowRecord): string {
@@ -88,6 +92,11 @@ function duelist(value: CombatParticipant, role: CombatParticipantRole, record: 
     <small>${value.weaponName ? escape(value.weaponName) : "Unarmed"}</small>
     ${result ? `<span class="wi-combat-roll"><b class="wi-number">${result.roll}</b>${record.checkEdits?.[role] ? "*" : ""} / ${result.modifiedTarget}% · <b class="wi-number">${signed(result.hits)}</b> Hits</span>` : `<span class="wi-combat-roll">Awaiting roll</span>`}
   </section>`;
+}
+
+function participantAudit(value: CombatParticipant, action: string): string {
+  const qualities = value.weaponTraitIds?.length ? value.weaponTraitIds.map(escape).join(", ") : "None";
+  return `${action} · ${value.weaponName ? escape(value.weaponName) : "No Weapon"} · ${value.weaponItemUuid ? escape(value.weaponItemUuid) : "No Weapon UUID"} · ${label(value.statId)} Check · Qualities: ${qualities}`;
 }
 
 function activeContext(record: CombatWorkflowRecord, _participant: (value: CombatParticipant) => string): string {
@@ -174,6 +183,7 @@ function resolutionRows(value: NonNullable<CombatWorkflowRecord["resolution"]>, 
 function check(value: CombatWorkflowRecord["initiatorCheck"]): string { return `${value.roll} / ${value.modifiedTarget}% — ${signed(value.hits)} Hits (${label(value.outcome)})`; }
 function modifiedMark(record: CombatWorkflowRecord, role: CombatParticipantRole): string { return record.checkEdits?.[role] ? " *" : ""; }
 function signed(value: number): string { return value >= 0 ? `+${value}` : String(value); }
+function maneuverLabels(values: readonly string[] | undefined, fallback: string): string { return (values?.length ? values : [fallback]).map(label).join(" + "); }
 function label(value: string): string { return escape(value.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/-/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase())); }
 function escape(value: string): string {
   if (typeof foundry !== "undefined" && foundry.utils?.escapeHTML) return foundry.utils.escapeHTML(value);

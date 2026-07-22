@@ -12,6 +12,7 @@ import { buildActorCombatProfile } from "./combat-profile.ts";
 import { legalActionsForWorkflow, workflowForMessage } from "./combat-workflow.ts";
 import { executeCombatThroughSocket } from "./socket.ts";
 import { previewCheck } from "./check-builder.ts";
+import { buildActorAnatomyProfile, legalAnatomyActionsForActor } from "./anatomy-profile.ts";
 
 export function createSystemApi(): WitchIronSystemApi {
   const executeLocal = createCommandExecutor();
@@ -51,6 +52,18 @@ export function createSystemApi(): WitchIronSystemApi {
       },
       workflowForMessage: (messageUuid: string) => workflowForMessage(lookupEnvironment, messageUuid),
       legalActionsForWorkflow: (messageUuid: string, userId?: string) => legalActionsForWorkflow(lookupEnvironment, messageUuid, userId),
+    }),
+    anatomy: Object.freeze({
+      async profileForActor(actorUuid: string) {
+        const document = await fromUuid(actorUuid);
+        if (!document || document.documentName !== "Actor") throw new Error(`Actor not found: ${actorUuid}`);
+        return buildActorAnatomyProfile(document);
+      },
+      async legalActionsForActor(actorUuid: string, userId?: string) {
+        const document = await fromUuid(actorUuid);
+        if (!document || document.documentName !== "Actor") throw new Error(`Actor not found: ${actorUuid}`);
+        return legalAnatomyActionsForActor(document, userId);
+      },
     }),
     commands: Object.freeze({ execute }),
   });

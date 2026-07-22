@@ -16,10 +16,12 @@
           <span class="wi-body-marker-damage">Projected <strong class="wi-number">{{projectedDamage}}</strong></span>
         </button>
       {{else}}
-        <article class="wi-body-marker wi-body-marker-{{id}}" aria-label="{{ariaLabel}}" title="{{title}}">
+        <article class="wi-body-marker wi-body-marker-{{id}} {{stateClass}}" aria-label="{{ariaLabel}}" title="{{title}}">
           <span class="wi-body-marker-name">{{label}}</span>
           <span class="wi-body-marker-defense"><i class="fa-solid fa-shield-halved" aria-hidden="true"></i> Soak <strong class="wi-number">{{finalSoak}}</strong> · AV <strong class="wi-number">{{armorValue}}</strong></span>
           <span class="wi-body-marker-wear">Wear <strong class="wi-number">{{wear}}/{{wearMaximum}}</strong>{{#if trauma}} · Trauma <strong class="wi-number">{{trauma}}</strong>{{/if}}</span>
+          {{#if stateLabel}}<span class="wi-body-marker-state">{{stateLabel}}</span>{{/if}}
+          {{#if sensoryLosses}}<span class="wi-body-marker-state">{{sensoryLosses}}</span>{{/if}}
         </article>
       {{/if}}
     {{/each}}

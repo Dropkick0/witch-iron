@@ -6,11 +6,40 @@ import {
   type CheckPreview,
   type CheckSetupSelection,
   type CheckSetupSnapshot,
+  type HitLocation,
+  type InjuryTargetId,
   type RatedCondition,
 } from "@witch-iron/contracts";
 import { ATTACK_MANEUVERS, RESPONSE_MANEUVERS } from "./combat-maneuvers.ts";
+import { CANONICAL_INJURY_REGISTRY, injuryTargetLabel, resolveWeaponQualities } from "@witch-iron/rules";
 
 export interface CheckAssemblyUser { isGM: boolean }
+export interface CanonicalCalledShotOption {
+  targetId: InjuryTargetId;
+  generalLocation: HitLocation;
+  specificLocationRoll: number;
+  value: string;
+  label: string;
+}
+
+/** One option per canonical Injury table; the first units value preserves legacy roll-based workflow compatibility. */
+export function canonicalCalledShotOptions(): readonly CanonicalCalledShotOption[] {
+  const seen = new Set<InjuryTargetId>();
+  const options: CanonicalCalledShotOption[] = [];
+  for (const entry of CANONICAL_INJURY_REGISTRY) {
+    if (seen.has(entry.targetId)) continue;
+    seen.add(entry.targetId);
+    const specificLocationRoll = entry.unitsRange[0]!;
+    options.push(Object.freeze({
+      targetId: entry.targetId,
+      generalLocation: entry.generalLocation,
+      specificLocationRoll,
+      value: `${entry.generalLocation}:${specificLocationRoll}`,
+      label: `${label(entry.generalLocation)} · ${injuryTargetLabel(entry.targetId)}`,
+    }));
+  }
+  return Object.freeze(options);
+}
 
 export function previewCheck(actor: FoundryActorDocument, context: CheckContext): CheckPreview {
   validateContext(actor, context);
@@ -18,7 +47,7 @@ export function previewCheck(actor: FoundryActorDocument, context: CheckContext)
   const options = discoverOptions(actor, context);
   const defaultModifierIds = options.filter((option) => option.selection !== "optional").map((option) => option.id);
   const selected = resolveStacking(options.filter((option) => defaultModifierIds.includes(option.id)));
-  const legalManeuvers = maneuverOptions(context);
+  const legalManeuvers = maneuverOptions(actor, context);
   return freeze({
     context: structuredClone(context), sourceRevision: sourceRevision(actor, context), baseTarget,
     options, defaultModifierIds, legalManeuvers,
@@ -40,17 +69,23 @@ export function assembleCheck(actor: FoundryActorDocument, context: CheckContext
     return option;
   });
   const stacked = resolveStacking(selected);
-  const maneuver = selection.selectedManeuverId
-    ? preview.legalManeuvers.find((option) => option.id === selection.selectedManeuverId)
-    : undefined;
-  if (selection.selectedManeuverId && !maneuver) throw new Error(`Check maneuver is no longer legal: ${selection.selectedManeuverId}`);
+  const selectedManeuverIds = [...new Set(selection.selectedManeuverIds ?? (selection.selectedManeuverId ? [selection.selectedManeuverId] : []))];
+  const maneuvers = selectedManeuverIds.map((id) => {
+    const maneuver = preview.legalManeuvers.find((option) => option.id === id);
+    if (!maneuver) throw new Error(`Check maneuver is no longer legal: ${id}`);
+    return maneuver;
+  });
+  const calledShotSelected = selectedManeuverIds.includes("calledShot");
+  if (calledShotSelected !== Boolean(selection.calledShot)) throw new Error("Called Shot requires one exact location selection.");
   return freeze({
     schemaVersion: CHECK_SETUP_SCHEMA_VERSION,
     context: structuredClone(context), sourceRevision: preview.sourceRevision, baseTarget: preview.baseTarget,
     selectedModifierIds: stacked.map((option) => option.id), selectedModifiers: stacked.map((option) => ({ ...option })),
     finalTarget: clampedTarget(preview.baseTarget, stacked),
-    hitsDelta: stacked.reduce((sum, option) => sum + option.hitsDelta, 0) + (maneuver?.hitsDelta ?? 0),
-    ...(maneuver ? { selectedManeuverId: maneuver.id } : {}), rulesVersion: WITCH_IRON_API_VERSION,
+    hitsDelta: stacked.reduce((sum, option) => sum + option.hitsDelta, 0) + maneuvers.reduce((sum, maneuver) => sum + maneuver.hitsDelta, 0),
+    selectedManeuverIds,
+    ...(selectedManeuverIds.length === 1 ? { selectedManeuverId: selectedManeuverIds[0] } : {}),
+    ...(selection.calledShot ? { calledShot: structuredClone(selection.calledShot) } : {}), rulesVersion: WITCH_IRON_API_VERSION,
   });
 }
 
@@ -63,8 +98,19 @@ function discoverOptions(actor: FoundryActorDocument, context: CheckContext): Ch
   if (context.weaponItemId) {
     const item = actor.items.get(context.weaponItemId);
     if (!item || item.type !== "weapon" || item.system.equipped !== true) throw new Error("The selected combat Weapon is missing or unequipped.");
+    if (item.system.configurationStatus !== "configured") throw new Error("The selected combat Weapon still needs its mechanics configured.");
     options.push({ id: `equipment:${item.id}`, sourceType: "equipment", sourceUuid: item.uuid, label: item.name,
       description: "Equipped Weapon selected for this Check.", targetDelta: 0, hitsDelta: 0, selection: "required" });
+    const effects = resolveWeaponQualities(item.system.traitIds ?? []);
+    for (const quality of effects.qualities) {
+      const applies = context.combatActionId === "weaponAttack" ? quality.id === "accurate" || quality.id === "inaccurate"
+        : context.combatActionId === "weaponResponse" ? quality.id === "defend" : false;
+      if (!applies) continue;
+      const hitsDelta = quality.id === "inaccurate" ? -quality.rating : quality.rating;
+      options.push({ id: `quality:${item.id}:${quality.stableId}`, sourceType: "equipment", sourceUuid: item.uuid,
+        label: `${label(quality.id)} ${quality.rating}`, description: quality.id === "defend" ? "Weapon quality applied to this defensive Check." : "Weapon quality applied to this attack Check.",
+        targetDelta: 0, hitsDelta, selection: "required" });
+    }
   }
   for (const modifier of context.situationalModifiers ?? []) options.push({
     id: `situational:${modifier.id}`, sourceType: "situational", label: modifier.label,
@@ -89,11 +135,18 @@ function conditionOption(condition: RatedCondition, context: CheckContext): Chec
     targetDelta, hitsDelta: 0, selection: "required", stackGroup: `condition:${condition.id}:${condition.location ?? "global"}`, stackRule: "stack" };
 }
 
-function maneuverOptions(context: CheckContext) {
+function maneuverOptions(actor: FoundryActorDocument, context: CheckContext) {
   const mode = context.attackMode ?? (context.tags.includes("ranged") ? "ranged" : "melee");
   const definitions = context.purpose === "combat-initiation" ? ATTACK_MANEUVERS
     : context.purpose === "combat-response" ? RESPONSE_MANEUVERS : [];
-  return definitions.filter((entry) => entry.modes.includes(mode)).map((entry) => ({
+  const baseIds = context.combatActionId ? (context.purpose === "combat-initiation" ? ["standard"] : ["melee", "dodge", "lightFoot"]) : [];
+  const weapon = context.weaponItemId ? actor.items.get(context.weaponItemId) : undefined;
+  const qualities = weapon?.type === "weapon" ? resolveWeaponQualities(weapon.system.traitIds ?? []) : undefined;
+  return definitions.filter((entry) => !baseIds.includes(entry.id) && entry.modes.includes(mode)
+    && (!context.combatActionId || entry.actionIds.includes(context.combatActionId))
+    && (entry.id !== "charge" || Boolean(weapon && weapon.system.equipped === true && weapon.system.configurationStatus === "configured" && mode === "melee"))
+    && (entry.id !== "calledShot" || Boolean(weapon && weapon.system.equipped === true && weapon.system.configurationStatus === "configured" && !qualities?.area))
+    && (entry.id !== "brace" || braceReady(actor))).map((entry) => ({
     id: entry.id, label: entry.label, targetDelta: 0, hitsDelta: entry.hitModifier,
     ...( "canCounterInjure" in entry ? { description: entry.canCounterInjure ? "May counter-injure on victory." : "Avoids the attack without counter-injury." } : {}),
   }));
@@ -117,13 +170,14 @@ function resolveStacking(options: CheckModifierOption[]): CheckModifierOption[] 
 }
 
 function sourceRevision(actor: FoundryActorDocument, context: CheckContext): string {
-  const items = [...actor.items].map((item) => [item.id, item.type, item.system.equipped, item.system.wear, item.system.baseDamage]).sort();
+  const items = [...actor.items].map((item) => [item.id, item.type, item.system.equipped, item.system.wear, item.system.baseDamage,
+    item.system.attackMode, item.system.checkStatId, item.system.configurationStatus, item.system.mechanicsSource, item.system.traitIds]).sort();
   // Hash only inputs that can change the assembled modifiers. Target and
   // workflow UUIDs are transport identity and may normalize differently when
   // a player socket is resolved by the GM, but do not affect Check options.
   const ruleContext = {
     statId: context.statId, purpose: context.purpose, tags: [...context.tags],
-    attackMode: context.attackMode, weaponItemId: context.weaponItemId,
+    attackMode: context.attackMode, combatActionId: context.combatActionId, weaponItemId: context.weaponItemId,
     locations: context.locations ? [...context.locations] : undefined,
     situationalModifiers: context.situationalModifiers ? structuredClone(context.situationalModifiers) : undefined,
   };
@@ -146,4 +200,7 @@ function targetFor(actor: FoundryActorDocument, statId: CheckContext["statId"]):
 function magnitude(value: CheckModifierOption): number { return Math.abs(value.targetDelta) + Math.abs(value.hitsDelta); }
 function clampedTarget(baseTarget: number, options: readonly CheckModifierOption[]): number { return Math.max(0, baseTarget + options.reduce((sum, option) => sum + option.targetDelta, 0)); }
 function label(value: string): string { return value.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/-/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase()); }
+function braceReady(actor: FoundryActorDocument): boolean {
+  return (actor as unknown as { flags?: { witchIron?: { braceReady?: boolean } } }).flags?.witchIron?.braceReady === true;
+}
 function freeze<T>(value: T): T { if (value && typeof value === "object") { for (const nested of Object.values(value as Record<string, unknown>)) freeze(nested); Object.freeze(value); } return value; }

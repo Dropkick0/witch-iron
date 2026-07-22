@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { HIT_LOCATIONS } from "@witch-iron/contracts";
-import { resolveInjury, specificInjuryLocations } from "../src/index.ts";
+import { CANONICAL_INJURY_REGISTRY, resolveInjury, specificInjuryLocations } from "../src/index.ts";
+
+test("the typed registry contains ten damage ranks for exactly 27 targets", () => {
+  assert.equal(CANONICAL_INJURY_REGISTRY.length, 270);
+  assert.equal(new Set(CANONICAL_INJURY_REGISTRY.map((entry) => entry.targetId)).size, 27);
+  assert.equal(new Set(CANONICAL_INJURY_REGISTRY.map((entry) => entry.id)).size, 270);
+});
 
 test("specific Injury locations are deterministic and stable for every general location", () => {
   for (const location of HIT_LOCATIONS) {
@@ -40,7 +46,7 @@ test("canonical treatment markers resolve to Medical Aid or Surgery difficulty",
   assert.equal(surgery.name, "Tinnitus");
   assert.equal(surgery.specificLocationLabel, "Left Ear");
   assert.equal(surgery.treatmentType, "surgery");
-  assert.equal(surgery.treatmentDifficulty, 5);
+  assert.equal(surgery.treatmentDifficulty, 2);
 });
 
 test("severity 8 Left Eye resolves the canonical Popped Out Eye Surgery plan", () => {
@@ -56,6 +62,17 @@ test("severity 8 Left Eye resolves the canonical Popped Out Eye Surgery plan", (
   assert.equal(injury.afterCareDifficulty, 3);
   assert.equal(injury.failedAfterCare, "Consumption");
   assert.deepEqual(injury.appliedConditions, []);
+  assert.equal(injury.canonicalEntryId, "head.eye.left.8");
+  assert.deepEqual(injury.treatment, { requirement: "surgery", procedureId: "eyeReinsertion", difficulty: 6, failure: { type: "permanent", effectIndexes: [0] }, afterCare: { procedureId: "cleanUp", difficulty: 3, failure: { type: "disease", diseaseId: "consumption" } } });
+  assert.equal(injury.resolvedEffects?.[0]?.definition.type, "anatomy");
+});
+
+test("quantity losses persist authoritative rolls and reject mismatched retry data", () => {
+  const injury = resolveInjury("head", 2, { specificLocationRoll: 2, quantityRolls: [7] }, () => { throw new Error("must not reroll"); });
+  const quantity = injury.resolvedEffects?.find((effect) => effect.definition.type === "quantityLoss");
+  assert.deepEqual(quantity?.roll, { formula: "1d10", result: 7 });
+  assert.equal(quantity?.resolvedQuantity, 7);
+  assert.throws(() => resolveInjury("head", 1, { specificLocationRoll: 1, quantityRolls: [2] }), /Unexpected Injury quantity rolls/);
 });
 
 test("Injury resolution rejects deflection and invalid explicit rolls", () => {

@@ -1,0 +1,120 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { migrateActorFrom060, migrateLegacyInjuryData, migrateLegacyWeaponData } from "../src/migrations.ts";
+import { emptyActorEffectState } from "../src/effect-state.ts";
+
+test("Weapon migration never infers ranged mode from Range and marks ambiguous mechanics for review", () => {
+  const rangeOnly = migrateLegacyWeaponData({ schemaVersion: 1, range: 1, traitIds: [] }, false);
+  assert.equal(rangeOnly.attackMode, "melee");
+  assert.equal(rangeOnly.configurationStatus, "needsConfiguration");
+  const migrated = migrateLegacyWeaponData({ schemaVersion: 2, range: 1, attackMode: "ranged", checkStatId: "muscle", traitIds: [] }, false);
+  assert.equal(migrated.configurationStatus, "needsConfiguration");
+  assert.equal(migrated.mechanicsSource, "provisional");
+  // The provisional render value is not authoritative and cannot enter combat.
+  assert.equal(migrated.attackMode, "ranged");
+});
+
+test("Weapon migration uses exact catalog IDs and explicit stable mechanics without name matching", () => {
+  const catalog = migrateLegacyWeaponData({ schemaVersion: 1, catalogId: "witch-iron.weapon.long-sword", range: 1 }, false);
+  assert.deepEqual({ status: catalog.configurationStatus, source: catalog.mechanicsSource, mode: catalog.attackMode, check: catalog.checkStatId },
+    { status: "configured", source: "catalog", mode: "melee", check: "muscle" });
+  const explicit = migrateLegacyWeaponData({ schemaVersion: 1, range: 1, attackMode: "melee", checkStatId: "finesse", traitIds: [] }, false);
+  assert.deepEqual({ status: explicit.configurationStatus, source: explicit.mechanicsSource, mode: explicit.attackMode, check: explicit.checkStatId },
+    { status: "configured", source: "explicit", mode: "melee", check: "finesse" });
+  const npc = migrateLegacyWeaponData({ schemaVersion: 1, traitIds: ["mode:melee"] }, true);
+  assert.equal(npc.checkStatId, "score");
+  assert.equal(npc.configurationStatus, "configured");
+});
+
+test("known 0.6 Injuries migrate by exact IDs without reading display prose", () => {
+  const migrated = migrateLegacyInjuryData({
+    schemaVersion: 1, generalLocation: "head", specificLocationId: "head-left-eye-5", specificLocationLabel: "wrong prose",
+    damage: 8, severity: "severe", description: "not authoritative", effect: "not authoritative", appliedConditions: [{ id: "blind", rating: 99 }], treatmentType: "", treatmentDifficulty: 0, stabilized: false, treated: false,
+  });
+  assert.equal(migrated.canonicalEntryId, "head.eye.left.8");
+  assert.equal(migrated.targetId, "head.eye.left");
+  assert.equal(migrated.resolvedEffects[0]?.definition.type, "anatomy");
+  assert.equal(migrated.treatment.procedureId, "eyeReinsertion");
+});
+
+test("early structured Injuries migrate dotted body-part keys to Foundry-safe stable IDs", () => {
+  const current = migrateLegacyInjuryData({
+    schemaVersion: 1, generalLocation: "head", specificLocationId: "head-left-eye-5", damage: 8,
+    severity: "severe", description: "", effect: "", appliedConditions: [], treatmentType: "surgery",
+    treatmentDifficulty: 6, stabilized: false, treated: false,
+  });
+  current.resolvedEffects[0]!.targetInstanceIds = ["humanoid.007"];
+  const remigrated = migrateLegacyInjuryData(current as any);
+  assert.deepEqual(remigrated.resolvedEffects[0]?.targetInstanceIds, ["humanoid-007"]);
+});
+
+test("unknown legacy Injuries stay visible and mechanically inert", () => {
+  const migrated = migrateLegacyInjuryData({ schemaVersion: 1, generalLocation: "torso", specificLocationId: "homebrew", damage: 4, severity: "major", description: "Lost all limbs", effect: "Dead", appliedConditions: [], treatmentType: "none", treatmentDifficulty: 0, stabilized: false, treated: false });
+  assert.equal(migrated.canonicalEntryId, null);
+  assert.equal(migrated.legacy?.unmapped, true);
+  assert.deepEqual(migrated.resolvedEffects, []);
+});
+
+test("historical quantity loss never rolls and immediate instructions migrate as history", () => {
+  const digits = migrateLegacyInjuryData({ schemaVersion: 1, generalLocation: "leftArm", specificLocationId: "leftArm-left-hand-1", damage: 8, severity: "severe", description: "", effect: "", appliedConditions: [], treatmentType: "none", treatmentDifficulty: 0, stabilized: false, treated: false });
+  assert.equal(digits.resolvedEffects.find((value) => value.definition.type === "quantityLoss")?.resolution, "legacyUnknown");
+  const prone = migrateLegacyInjuryData({ schemaVersion: 1, generalLocation: "head", specificLocationId: "head-jaw-2", damage: 4, severity: "major", description: "", effect: "", appliedConditions: [], treatmentType: "none", treatmentDifficulty: 0, stabilized: false, treated: false });
+  assert.equal(prone.resolvedEffects.find((value) => value.definition.type === "immediateInstruction")?.instructionState, "historical");
+});
+
+test("Actor migration preserves existing Conditions as legacy sources, not Injury ownership", async () => {
+  const injury: any = { documentName: "Item", id: "old", uuid: "Actor.a.Item.old", type: "injury", system: { schemaVersion: 1, generalLocation: "head", specificLocationId: "head-nose-1", damage: 1, severity: "minor", description: "", effect: "Pain 1", appliedConditions: [{ id: "pain", rating: 1 }], treatmentType: "none", treatmentDifficulty: 0, stabilized: false, treated: false }, async update(changes: Record<string, unknown>) { for (const [key, value] of Object.entries(changes)) if (key.startsWith("system.")) injury.system[key.slice(7)] = value; } };
+  const weapon: any = { documentName: "Item", id: "old-sword", uuid: "Actor.a.Item.old-sword", type: "weapon", system: { schemaVersion: 1, range: 0 }, async update(changes: Record<string, unknown>) { for (const [key, value] of Object.entries(changes)) if (key.startsWith("system.")) weapon.system[key.slice(7)] = value; } };
+  const actor: any = { documentName: "Actor", uuid: "Actor.a", name: "Legacy", system: { conditions: [{ id: "pain", rating: 4 }] }, items: { get(id: string) { return id === injury.id ? injury : id === weapon.id ? weapon : undefined; }, *[Symbol.iterator]() { yield injury; yield weapon; } }, async update(changes: Record<string, unknown>) { if (changes["system.effects"]) actor.system.effects = changes["system.effects"]; if (changes["system.conditions"]) actor.system.conditions = changes["system.conditions"]; } };
+  await migrateActorFrom060(actor);
+  assert.equal(actor.system.effects.revision, 1);
+  assert.equal(actor.system.effects.manualContributions[0].sourceType, "legacy");
+  assert.equal(actor.system.effects.manualContributions[0].id, "legacy-condition:Actor.a:0");
+  assert.equal(actor.system.conditions[0].rating, 4);
+  assert.equal(injury.system.resolvedEffects.find((value: any) => value.definition.type === "ratedCondition").lifecycle, "inactive");
+  assert.deepEqual({ schemaVersion: weapon.system.schemaVersion, attackMode: weapon.system.attackMode, checkStatId: weapon.system.checkStatId,
+    configurationStatus: weapon.system.configurationStatus, mechanicsSource: weapon.system.mechanicsSource },
+  { schemaVersion: 3, attackMode: "melee", checkStatId: "muscle", configurationStatus: "needsConfiguration", mechanicsSource: "provisional" });
+  const firstState = structuredClone(actor.system.effects);
+  await migrateActorFrom060(actor);
+  assert.deepEqual(actor.system.effects, firstState);
+});
+
+test("Actor migration imports legacy Conditions when the new DataModel supplied an empty default effect state", async () => {
+  const actor: any = {
+    documentName: "Actor", uuid: "Actor.default-effects", name: "Legacy with defaults",
+    system: { conditions: [{ id: "pain", rating: 4 }], effects: emptyActorEffectState() },
+    items: { *[Symbol.iterator]() {} },
+    async update(changes: Record<string, unknown>) {
+      if (changes["system.effects"]) actor.system.effects = changes["system.effects"];
+      if (changes["system.conditions"]) actor.system.conditions = changes["system.conditions"];
+    },
+  };
+  await migrateActorFrom060(actor);
+  assert.equal(actor.system.effects.manualContributions.length, 1);
+  assert.equal(actor.system.effects.manualContributions[0].id, "legacy-condition:Actor.default-effects:0");
+  assert.equal(actor.system.conditions[0].rating, 4);
+  const first = structuredClone(actor.system.effects);
+  await migrateActorFrom060(actor);
+  assert.deepEqual(actor.system.effects, first);
+});
+
+test("Actor migration repairs a partial anatomy projection without discarding existing state", async () => {
+  const effects: any = structuredClone(emptyActorEffectState());
+  effects.revision = 3;
+  effects.instructions.push({ id: "preserved", text: "Preserve me", state: "pending" });
+  delete effects.anatomy.parts["humanoid-008"];
+  const actor: any = {
+    documentName: "Actor", uuid: "Actor.partial", name: "Partial", system: { conditions: [], effects },
+    items: { *[Symbol.iterator]() {} },
+    async update(changes: Record<string, unknown>) {
+      if (changes["system.effects"]) actor.system.effects = changes["system.effects"];
+      if (changes["system.conditions"]) actor.system.conditions = changes["system.conditions"];
+    },
+  };
+  await migrateActorFrom060(actor);
+  assert.equal(Object.keys(actor.system.effects.anatomy.parts).length, 32);
+  assert.equal(actor.system.effects.anatomy.parts["humanoid-008"].integrity, "intact");
+  assert.equal(actor.system.effects.instructions.some((value: any) => value.id === "preserved"), true);
+  assert.equal(actor.system.effects.revision, 4);
+});

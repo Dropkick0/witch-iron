@@ -14,6 +14,7 @@ declare const game: {
   user: FoundryUser;
   users: Iterable<FoundryUser> & { get(id: string): FoundryUser | undefined };
   messages?: Iterable<FoundryChatMessageDocument>;
+  actors?: Iterable<FoundryActorDocument>;
   socket: { on(channel: string, callback: (payload: any) => void): void; emit(channel: string, payload: any): void };
 };
 
@@ -80,6 +81,7 @@ declare const foundry: {
   };
   utils: {
     escapeHTML(value: string): string;
+    randomID(length?: number): string;
   };
 };
 
@@ -99,12 +101,13 @@ interface FoundryActorDocument {
     stats?: { score?: number; [key: string]: unknown };
     luck?: { value: number; max: number };
     conditions?: import("@witch-iron/contracts").RatedCondition[];
+    effects?: import("@witch-iron/contracts").ActorEffectState;
     [key: string]: unknown;
   };
   update(changes: Record<string, unknown>): Promise<unknown>;
   sheet: { render(force?: boolean): unknown };
-  createEmbeddedDocuments(type: "Item", data: Record<string, unknown>[]): Promise<FoundryItemDocument[]>;
-  deleteEmbeddedDocuments?(type: "Item", ids: string[]): Promise<unknown>;
+  createEmbeddedDocuments(type: "Item", data: Record<string, unknown>[], options?: Record<string, unknown>): Promise<FoundryItemDocument[]>;
+  deleteEmbeddedDocuments?(type: "Item", ids: string[], options?: Record<string, unknown>): Promise<unknown>;
   testUserPermission?(user: string | FoundryUser, level: "OWNER"): boolean;
 }
 

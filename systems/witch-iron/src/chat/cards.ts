@@ -1,4 +1,4 @@
-import type { CheckResult, QuarrelResult } from "@witch-iron/contracts";
+import type { CheckResult, CheckSetupSnapshot, QuarrelResult } from "@witch-iron/contracts";
 
 export async function postCheckCard(
   label: string,
@@ -16,7 +16,7 @@ export async function postCheckCard(
         <dt>Hits</dt><dd>${signed(result.hits)}</dd>
         <dt>Outcome</dt><dd>${outcome}</dd>
       </dl>
-      ${result.setup ? `<details class="wi-check-modifiers"><summary>Modifiers</summary><p>Base ${result.setup.baseTarget}% → Final ${result.setup.finalTarget}% · ${signed(result.setup.hitsDelta)} Hits</p><ul>${result.setup.selectedModifiers.map((option) => `<li>${foundry.utils.escapeHTML(option.label)}: ${signed(option.targetDelta)}% · ${signed(option.hitsDelta)} Hits</li>`).join("") || "<li>No numeric modifiers</li>"}${result.setup.selectedManeuverId ? `<li>Maneuver: ${foundry.utils.escapeHTML(result.setup.selectedManeuverId)}</li>` : ""}</ul></details>` : ""}
+      ${result.setup ? `<details class="wi-check-modifiers"><summary>Modifiers</summary><p>Base ${result.setup.baseTarget}% → Final ${result.setup.finalTarget}% · ${signed(result.setup.hitsDelta)} Hits</p><ul>${result.setup.selectedModifiers.map((option) => `<li>${foundry.utils.escapeHTML(option.label)}: ${signed(option.targetDelta)}% · ${signed(option.hitsDelta)} Hits</li>`).join("") || "<li>No numeric modifiers</li>"}${setupManeuvers(result.setup).length ? `<li>Maneuvers: ${setupManeuvers(result.setup).map((id) => foundry.utils.escapeHTML(id)).join(" + ")}</li>` : ""}</ul></details>` : ""}
     </article>`;
 
   await ChatMessage.create({
@@ -27,6 +27,8 @@ export async function postCheckCard(
     flags: { "witch-iron": { type: "check", result: structuredClone(result) } },
   });
 }
+
+function setupManeuvers(setup: CheckSetupSnapshot): string[] { return setup.selectedManeuverIds ?? (setup.selectedManeuverId ? [setup.selectedManeuverId] : []); }
 
 export async function postQuarrelCard(
   initiatorLabel: string,

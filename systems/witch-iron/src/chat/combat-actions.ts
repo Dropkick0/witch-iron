@@ -1,6 +1,7 @@
-import { ABILITY_IDS, type ActorCheckStatId, type CheckContext, type CombatParticipantRole, type CombatResponseManeuver, type CombatWorkflowRecord, type WitchIronCommand, type WitchIronSystemApi } from "@witch-iron/contracts";
+import { type ActorCheckStatId, type CheckContext, type CombatParticipantRole, type CombatResponseManeuver, type CombatWorkflowRecord, type WitchIronCommand, type WitchIronSystemApi } from "@witch-iron/contracts";
 import { renderCombatWorkflowCard } from "./combat-card.ts";
-import { RESPONSE_MANEUVERS } from "../combat-maneuvers.ts";
+import { resolveWeaponQualities } from "@witch-iron/rules";
+import { createCommandId } from "../ids.ts";
 
 const pendingCardActors = new Set<string>();
 const automaticResolutions = new Set<string>();
@@ -65,7 +66,7 @@ async function refreshCombatCards(): Promise<void> {
 }
 
 async function act(messageUuid: string, record: CombatWorkflowRecord, button: HTMLButtonElement): Promise<void> {
-  const base = { commandId: crypto.randomUUID(), workflowMessageUuid: messageUuid, expectedRevision: record.revision };
+  const base = { commandId: createCommandId(), workflowMessageUuid: messageUuid, expectedRevision: record.revision };
   const action = button.dataset.wiCombatAction;
   let command: WitchIronCommand | undefined;
   if (action === "openLocation") {
@@ -75,18 +76,22 @@ async function act(messageUuid: string, record: CombatWorkflowRecord, button: HT
   } else if (action === "respond") {
     const actor = record.opposition;
     const controls = button.closest<HTMLElement>(".wi-combat-controls");
-    const statId = controls?.querySelector<HTMLSelectElement>("[data-wi-response-stat]")?.value as ActorCheckStatId | undefined;
-    if (!statId) return;
-    const weapon = controls?.querySelector<HTMLSelectElement>("[data-wi-response-weapon]")?.value || undefined;
-    const responseManeuver = (controls?.querySelector<HTMLSelectElement>("[data-wi-response-maneuver]")?.value ?? "melee") as CombatResponseManeuver;
+    const responseAction = controls?.querySelector<HTMLSelectElement>("[data-wi-response-action]")?.value ?? "dodge";
+    const weapon = responseAction.startsWith("weapon:") ? responseAction.slice(7) : undefined;
+    const actorDocument = await fromUuid(actor.actorUuid);
+    if (actorDocument?.documentName !== "Actor") return ui.notifications.error("The responding Actor could not be found.");
+    const weaponDocument = weapon ? actorDocument.items.get(weapon) : undefined;
+    if (weapon && (!weaponDocument || weaponDocument.type !== "weapon" || weaponDocument.system.equipped !== true)) return ui.notifications.error("That response Weapon is no longer equipped.");
+    if (weaponDocument?.system.configurationStatus !== undefined && weaponDocument.system.configurationStatus !== "configured") return ui.notifications.error("That response Weapon still needs its mechanics configured.");
+    const responseManeuver: CombatResponseManeuver = weapon ? "melee" : "dodge";
+    const statId = (weaponDocument?.system.checkStatId ?? (actorDocument.system.stats?.score === undefined ? "quickness" : "score")) as ActorCheckStatId;
     const context: CheckContext = { actorUuid: actor.actorUuid, statId, purpose: "combat-response",
       tags: ["physical", "visual", "combat-response", record.attack?.mode ?? "melee"], targetActorUuid: record.initiator.actorUuid,
-      workflowMessageUuid: messageUuid, attackMode: record.attack?.mode ?? "melee", ...(weapon ? { weaponItemId: weapon } : {}) };
+      workflowMessageUuid: messageUuid, attackMode: record.attack?.mode ?? "melee", combatActionId: weapon ? "weaponResponse" : "dodge", ...(weapon ? { weaponItemId: weapon } : {}) };
     const { openCheckBuilder } = await import("../check-builder-dialog.ts");
-    openCheckBuilder(context, "Combat Response", responseManeuver, async (_assembledContext, checkSetup) => {
-      const selectedManeuver = (checkSetup.selectedManeuverId ?? responseManeuver) as CombatResponseManeuver;
+    openCheckBuilder(context, weaponDocument ? `${weaponDocument.name} Response` : "Dodge", undefined, async (_assembledContext, checkSetup) => {
       const result = await api().commands.execute({ type: "combat.respond", ...base, oppositionStatId: statId,
-        responseManeuver: selectedManeuver, checkSetup, ...(weapon ? { oppositionWeaponItemId: weapon } : {}) });
+        responseManeuver, responseManeuvers: (checkSetup.selectedManeuverIds ?? []) as CombatResponseManeuver[], checkSetup, ...(weapon ? { oppositionWeaponItemId: weapon } : {}) });
       if (!result.ok) throw new Error(result.error ?? "The combat response failed.");
     });
     return;
@@ -102,13 +107,24 @@ async function act(messageUuid: string, record: CombatWorkflowRecord, button: HT
   } else if (action === "resolve") {
     command = { type: "combat.resolve", ...base };
   } else if (action === "cancel") {
-    if (record.status !== "awaitingResponse" && !confirm("This combat already has a response. Cancel it without applying equipment, Injury, or Condition changes?")) return;
-    const reason = prompt("Cancellation reason (optional)", ""); if (reason === null) return;
-    command = { type: "combat.cancel", ...base, ...(reason.trim() ? { reason } : {}) };
+    if (record.status !== "awaitingResponse" && !await confirmCombatCancellation()) return;
+    command = { type: "combat.cancel", ...base };
   }
   if (!command) return;
   const result = await api().commands.execute(command);
   if (!result.ok) ui.notifications.error(result.error ?? "The combat action failed.");
+}
+
+async function confirmCombatCancellation(): Promise<boolean> {
+  const DialogV2 = (foundry.applications.api as unknown as {
+    DialogV2: { confirm(options: Record<string, unknown>): Promise<boolean> };
+  }).DialogV2;
+  return DialogV2.confirm({
+    window: { title: "Cancel Combat" },
+    content: "<p>Cancel this combat without applying equipment, Injury, or Condition changes?</p>",
+    modal: true,
+    rejectClose: false,
+  });
 }
 
 async function setupResponseControls(root: HTMLElement, record: CombatWorkflowRecord): Promise<void> {
@@ -120,22 +136,15 @@ async function setupResponseControls(root: HTMLElement, record: CombatWorkflowRe
     api().combat.profileForActor(record.opposition.actorUuid).catch(() => undefined),
   ]);
   if (actor?.documentName !== "Actor") return;
-  const statLabel = document.createElement("label"); statLabel.textContent = "Response Stat ";
-  const stat = document.createElement("select"); stat.dataset.wiResponseStat = "";
-  const statIds: readonly ActorCheckStatId[] = actor.system.stats?.score === undefined ? ABILITY_IDS : ["score"];
-  for (const id of statIds) stat.add(new Option(label(id), id, id === record.opposition.statId, id === record.opposition.statId));
-  statLabel.append(stat);
-  const maneuverLabel = document.createElement("label"); maneuverLabel.textContent = "Response ";
-  const maneuver = document.createElement("select"); maneuver.dataset.wiResponseManeuver = "";
-  const options = RESPONSE_MANEUVERS.filter((entry) => entry.modes.includes(record.attack?.mode ?? "melee"));
-  for (const option of options) maneuver.add(new Option(option.label, option.id));
-  maneuverLabel.append(maneuver);
-  const weaponLabel = document.createElement("label"); weaponLabel.textContent = "Weapon ";
-  const weapon = document.createElement("select"); weapon.dataset.wiResponseWeapon = "";
-  weapon.add(new Option(profile?.equippedWeapons.length ? "Select equipped Weapon" : "Unarmed", ""));
-  for (const item of profile?.equippedWeapons ?? []) weapon.add(new Option(`${item.name} · Damage ${item.effectiveDamage} · Durability ${item.wearState.remaining}`, item.itemId));
-  if (profile?.equippedWeapons.length === 1 && profile.selectedWeapon) weapon.value = profile.selectedWeapon.itemId;
-  weaponLabel.append(weapon); host.replaceChildren(maneuverLabel, statLabel, weaponLabel);
+  const actionLabel = document.createElement("label"); actionLabel.textContent = "Response ";
+  const action = document.createElement("select"); action.dataset.wiResponseAction = "";
+  action.add(new Option("Dodge", "dodge"));
+  const incomingMode = record.attack?.mode ?? "melee";
+  for (const item of profile?.equippedWeapons.filter((entry) => entry.configurationStatus === "configured" &&
+    (incomingMode === "melee" ? entry.attackMode === "melee" : entry.attackMode === "melee" && resolveWeaponQualities(entry.traitIds).shieldArmor > 0)) ?? []) {
+    action.add(new Option(`${item.name} · Weapon Response · ${label(item.checkStatId)}`, `weapon:${item.itemId}`));
+  }
+  actionLabel.append(action); host.replaceChildren(actionLabel);
 }
 
 function commandType(button: HTMLButtonElement): WitchIronCommand["type"] | undefined {
@@ -149,7 +158,7 @@ function api(): WitchIronSystemApi { const value = game.witchIron?.api; if (!val
 
 async function resolveAutomatically(messageUuid: string, record: CombatWorkflowRecord): Promise<void> {
   const result = await api().commands.execute({
-    type: "combat.resolve", commandId: crypto.randomUUID(), workflowMessageUuid: messageUuid, expectedRevision: record.revision,
+    type: "combat.resolve", commandId: createCommandId(), workflowMessageUuid: messageUuid, expectedRevision: record.revision,
   });
   if (!result.ok) ui.notifications.error(result.error ?? "Automatic combat resolution failed. Use Retry Resolution on the card.");
 }
@@ -221,10 +230,11 @@ async function appendDurability(root: HTMLElement, record: CombatWorkflowRecord)
   details.className = "wi-durability-preview";
   const weapon = attackProfile?.selectedWeapon;
   const armor = location ? defenseProfile?.armor.filter((item) => item.equipped && item.coveredLocations.includes(location)) : [];
-  details.textContent = `Weapon durability: ${weapon ? `${weapon.name} ${weapon.wearState.remaining}` : "unarmed"}. Armor durability: ${armor?.map((item) => `${item.name} ${item.wearStateByLocation[location!].remaining}`).join(", ") || "none"}.`;
+  const weaponQualities = resolveWeaponQualities(weapon?.traitIds ?? []);
+  details.textContent = `Weapon durability: ${weapon ? `${weapon.name} ${weapon.wearState.remaining}${weaponQualities.battleWearAllowed ? "" : " (Battle Wear unavailable)"}` : "unarmed"}. Armor durability: ${armor?.map((item) => `${item.name} ${item.wearStateByLocation[location!].remaining}`).join(", ") || "none"}.`;
   controls.prepend(details);
   const weaponInput = controls.querySelector<HTMLInputElement>("[data-wi-weapon-wear]");
-  if (weaponInput) weaponInput.max = String(weapon?.wearState.remaining ?? 0);
+  if (weaponInput) weaponInput.max = String(weaponQualities.battleWearAllowed ? weapon?.wearState.remaining ?? 0 : 0);
   const allocations = controls.querySelector<HTMLElement>("[data-wi-armor-allocations]");
   if (allocations && location) {
     allocations.replaceChildren(...(armor ?? []).map((item) => {
@@ -270,8 +280,15 @@ function updateWearPreviews(controls: HTMLElement, record: CombatWorkflowRecord,
   const armorWear = [...controls.querySelectorAll<HTMLInputElement>("[data-wi-armor-wear]")].reduce((sum, input) => sum + Number(input.value), 0)
     || record.battleWear?.defender?.armorWearAllocations.reduce((sum, value) => sum + value.amount, 0) || 0;
   const selectedWeaponDamage = attackProfile?.selectedWeapon?.effectiveDamage ?? (attackProfile?.equippedWeapons.length === 0 ? attackProfile.legacyWeaponDamageFallback : 0) ?? 0;
+  const attackQualities = resolveWeaponQualities(participant(record, record.actingAttacker!).weaponTraitIds ?? []);
+  const defenseQualities = resolveWeaponQualities(participant(record, record.actingDefender!).weaponTraitIds ?? []);
   const location = record.location?.final;
-  const baseDamage = Math.max(0, (attackProfile?.baseDamage ?? 0) + selectedWeaponDamage + (record.location?.hitsRemaining ?? record.availableHits ?? 0) - (location ? defenseProfile?.finalSoakByLocation[location] ?? 0 : 0));
+  const baseActorSoak = location ? defenseProfile?.baseSoakByLocation[location] ?? 0 : 0;
+  const baseArmor = location ? defenseProfile?.armorValueByLocation[location] ?? 0 : 0;
+  const shield = record.actingDefender === "opposition" && record.response?.maneuvers?.includes("melee") ? defenseQualities.shieldArmor : 0;
+  const qualityArmor = Math.max(0, baseArmor - attackQualities.rend) * (attackQualities.superficial ? 2 : 1) + shield;
+  const finalSoak = baseActorSoak + qualityArmor;
+  const baseDamage = Math.max(0, (attackProfile?.baseDamage ?? 0) + selectedWeaponDamage + attackQualities.damageBonus + (record.location?.hitsRemaining ?? record.availableHits ?? 0) - finalSoak);
   const beforeArmor = baseDamage + weaponWear;
   const minimum = Math.max(0, beforeArmor - armorWear * 6);
   const average = Math.max(0, beforeArmor - armorWear * 3.5);
@@ -279,7 +296,7 @@ function updateWearPreviews(controls: HTMLElement, record: CombatWorkflowRecord,
   const baseDamageOutput = controls.querySelector<HTMLElement>("[data-wi-base-damage]");
   if (baseDamageOutput) baseDamageOutput.textContent = String(baseDamage);
   const baseSoakOutput = controls.querySelector<HTMLElement>("[data-wi-base-soak]");
-  if (baseSoakOutput) baseSoakOutput.textContent = String(location ? defenseProfile?.finalSoakByLocation[location] ?? 0 : 0);
+  if (baseSoakOutput) baseSoakOutput.textContent = String(finalSoak);
   const armorDiceOutput = controls.querySelector<HTMLOutputElement>("[data-wi-armor-dice]");
   if (armorDiceOutput) armorDiceOutput.textContent = `${armorWear}d6`;
   const net = controls.querySelector<HTMLElement>("[data-wi-net-damage-preview]");

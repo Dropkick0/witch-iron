@@ -1,6 +1,9 @@
 import {
+  ABILITY_IDS,
   EQUIPMENT_SCHEMA_VERSION,
   HIT_LOCATIONS,
+  INJURY_SCHEMA_VERSION,
+  INJURY_TARGET_IDS,
   type ArmorData,
   type HitLocation,
   type InjuryData,
@@ -12,6 +15,7 @@ import {
   ArrayField,
   BooleanField,
   NumberField,
+  ObjectField,
   ratedConditionField,
   SchemaField,
   StringField,
@@ -22,10 +26,14 @@ function schemaVersionField(): unknown {
     required: true,
     nullable: false,
     integer: true,
-    min: EQUIPMENT_SCHEMA_VERSION,
+    min: 1,
     max: EQUIPMENT_SCHEMA_VERSION,
     initial: EQUIPMENT_SCHEMA_VERSION,
   });
+}
+
+function injurySchemaVersionField(): unknown {
+  return new NumberField({ required: true, nullable: false, integer: true, min: 1, max: INJURY_SCHEMA_VERSION, initial: INJURY_SCHEMA_VERSION });
 }
 
 function idArrayField(): unknown {
@@ -45,6 +53,11 @@ export class WeaponDataModel extends foundry.abstract.TypeDataModel {
   declare wear: number;
   declare equipped: boolean;
   declare range: number;
+  declare attackMode: WeaponData["attackMode"];
+  declare checkStatId: WeaponData["checkStatId"];
+  declare catalogId: string;
+  declare configurationStatus: WeaponData["configurationStatus"];
+  declare mechanicsSource: WeaponData["mechanicsSource"];
   declare traitIds: string[];
   declare encumbrance: number;
   declare description: string;
@@ -56,6 +69,11 @@ export class WeaponDataModel extends foundry.abstract.TypeDataModel {
       wear: new NumberField({ required: true, nullable: false, integer: true, min: 0, initial: 0 }),
       equipped: new BooleanField({ required: true, nullable: false, initial: false }),
       range: new NumberField({ required: true, nullable: false, integer: true, min: 0, initial: 0 }),
+      attackMode: new StringField({ required: true, nullable: false, choices: ["melee", "ranged"], initial: "melee" }),
+      checkStatId: new StringField({ required: true, nullable: false, choices: [...ABILITY_IDS, "score"], initial: "muscle" }),
+      catalogId: new StringField({ required: true, nullable: false, initial: "" }),
+      configurationStatus: new StringField({ required: true, nullable: false, choices: ["configured", "needsConfiguration"], initial: "needsConfiguration" }),
+      mechanicsSource: new StringField({ required: true, nullable: false, choices: ["catalog", "explicit", "provisional"], initial: "provisional" }),
       traitIds: idArrayField(),
       encumbrance: new NumberField({ required: true, nullable: false, min: 0, initial: 0 }),
       description: new StringField({ required: true, nullable: false, initial: "" }),
@@ -118,7 +136,9 @@ export class ArmorDataModel extends foundry.abstract.TypeDataModel {
 }
 
 export class InjuryDataModel extends foundry.abstract.TypeDataModel {
-  declare schemaVersion: typeof EQUIPMENT_SCHEMA_VERSION;
+  declare schemaVersion: typeof INJURY_SCHEMA_VERSION;
+  declare canonicalEntryId: string | null;
+  declare targetId: InjuryData["targetId"];
   declare generalLocation: HitLocation;
   declare specificLocationId: string;
   declare specificLocationLabel: string;
@@ -136,10 +156,15 @@ export class InjuryDataModel extends foundry.abstract.TypeDataModel {
   declare failedAfterCare: string;
   declare stabilized: boolean;
   declare treated: boolean;
+  declare resolvedEffects: InjuryData["resolvedEffects"];
+  declare treatment: InjuryData["treatment"];
+  declare legacy?: InjuryData["legacy"];
 
   static defineSchema(): Record<string, unknown> {
     return {
-      schemaVersion: schemaVersionField(),
+      schemaVersion: injurySchemaVersionField(),
+      canonicalEntryId: new StringField({ required: false, nullable: true, initial: null }),
+      targetId: new StringField({ required: false, nullable: true, choices: INJURY_TARGET_IDS, initial: null }),
       generalLocation: new StringField({ required: true, nullable: false, choices: HIT_LOCATIONS, initial: "torso" }),
       specificLocationId: new StringField({ required: true, nullable: false, blank: false, initial: "unspecified" }),
       specificLocationLabel: new StringField({ required: true, nullable: false, initial: "" }),
@@ -162,6 +187,9 @@ export class InjuryDataModel extends foundry.abstract.TypeDataModel {
       failedAfterCare: new StringField({ required: true, nullable: false, initial: "" }),
       stabilized: new BooleanField({ required: true, nullable: false, initial: false }),
       treated: new BooleanField({ required: true, nullable: false, initial: false }),
+      resolvedEffects: new ArrayField(new ObjectField(), { initial: [] }),
+      treatment: new ObjectField({ required: true, nullable: false, initial: { requirement: "none" } }),
+      legacy: new ObjectField({ required: false, nullable: true, initial: null }),
     };
   }
 }

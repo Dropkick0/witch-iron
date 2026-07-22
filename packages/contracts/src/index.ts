@@ -1,7 +1,11 @@
-export const WITCH_IRON_API_VERSION = "0.6.0" as const;
-export const EQUIPMENT_SCHEMA_VERSION = 1 as const;
+export const WITCH_IRON_API_VERSION = "0.7.0" as const;
+export const EQUIPMENT_SCHEMA_VERSION = 3 as const;
+export const INJURY_SCHEMA_VERSION = 2 as const;
+export const ACTOR_EFFECT_SCHEMA_VERSION = 1 as const;
+export const ACTOR_ANATOMY_SCHEMA_VERSION = 1 as const;
+export const WORLD_SCHEMA_VERSION = 5 as const;
 export const COMBAT_WORKFLOW_SCHEMA_VERSION = 1 as const;
-export const CHECK_SETUP_SCHEMA_VERSION = 1 as const;
+export const CHECK_SETUP_SCHEMA_VERSION = 2 as const;
 
 export type CheckOutcome = "critical" | "success" | "failure" | "fumble";
 export type QuarrelOutcome = "victory" | "victory-at-cost" | "failure";
@@ -30,6 +34,7 @@ export interface CheckContext {
   weaponItemId?: string;
   workflowMessageUuid?: string;
   attackMode?: CombatAttackMode;
+  combatActionId?: CombatActionId;
   locations?: HitLocation[];
   situationalModifiers?: CheckSituationalModifier[];
 }
@@ -46,7 +51,14 @@ export interface CheckModifierOption {
   stackRule?: "stack" | "highest" | "lowest" | "exclusive";
 }
 export interface CheckManeuverOption { id: string; label: string; description?: string; targetDelta: number; hitsDelta: number; }
-export interface CheckSetupSelection { sourceRevision: string; selectedModifierIds: string[]; selectedManeuverId?: string; }
+export interface CheckSetupSelection {
+  sourceRevision: string;
+  selectedModifierIds: string[];
+  selectedManeuverIds?: string[];
+  /** Retained for persisted 0.6 combat cards. */
+  selectedManeuverId?: string;
+  calledShot?: Pick<CombatCalledShot, "generalLocation" | "specificLocationRoll">;
+}
 export interface CheckSetupSnapshot {
   schemaVersion: typeof CHECK_SETUP_SCHEMA_VERSION;
   context: CheckContext;
@@ -56,6 +68,9 @@ export interface CheckSetupSnapshot {
   selectedModifiers: CheckModifierOption[];
   finalTarget: number;
   hitsDelta: number;
+  selectedManeuverIds: string[];
+  calledShot?: Pick<CombatCalledShot, "generalLocation" | "specificLocationRoll">;
+  /** Retained for persisted 0.6 combat cards. */
   selectedManeuverId?: string;
   rulesVersion: typeof WITCH_IRON_API_VERSION;
 }
@@ -126,6 +141,176 @@ export type RatedConditionId = (typeof RATED_CONDITION_IDS)[number];
 export const HIT_LOCATIONS = ["head", "torso", "leftArm", "rightArm", "leftLeg", "rightLeg"] as const;
 export type HitLocation = (typeof HIT_LOCATIONS)[number];
 
+export const INJURY_TARGET_IDS = [
+  "head.nose", "head.jaw", "head.ear.left", "head.ear.right", "head.eye.left", "head.eye.right", "head.neck", "head.skull",
+  "torso.shoulder.left", "torso.shoulder.right", "torso.pelvis", "torso.ribCage", "torso.guts", "torso.liverKidney", "torso.heartLung",
+  "arm.hand.left", "arm.forearm.left", "arm.upperArm.left", "arm.hand.right", "arm.forearm.right", "arm.upperArm.right",
+  "leg.foot.left", "leg.shin.left", "leg.thigh.left", "leg.foot.right", "leg.shin.right", "leg.thigh.right",
+] as const;
+export type InjuryTargetId = (typeof INJURY_TARGET_IDS)[number];
+export type AnatomyPartId = "head" | "torso" | "arm" | "leg" | "nose" | "jaw" | "ear" | "eye" | "neck" | "shoulder" | "hand" | "forearm" | "upperArm" | "foot" | "shin" | "thigh" | "finger" | "toe" | "tooth";
+export type AnatomyPartCategory = "head" | "torso" | "arm" | "leg" | "sensory" | "physical" | "limb" | "extremity";
+export type BodySide = "left" | "right" | "none";
+export type BodyPartInstanceId = string;
+
+export interface AnatomyPartDefinition {
+  instanceId: BodyPartInstanceId;
+  partId: AnatomyPartId;
+  label: string;
+  generalLocation: HitLocation;
+  side: BodySide;
+  categories: AnatomyPartCategory[];
+  parentInstanceId?: BodyPartInstanceId;
+  quantity?: number;
+}
+export interface AnatomyProfileDefinition { id: string; label: string; parts: AnatomyPartDefinition[]; }
+export type AnatomyPartSelector =
+  | { type: "instance"; instanceId: BodyPartInstanceId; includeDescendants?: false }
+  | { type: "instanceWithDescendants"; instanceId: BodyPartInstanceId; includeDescendants: true }
+  | { type: "matching"; partId: AnatomyPartId; side?: BodySide; includeDescendants?: false }
+  | { type: "matchingWithDescendants"; partId: AnatomyPartId; side?: BodySide; includeDescendants: true };
+
+export interface BodyPartQuantityState { total: number; present: number; functional: number; replaced: number; }
+export interface ActorBodyPartState {
+  instanceId: BodyPartInstanceId;
+  integrity: "intact" | "damaged" | "missing";
+  function: "functional" | "impaired" | "lost";
+  permanence: "temporary" | "permanent";
+  replacement: { status: "none" | "replaced"; itemUuid?: string };
+  quantity?: BodyPartQuantityState;
+  contributionIds: string[];
+}
+
+export type InjuryStatusId = "speechless" | "suffocating" | "lostSmell" | "amnesia";
+export type ImmediateInstructionId = "fallProne" | "disarm";
+export type MortalResultId = "dead" | "brainDead";
+export type TreatmentProcedureId =
+  | "genericMedicalAid" | "genericSurgery"
+  | "nasalRealignment" | "nasalReconstruction" | "eyeReinsertion"
+  | "jawboneSetting" | "jawboneReattachment" | "airwayClearance" | "cervicalAlignment"
+  | "earCanalClearance" | "innerEarRepair" | "brainPressureRelief" | "skullMending"
+  | "shoulderReconstruction" | "pelvicBoneMending" | "spinalStabilization" | "abdominalStitching"
+  | "handRebuilding" | "forearmBoneSetting" | "totalArmReconstruction"
+  | "footRebuilding" | "shinBoneSetting" | "totalLegReconstruction";
+export type AfterCareProcedureId = "cleanUp" | "closeUp";
+export type DiseaseId = "trenchBite" | "corpseblight" | "consumption";
+export type CanonicalInjuryId = string;
+export type InjuryLabelId = string;
+
+export interface RatedConditionEffect { type: "ratedCondition"; conditionId: RatedConditionId; rating: number; location?: HitLocation; }
+export interface ConditionAdjustmentEffect { type: "conditionAdjustment"; conditionId: RatedConditionId; delta: number; location?: HitLocation; }
+export interface PersistentStatusEffect { type: "status"; statusId: InjuryStatusId; duration?: { unit: "round" | "minute" | "hour" | "session"; value: number }; }
+export interface ImmediateInstructionEffect { type: "immediateInstruction"; instructionId: ImmediateInstructionId; }
+export interface MortalResultEffect { type: "mortalResult"; result: MortalResultId; }
+export interface AnatomyEffect { type: "anatomy"; selector: AnatomyPartSelector; integrity?: "damaged" | "missing"; function?: "impaired" | "lost"; permanence?: "temporary" | "permanent"; }
+export interface QuantityLossEffect { type: "quantityLoss"; selector: AnatomyPartSelector; formula: "1d4" | "1d10"; integrity: "missing"; permanence: "permanent"; }
+export type InjuryEffectDefinition = RatedConditionEffect | ConditionAdjustmentEffect | PersistentStatusEffect | ImmediateInstructionEffect | MortalResultEffect | AnatomyEffect | QuantityLossEffect;
+
+export type TreatmentFailure =
+  | { type: "permanent"; effectIndexes?: number[]; effectGroupId?: string }
+  | { type: "fatal" }
+  | { type: "condition"; conditionId: RatedConditionId; rating: number };
+export interface InjuryTreatmentDefinition {
+  requirement: "none" | "medicalAid" | "surgery";
+  procedureId?: TreatmentProcedureId;
+  difficulty?: number;
+  failure?: TreatmentFailure;
+  afterCare?: { procedureId: AfterCareProcedureId; difficulty: number; failure: { type: "disease"; diseaseId: DiseaseId } };
+}
+export interface CanonicalInjuryEntry {
+  id: CanonicalInjuryId;
+  labelId: InjuryLabelId;
+  generalLocation: HitLocation;
+  targetId: InjuryTargetId;
+  unitsRange: number[];
+  damageRank: number;
+  sourceStatus: "resolved" | "unresolved";
+  sourceNote?: string;
+  effects: InjuryEffectDefinition[];
+  treatment: InjuryTreatmentDefinition;
+}
+export interface ResolvedInjuryEffect {
+  effectIndex: number;
+  definition: InjuryEffectDefinition;
+  targetInstanceIds: BodyPartInstanceId[];
+  lifecycle?: EffectContributionLifecycle;
+  resolution?: "resolved" | "legacyUnknown";
+  roll?: { formula: "1d4" | "1d10"; result: number };
+  resolvedQuantity?: number;
+  instructionState?: "recorded" | "acknowledged" | "historical";
+}
+export type EffectContributionLifecycle = "active" | "inactive" | "preservedPermanent";
+export interface AppliedEffectContribution {
+  id: string;
+  sourceUuid: string;
+  sourceType?: "injury" | "manual" | "legacy" | "override";
+  canonicalEntryId?: CanonicalInjuryId;
+  effectIndex: number;
+  lifecycle: EffectContributionLifecycle;
+  effect: ResolvedInjuryEffect;
+  occurredAt?: number;
+  reason?: string;
+}
+export interface ImmediateInstructionRecord {
+  contributionId: string;
+  sourceUuid: string;
+  occurredAt: number;
+  state: "recorded" | "acknowledged" | "historical";
+  instructionId: ImmediateInstructionId;
+}
+export interface ActorAnatomyProjection {
+  schemaVersion: typeof ACTOR_ANATOMY_SCHEMA_VERSION;
+  sourceEffectRevision: number;
+  profileId: string;
+  parts: Record<BodyPartInstanceId, ActorBodyPartState>;
+  contributionIds: string[];
+}
+export interface ActorStatusProjection { statusId: InjuryStatusId; contributionIds: string[]; }
+export interface ActorMortalResultProjection { result: MortalResultId; contributionIds: string[]; }
+export interface EffectCommandReceipt {
+  commandId: string;
+  commandType: string;
+  state: "prepared" | "applied" | "compensated";
+  rolls: number[];
+  createdAt: number;
+  documentId?: string;
+  result?: Readonly<Record<string, unknown>>;
+}
+export interface ActorEffectState {
+  schemaVersion: typeof ACTOR_EFFECT_SCHEMA_VERSION;
+  revision: number;
+  profileId: string;
+  manualContributions: AppliedEffectContribution[];
+  anatomyOverrides: AppliedEffectContribution[];
+  receipts: EffectCommandReceipt[];
+  anatomy: ActorAnatomyProjection;
+  statuses: ActorStatusProjection[];
+  mortalResults: ActorMortalResultProjection[];
+  instructions: ImmediateInstructionRecord[];
+}
+export interface LegalActionDescriptor {
+  id: string;
+  commandType: WitchIronCommand["type"];
+  actorUuid: string;
+  label: string;
+  constraints: Readonly<Record<string, unknown>>;
+}
+export interface ActorAnatomyPartProfile extends AnatomyPartDefinition { state: ActorBodyPartState; }
+export interface ActorAnatomyProfile {
+  actorUuid: string;
+  actorName: string;
+  schemaVersion: typeof ACTOR_ANATOMY_SCHEMA_VERSION;
+  effectRevision: number;
+  profileId: string;
+  parts: ActorAnatomyPartProfile[];
+  conditions: RatedCondition[];
+  statuses: ActorStatusProjection[];
+  mortalResults: ActorMortalResultProjection[];
+  instructions: ImmediateInstructionRecord[];
+  injuryItemUuids: string[];
+  legalActions: LegalActionDescriptor[];
+}
+
 export type EquipmentItemType = "weapon" | "armor" | "injury";
 export type WeaponTraitId = string;
 export type ArmorTraitId = string;
@@ -144,6 +329,13 @@ export interface WeaponData {
   wear: number;
   equipped: boolean;
   range: number;
+  attackMode: CombatAttackMode;
+  checkStatId: ActorCheckStatId;
+  /** Stable catalog key when this Item was created from authoritative content. */
+  catalogId: string;
+  /** Ambiguous legacy Weapons cannot enter combat until explicitly reviewed. */
+  configurationStatus: "configured" | "needsConfiguration";
+  mechanicsSource: "catalog" | "explicit" | "provisional";
   traitIds: WeaponTraitId[];
   encumbrance: number;
   description: string;
@@ -180,7 +372,9 @@ export interface ArmorProfile extends ArmorData {
 }
 
 export interface InjuryData {
-  schemaVersion: typeof EQUIPMENT_SCHEMA_VERSION;
+  schemaVersion: typeof INJURY_SCHEMA_VERSION;
+  canonicalEntryId: CanonicalInjuryId | null;
+  targetId: InjuryTargetId | null;
   generalLocation: HitLocation;
   specificLocationId: InjurySpecificLocationId;
   specificLocationLabel: string;
@@ -198,6 +392,9 @@ export interface InjuryData {
   failedAfterCare?: string;
   stabilized: boolean;
   treated: boolean;
+  resolvedEffects: ResolvedInjuryEffect[];
+  treatment: InjuryTreatmentDefinition;
+  legacy?: { unmapped: boolean; originalSpecificLocationId?: string };
 }
 
 export interface InjuryProfile extends InjuryData {
@@ -228,9 +425,12 @@ export interface ActorCombatProfile {
 
 export type CombatParticipantRole = "initiator" | "opposition";
 export type CombatAttackMode = "melee" | "ranged";
+export type CombatActionId = "weaponAttack" | "weaponResponse" | "dodge";
 export type CombatAttackManeuver = "standard" | "charge" | "calledShot";
-export type CombatResponseManeuver = "melee" | "lightFoot" | "giveGround" | "brace";
+export type CombatResponseManeuver = "melee" | "dodge" | "lightFoot" | "giveGround" | "brace";
 export interface CombatCalledShot {
+  /** Stable canonical Injury-table target. Absent only on legacy persisted cards. */
+  targetId?: InjuryTargetId;
   generalLocation: HitLocation;
   specificLocationRoll: number;
   specificLocationLabel: string;
@@ -253,6 +453,7 @@ export interface CombatParticipant {
   weaponItemId?: string;
   weaponItemUuid?: string;
   weaponName?: string;
+  weaponTraitIds?: WeaponTraitId[];
 }
 
 export interface AttackerBattleWearCommitment {
@@ -273,10 +474,12 @@ export interface DefenderBattleWearCommitment {
   committedByUserId: string;
 }
 
-export interface InjuryRollRequest { specificLocationRoll?: number }
+export interface InjuryRollRequest { specificLocationRoll?: number; quantityRolls?: number[] }
 
 export interface ResolvedInjury {
   id: string;
+  canonicalEntryId?: CanonicalInjuryId;
+  targetId?: InjuryTargetId;
   name: string;
   generalLocation: HitLocation;
   specificLocationId: string;
@@ -293,6 +496,8 @@ export interface ResolvedInjury {
   afterCareDifficulty?: number;
   failedAfterCare?: string;
   appliedConditions: RatedCondition[];
+  resolvedEffects?: ResolvedInjuryEffect[];
+  treatment?: InjuryTreatmentDefinition;
 }
 
 export interface CombatResolutionRecord {
@@ -309,6 +514,9 @@ export interface CombatResolutionRecord {
   hitsRemaining: number;
   actorBaseDamage: number;
   weaponEffectiveDamage: number;
+  weaponQualityDamage?: number;
+  weaponRend?: number;
+  weaponShieldArmor?: number;
   weaponWearSpent: number;
   attackerDamage: number;
   actorBaseSoak: number;
@@ -352,9 +560,10 @@ export interface CombatWorkflowRecord {
   updatedAt: string;
   initiator: CombatParticipant;
   opposition: CombatParticipant;
-  attack?: { mode: CombatAttackMode; maneuver: CombatAttackManeuver; hitModifier: number; calledShot?: CombatCalledShot };
+  attack?: { mode: CombatAttackMode; maneuver: CombatAttackManeuver; maneuvers?: CombatAttackManeuver[]; hitModifier: number; calledShot?: CombatCalledShot; area?: boolean };
   response?: {
     maneuver: CombatResponseManeuver;
+    maneuvers?: CombatResponseManeuver[];
     hitModifier: number;
     canCounterInjure: boolean;
     movementInstruction?: string;
@@ -388,6 +597,12 @@ export interface CombatWorkflowRecord {
   resolution?: CombatResolutionRecord;
   cancellation?: CombatCancellationRecord;
   error?: CombatResolutionError;
+  resolutionReceipt?: {
+    commandId: string;
+    armorWearRolls: number[];
+    specificLocationRoll?: number;
+    quantityRolls: number[];
+  };
 }
 
 export interface CombatCheckEditRecord {
@@ -453,6 +668,7 @@ export interface RatedCondition {
   rating: number;
   location?: HitLocation;
   source?: string;
+  sources?: string[];
 }
 
 export interface MortalConditionTest {
@@ -485,6 +701,8 @@ export interface ConditionApplyCommand {
   type: "condition.apply";
   actorUuid: string;
   condition: RatedCondition;
+  commandId?: string;
+  expectedEffectRevision?: number;
 }
 
 export interface ConditionReduceCommand {
@@ -493,6 +711,8 @@ export interface ConditionReduceCommand {
   conditionId: RatedConditionId;
   amount: number;
   location?: HitLocation;
+  commandId?: string;
+  expectedEffectRevision?: number;
 }
 
 export interface EquipmentSetEquippedCommand {
@@ -521,8 +741,42 @@ export interface EquipmentSetWearCommand {
 export interface InjuryCreateCommand {
   type: "injury.create";
   actorUuid: string;
-  name: string;
-  injury: Omit<InjuryData, "schemaVersion"> & { schemaVersion?: typeof EQUIPMENT_SCHEMA_VERSION };
+  name?: string;
+  commandId?: string;
+  expectedEffectRevision?: number;
+  canonicalEntryId?: CanonicalInjuryId;
+  damage?: number;
+  injury?: Omit<InjuryData, "schemaVersion" | "canonicalEntryId" | "targetId" | "resolvedEffects" | "treatment"> & {
+    schemaVersion?: 1 | typeof INJURY_SCHEMA_VERSION;
+    canonicalEntryId?: CanonicalInjuryId | null;
+    targetId?: InjuryTargetId | null;
+    resolvedEffects?: ResolvedInjuryEffect[];
+    treatment?: InjuryTreatmentDefinition;
+  };
+}
+export interface InjuryRemoveCommand {
+  type: "injury.remove";
+  commandId: string;
+  actorUuid: string;
+  injuryItemId: string;
+  expectedEffectRevision: number;
+  reason: string;
+  disposition: "revertEffects" | "preservePermanentEffects";
+}
+export interface AnatomyCorrectCommand {
+  type: "anatomy.correct";
+  commandId: string;
+  actorUuid: string;
+  expectedEffectRevision: number;
+  reason: string;
+  effect: ResolvedInjuryEffect;
+}
+export interface AnatomyReconcileCommand {
+  type: "anatomy.reconcile";
+  commandId: string;
+  actorUuid: string;
+  expectedEffectRevision: number;
+  reason: string;
 }
 
 export interface CombatStartCommand {
@@ -534,6 +788,7 @@ export interface CombatStartCommand {
   initiatorWeaponItemId?: string;
   attackMode?: CombatAttackMode;
   attackManeuver?: CombatAttackManeuver;
+  attackManeuvers?: CombatAttackManeuver[];
   calledShot?: Pick<CombatCalledShot, "generalLocation" | "specificLocationRoll">;
   rollRequest?: CheckRollRequest;
   checkSetup?: CheckSetupSelection;
@@ -550,6 +805,7 @@ export interface CombatRespondCommand extends CombatWorkflowCommandBase {
   oppositionStatId: ActorCheckStatId;
   oppositionWeaponItemId?: string;
   responseManeuver?: CombatResponseManeuver;
+  responseManeuvers?: CombatResponseManeuver[];
   rollRequest?: CheckRollRequest;
   checkSetup?: CheckSetupSelection;
 }
@@ -617,6 +873,9 @@ export type WitchIronCommand =
   | EquipmentApplyWearCommand
   | EquipmentSetWearCommand
   | InjuryCreateCommand
+  | InjuryRemoveCommand
+  | AnatomyCorrectCommand
+  | AnatomyReconcileCommand
   | CombatStartCommand
   | CombatRespondCommand
   | CombatEditCheckCommand
@@ -665,6 +924,10 @@ export interface WitchIronSystemApi {
     workflowForMessage(messageUuid: string): Promise<CombatWorkflowRecord | undefined>;
     legalActionsForWorkflow(messageUuid: string, userId?: string): Promise<readonly WitchIronCommand["type"][]>;
     resolveDamagePreview(request: CombatDamageRequest): CombatDamageResult;
+  };
+  anatomy: {
+    profileForActor(actorUuid: string): Promise<ActorAnatomyProfile>;
+    legalActionsForActor(actorUuid: string, userId?: string): Promise<readonly LegalActionDescriptor[]>;
   };
   commands: {
     execute(command: WitchIronCommand): Promise<CommandResult>;

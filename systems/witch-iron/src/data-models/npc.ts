@@ -1,7 +1,8 @@
-import type { RatedCondition } from "@witch-iron/contracts";
+import { ACTOR_EFFECT_SCHEMA_VERSION, ACTOR_ANATOMY_SCHEMA_VERSION, type ActorEffectState, type RatedCondition } from "@witch-iron/contracts";
 import {
   ArrayField,
   NumberField,
+  ObjectField,
   ratedConditionField,
   SchemaField,
   StringField,
@@ -11,6 +12,7 @@ export class NpcDataModel extends foundry.abstract.TypeDataModel {
   declare hd: number;
   declare conditions: RatedCondition[];
   declare stats: { score: number; damage: number; soak: number; armorValue: number; attacks: number; speed: number };
+  declare effects: ActorEffectState;
 
   static defineSchema(): Record<string, unknown> {
     return {
@@ -30,6 +32,11 @@ export class NpcDataModel extends foundry.abstract.TypeDataModel {
       qualities: new ArrayField(new StringField({ required: true, blank: false }), { initial: [] }),
       flaw: new StringField({ required: true, nullable: false, initial: "" }),
       conditions: new ArrayField(ratedConditionField(), { initial: [] }),
+      effects: new ObjectField({ required: true, nullable: false, initial: emptyEffectState() }),
     };
   }
+}
+
+function emptyEffectState(): ActorEffectState {
+  return { schemaVersion: ACTOR_EFFECT_SCHEMA_VERSION, revision: 0, profileId: "humanoid.v1", manualContributions: [], anatomyOverrides: [], receipts: [], anatomy: { schemaVersion: ACTOR_ANATOMY_SCHEMA_VERSION, sourceEffectRevision: 0, profileId: "humanoid.v1", parts: {}, contributionIds: [] }, statuses: [], mortalResults: [], instructions: [] };
 }

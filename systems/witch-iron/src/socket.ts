@@ -1,5 +1,6 @@
 import type { CommandResult, WitchIronCommand } from "@witch-iron/contracts";
 import { createCommandExecutor } from "./commands.ts";
+import { createCommandId } from "./ids.ts";
 
 const CHANNEL = "system.witch-iron";
 const TIMEOUT_MS = 8000;
@@ -29,7 +30,7 @@ export function registerSystemSocket(): void {
 export async function executeCombatThroughSocket(command: WitchIronCommand): Promise<CommandResult> {
   const gm = deterministicActiveGm();
   if (!gm) return failure(command, "No active GM is available to execute this combat action.");
-  const requestId = crypto.randomUUID();
+  const requestId = createCommandId();
   const request: SocketRequest = {
     kind: "combatCommandRequest", requestId, commandId: "commandId" in command ? String(command.commandId) : "",
     userId: game.user.id, command: structuredClone(command),

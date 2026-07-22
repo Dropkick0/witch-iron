@@ -26,6 +26,7 @@ export function ratedConditionField(): unknown {
     rating: new NumberField({ required: true, nullable: false, integer: true, min: 0, initial: 1 }),
     location: new StringField({ required: false, nullable: true, choices: HIT_LOCATIONS, initial: null }),
     source: new StringField({ required: false, nullable: true, initial: null }),
+    sources: new ArrayField(new StringField({ required: true, nullable: false, blank: false }), { required: false, initial: [] }),
   });
 }
 

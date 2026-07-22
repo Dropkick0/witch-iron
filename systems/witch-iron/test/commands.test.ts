@@ -3,12 +3,13 @@ import test from "node:test";
 import type { WitchIronEvent } from "@witch-iron/contracts";
 import { createCommandExecutor, type CommandEnvironment } from "../src/commands.ts";
 
-function harness(owner = true) {
+function harness(owner = true, gm = true) {
   const events: WitchIronEvent[] = [];
   const chats: unknown[] = [];
   const updates: Record<string, unknown>[] = [];
   const itemUpdates: Record<string, unknown>[] = [];
   const createdItems: Record<string, unknown>[] = [];
+  const createOptions: Record<string, unknown>[] = [];
   const items = new Map<string, any>();
   const actor: any = {
     documentName: "Actor" as const,
@@ -22,11 +23,19 @@ function harness(owner = true) {
       if (Array.isArray(changes["system.conditions"])) {
         actor.system.conditions = changes["system.conditions"];
       }
+      if (changes["system.effects"]) actor.system.effects = changes["system.effects"];
     },
-    async createEmbeddedDocuments(_type: "Item", data: Record<string, unknown>[]) {
+    async createEmbeddedDocuments(_type: "Item", data: Record<string, unknown>[], options: Record<string, unknown> = {}) {
       createdItems.push(...data);
-      return data.map((entry, index) => ({ id: `created-${index}`, uuid: `Actor.test.Item.created-${index}`, ...entry }));
+      createOptions.push(options);
+      return data.map((entry, index) => {
+        const id = String(entry._id ?? `created-${index}`);
+        const document: any = { documentName: "Item", id, uuid: `Actor.test.Item.${id}`, parent: actor, ...entry };
+        items.set(id, document);
+        return document;
+      });
     },
+    async deleteEmbeddedDocuments(_type: "Item", ids: string[]) { for (const id of ids) items.delete(id); },
   };
   const weapon: any = {
     documentName: "Item",
@@ -78,13 +87,17 @@ function harness(owner = true) {
     async postQuarrel(...args) { chats.push(args); },
     emit(value) { events.push(value); },
     createId() { return "event-1"; },
+    createDocumentId() { return "document-id-0001"; },
     now() { return 123; },
+    user() { return { id: gm ? "gm" : "player", isGM: gm }; },
+    random() { return 0.6; },
   };
   return {
     actor,
     armor,
     chats,
     createdItems,
+    createOptions,
     events,
     execute: createCommandExecutor(environment),
     itemUpdates,
@@ -142,17 +155,22 @@ test("condition commands mutate through an owned Actor update", async () => {
   const { execute, updates } = harness();
   const result = await execute({
     type: "condition.apply",
+    commandId: "condition-apply",
+    expectedEffectRevision: 0,
     actorUuid: "Actor.test",
     condition: { id: "bleed", rating: 2 },
   });
   assert.equal(result.ok, true);
-  assert.deepEqual(updates, [{ "system.conditions": [{ id: "bleed", rating: 2 }] }]);
+  assert.equal((updates[0]?.["system.conditions"] as any[])[0]?.id, "bleed");
+  assert.equal((updates[0]?.["system.effects"] as any).revision, 1);
 });
 
 test("condition commands fail safely without ownership", async () => {
   const { events, execute, updates } = harness(false);
   const result = await execute({
     type: "condition.apply",
+    commandId: "condition-denied",
+    expectedEffectRevision: 0,
     actorUuid: "Actor.test",
     condition: { id: "pain", rating: 1 },
   });
@@ -264,8 +282,53 @@ test("injury.create validates, persists, and emits an immutable event", async ()
     },
   });
   assert.equal(result.ok, true);
-  assert.equal((fixture.createdItems[0]?.system as any).schemaVersion, 1);
+  assert.equal((fixture.createdItems[0]?.system as any).schemaVersion, 2);
   assert.equal((fixture.createdItems[0]?.system as any).specificLocationId, "ribs");
   assert.equal(Object.isFrozen(result.events[0]), true);
   assert.equal(Object.isFrozen((result.events[0]?.payload as any).injury.appliedConditions), true);
+});
+
+test("canonical Injury creation records authoritative quantity rolls and retries without duplication", async () => {
+  const fixture = harness();
+  const command = { type: "injury.create" as const, actorUuid: fixture.actor.uuid, name: "Ignored", commandId: "canonical-teeth", expectedEffectRevision: 0, canonicalEntryId: "head.jaw.2", damage: 2 };
+  const first = await fixture.execute(command);
+  assert.equal(first.ok, true);
+  assert.equal(fixture.createdItems.length, 1);
+  assert.equal(fixture.createdItems[0]?._id, "document-id-0001");
+  assert.deepEqual(fixture.createOptions[0], { keepId: true });
+  assert.deepEqual(fixture.actor.system.effects.receipts[0].rolls, [7]);
+  assert.equal(fixture.actor.system.conditions[0].rating, 2);
+  const quantity = (fixture.createdItems[0]?.system as any).resolvedEffects.find((value: any) => value.definition.type === "quantityLoss");
+  assert.equal(quantity.resolvedQuantity, 7);
+  const retry = await fixture.execute(command);
+  assert.equal(retry.ok, true);
+  assert.equal(retry.events.length, 0);
+  assert.equal(fixture.createdItems.length, 1);
+});
+
+test("GM anatomy correction is reasoned, revision checked, audited, and excluded from player authority", async () => {
+  const fixture = harness();
+  const effect: any = { effectIndex: 0, definition: { type: "anatomy", selector: { type: "matching", partId: "eye", side: "left" }, function: "lost", permanence: "permanent" }, targetInstanceIds: ["humanoid-007"], resolution: "resolved" };
+  const forged = await fixture.execute({ type: "anatomy.correct", commandId: "forged", actorUuid: fixture.actor.uuid, expectedEffectRevision: 0, reason: "Imported campaign ruling", effect: { ...effect, targetInstanceIds: ["humanoid-008"] } });
+  assert.match(forged.error ?? "", /authoritative selector/);
+  const corrected = await fixture.execute({ type: "anatomy.correct", commandId: "correction", actorUuid: fixture.actor.uuid, expectedEffectRevision: 0, reason: "Imported campaign ruling", effect });
+  assert.equal(corrected.ok, true);
+  assert.equal(fixture.actor.system.effects.anatomy.parts["humanoid-007"].function, "lost");
+  assert.equal(fixture.events.at(-1)?.type, "anatomy.corrected");
+  const stale = await fixture.execute({ type: "anatomy.reconcile", commandId: "stale", actorUuid: fixture.actor.uuid, expectedEffectRevision: 0, reason: "test" });
+  assert.match(stale.error ?? "", /Stale Actor effect revision/);
+  const player = harness(true, false);
+  const denied = await player.execute({ type: "anatomy.correct", commandId: "denied", actorUuid: player.actor.uuid, expectedEffectRevision: 0, reason: "no", effect });
+  assert.match(denied.error ?? "", /Only a GM/);
+});
+
+test("Injury removal can preserve permanent contributions without restoring the part", async () => {
+  const fixture = harness();
+  const created = await fixture.execute({ type: "injury.create", actorUuid: fixture.actor.uuid, name: "Destroyed", commandId: "destroy-eye", expectedEffectRevision: 0, canonicalEntryId: "head.eye.left.9", damage: 9 });
+  const itemId = (created.data as any).itemId;
+  assert.equal(fixture.actor.system.effects.anatomy.parts["humanoid-007"].integrity, "missing");
+  const removed = await fixture.execute({ type: "injury.remove", commandId: "remove-eye", actorUuid: fixture.actor.uuid, injuryItemId: itemId, expectedEffectRevision: 1, reason: "Treatment completed", disposition: "preservePermanentEffects" });
+  assert.equal(removed.ok, true);
+  assert.equal(fixture.actor.system.effects.anatomy.parts["humanoid-007"].integrity, "missing");
+  assert.equal(fixture.actor.system.effects.manualContributions.some((value: any) => value.lifecycle === "preservedPermanent"), true);
 });

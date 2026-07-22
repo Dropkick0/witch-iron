@@ -1,5 +1,6 @@
 import type { CombatParticipantRole, CombatWorkflowRecord, WitchIronSystemApi } from "@witch-iron/contracts";
 import { resolveCheck } from "@witch-iron/rules";
+import { createCommandId } from "../ids.ts";
 
 const ApplicationBase = foundry.applications.api.HandlebarsApplicationMixin(foundry.applications.api.ApplicationV2);
 
@@ -118,7 +119,7 @@ export class CombatCheckDialog extends ApplicationBase {
     await this.render(true);
     const result = await api().commands.execute({
       type: "combat.editCheck",
-      commandId: crypto.randomUUID(),
+      commandId: createCommandId(),
       workflowMessageUuid: this.workflowMessageUuid,
       expectedRevision: this.record.revision,
       role: this.role,
@@ -142,7 +143,7 @@ export class CombatCheckDialog extends ApplicationBase {
     await this.render(true);
     const result = await api().commands.execute({
       type: "combat.editCheck",
-      commandId: crypto.randomUUID(),
+      commandId: createCommandId(),
       workflowMessageUuid: this.workflowMessageUuid,
       expectedRevision: this.record.revision,
       role: this.role,

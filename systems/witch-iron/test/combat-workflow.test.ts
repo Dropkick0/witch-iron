@@ -30,7 +30,7 @@ function fixture() {
       [Symbol.iterator]: () => itemMap.values(),
     };
     const value: any = {
-      documentName: "Actor", uuid: `Actor.${id}`, id, name, type, items,
+      documentName: "Actor", uuid: `Actor.${id}`, id, name, type, items, flags: { witchIron: { braceReady: false } },
       get isOwner() { return user.isGM || user.id === owner; },
       system: type === "descendant"
         ? { abilities: { muscle: { value: 60, bonus: 5 }, robustness: { value: 50, bonus: 5 }, agility: { value: 50, bonus: 5 } }, luck: { value: 10, max: 10 }, conditions: [] }
@@ -38,6 +38,7 @@ function fixture() {
       async update(changes: Record<string, any>) {
         if (failures.condition && "system.conditions" in changes) { failures.condition = false; throw new Error("condition update failed"); }
         if ("system.conditions" in changes) value.system.conditions = structuredClone(changes["system.conditions"]);
+        if ("system.effects" in changes) value.system.effects = structuredClone(changes["system.effects"]);
         if ("system.luck.value" in changes) value.system.luck.value = changes["system.luck.value"];
       },
       async createEmbeddedDocuments(_type: string, data: any[]) {
@@ -70,10 +71,10 @@ function fixture() {
   }
   const initiator = actor("initiator", "Ada <Blade>", "descendant", "initiator-user");
   const opposition = actor("opposition", "Iron Warden", "npc", "opposition-user");
-  const weaponData = { schemaVersion: 1, baseDamage: 6, wear: 1, equipped: true, range: 0, traitIds: [], encumbrance: 0, description: "" };
+  const weaponData = { schemaVersion: 3, baseDamage: 6, wear: 1, equipped: true, range: 0, attackMode: "melee", checkStatId: "muscle", catalogId: "", configurationStatus: "configured", mechanicsSource: "explicit", traitIds: [], encumbrance: 0, description: "" };
   const armorData = { schemaVersion: 1, armorValue: 4, coveredLocations: ["torso", "head"], wearByLocation: { head: 0, torso: 0, leftArm: 0, rightArm: 0, leftLeg: 0, rightLeg: 0 }, equipped: true, traitIds: [], encumbrance: 0, description: "" };
   initiator.items.set("sword", makeItem(initiator, "sword", "Sword", "weapon", weaponData));
-  opposition.items.set("axe", makeItem(opposition, "axe", "Axe", "weapon", { ...weaponData, baseDamage: 5, wear: 0 }));
+  opposition.items.set("axe", makeItem(opposition, "axe", "Axe", "weapon", { ...weaponData, baseDamage: 5, wear: 0, checkStatId: "score" }));
   opposition.items.set("coat", makeItem(opposition, "coat", "Iron Coat", "armor", armorData));
   opposition.items.set("vest", makeItem(opposition, "vest", "Iron Vest", "armor", { ...armorData, armorValue: 2 }));
   const actors = new Map([[initiator.uuid, initiator], [opposition.uuid, opposition]]);
@@ -136,7 +137,7 @@ test("start creates a revision-one structured awaitingResponse workflow and immu
 test("immutable Check setup snapshots cross Foundry ChatMessage persistence as mutable transport data", async () => {
   const f = fixture();
   const context = { actorUuid: f.initiator.uuid, statId: "muscle" as const, purpose: "combat-initiation" as const,
-    tags: ["physical", "visual", "melee"], targetActorUuid: f.opposition.uuid, weaponItemId: "sword", attackMode: "melee" as const };
+    tags: ["physical", "visual", "melee"], targetActorUuid: f.opposition.uuid, weaponItemId: "sword", attackMode: "melee" as const, combatActionId: "weaponAttack" as const };
   const preview = previewCheck(f.initiator, context);
   const createMessage = f.env.createMessage;
   f.env.createMessage = async (data) => {
@@ -146,8 +147,8 @@ test("immutable Check setup snapshots cross Foundry ChatMessage persistence as m
   };
   const result = await f.execute({ type: "combat.start", commandId: "immutable-setup", initiatorActorUuid: f.initiator.uuid,
     oppositionActorUuid: f.opposition.uuid, initiatorStatId: "muscle", initiatorWeaponItemId: "sword", attackMode: "melee",
-    attackManeuver: "standard", checkSetup: { sourceRevision: preview.sourceRevision,
-      selectedModifierIds: preview.defaultModifierIds, selectedManeuverId: "standard" }, rollRequest: { roll: 31 } });
+    attackManeuvers: [], checkSetup: { sourceRevision: preview.sourceRevision,
+      selectedModifierIds: preview.defaultModifierIds, selectedManeuverIds: [] }, rollRequest: { roll: 31 } });
   assert.equal(result.ok, true, result.error);
 });
 
@@ -188,7 +189,159 @@ test("modular attack and response maneuvers apply bonuses and enforce damage per
   result = await f.execute({ type: "combat.respond", commandId: "illegal-melee", workflowMessageUuid: started.workflowMessageUuid,
     expectedRevision: 1, oppositionStatId: "score", responseManeuver: "melee", rollRequest: { roll: 31 } });
   assert.equal(result.ok, false);
-  assert.match(result.error ?? "", /not a valid response/);
+  assert.match(result.error ?? "", /identify its equipped Weapon/);
+});
+
+test("Weapon actions authoritatively supply attack fields and compatible maneuvers stack", async () => {
+  let f = fixture();
+  let result = await f.execute({ type: "combat.start", commandId: "stacked", initiatorActorUuid: f.initiator.uuid,
+    oppositionActorUuid: f.opposition.uuid, initiatorStatId: "agility", initiatorWeaponItemId: "sword", attackMode: "ranged",
+    attackManeuvers: ["charge", "calledShot"], calledShot: { generalLocation: "head", specificLocationRoll: 5 }, rollRequest: { roll: 31 } });
+  assert.equal(result.ok, true, result.error);
+  let started = result.data as { workflowMessageUuid: string; workflow: CombatWorkflowRecord };
+  assert.equal(started.workflow.initiator.statId, "muscle");
+  assert.equal(started.workflow.attack?.mode, "melee");
+  assert.deepEqual(started.workflow.attack?.maneuvers, ["charge", "calledShot"]);
+  assert.equal(started.workflow.attack?.hitModifier, -2);
+  assert.equal(started.workflow.initiatorCheck.hits, 1);
+  f.setUser("opposition-user");
+  result = await f.execute({ type: "combat.respond", commandId: "stacked-dodge", workflowMessageUuid: started.workflowMessageUuid,
+    expectedRevision: 1, oppositionStatId: "muscle", responseManeuver: "melee", responseManeuvers: ["giveGround"], rollRequest: { roll: 31 } });
+  assert.equal(result.ok, true, result.error);
+  const record = result.data as CombatWorkflowRecord;
+  assert.equal(record.opposition.statId, "score");
+  assert.deepEqual(record.response?.maneuvers, ["dodge", "giveGround"]);
+  assert.equal(record.response?.hitModifier, 2);
+
+  f = fixture(); started = await start(f); f.setUser("opposition-user");
+  result = await f.execute({ type: "combat.respond", commandId: "bad-dodge", workflowMessageUuid: started.workflowMessageUuid,
+    expectedRevision: 1, oppositionStatId: "score", responseManeuver: "lightFoot", responseManeuvers: ["brace"], rollRequest: { roll: 31 } });
+  assert.equal(result.ok, false);
+  assert.match(result.error ?? "", /not applicable/);
+});
+
+test("ambiguous or unsupported Weapon mechanics fail closed before a combat record is created", async () => {
+  let f = fixture();
+  f.initiator.items.get("sword").system.configurationStatus = "needsConfiguration";
+  let result = await f.execute({ type: "combat.start", commandId: "ambiguous-weapon", initiatorActorUuid: f.initiator.uuid,
+    oppositionActorUuid: f.opposition.uuid, initiatorStatId: "muscle", initiatorWeaponItemId: "sword", attackManeuvers: [], rollRequest: { roll: 31 } });
+  assert.equal(result.ok, false); assert.match(result.error ?? "", /needs its Attack Type/); assert.equal(f.messages.size, 0);
+  f = fixture(); f.initiator.items.get("sword").system.traitIds = ["reload:1"];
+  result = await f.execute({ type: "combat.start", commandId: "unsupported-quality", initiatorActorUuid: f.initiator.uuid,
+    oppositionActorUuid: f.opposition.uuid, initiatorStatId: "muscle", initiatorWeaponItemId: "sword", attackManeuvers: [], rollRequest: { roll: 31 } });
+  assert.equal(result.ok, false); assert.match(result.error ?? "", /unsupported Weapon qualities/); assert.equal(f.messages.size, 0);
+});
+
+test("server-read Weapon qualities affect Checks, response legality, area targeting, damage, and Battle Wear", async () => {
+  let f = fixture();
+  const sword = f.initiator.items.get("sword");
+  sword.system.traitIds = ["accurate:2", "brutal:3", "area:1", "meteoric-iron"];
+  let result = await f.execute({ type: "combat.start", commandId: "quality-attack", initiatorActorUuid: f.initiator.uuid,
+    oppositionActorUuid: f.opposition.uuid, initiatorStatId: "agility", initiatorWeaponItemId: "sword", attackMode: "ranged",
+    attackManeuvers: [], rollRequest: { roll: 31 } });
+  assert.equal(result.ok, true, result.error);
+  let started = result.data as { workflowMessageUuid: string; workflow: CombatWorkflowRecord };
+  assert.equal(started.workflow.initiatorCheck.hits, 5);
+  assert.equal(started.workflow.attack?.area, true);
+  assert.deepEqual(started.workflow.initiator.weaponTraitIds, ["accurate:2", "brutal:3", "area:1", "meteoric-iron"]);
+  f.setUser("opposition-user");
+  result = await f.execute({ type: "combat.respond", commandId: "quality-dodge", workflowMessageUuid: started.workflowMessageUuid,
+    expectedRevision: 1, oppositionStatId: "score", responseManeuver: "dodge", responseManeuvers: [], rollRequest: { roll: 91 } });
+  assert.equal(result.ok, true, result.error); let record = result.data as CombatWorkflowRecord;
+  assert.equal(record.status, "awaitingBattleWear"); assert.equal(record.location?.final, "torso");
+  f.setUser("initiator-user");
+  result = await f.execute({ type: "combat.commitBattleWear", commandId: "meteoric-wear", workflowMessageUuid: started.workflowMessageUuid,
+    expectedRevision: record.revision, role: "attacker", weaponWear: 1 });
+  assert.equal(result.ok, false); assert.match(result.error ?? "", /cannot be damaged for Battle Wear/);
+
+  f = fixture(); f.initiator.items.get("sword").system.attackMode = "ranged";
+  result = await f.execute({ type: "combat.start", commandId: "ranged-weapon", initiatorActorUuid: f.initiator.uuid,
+    oppositionActorUuid: f.opposition.uuid, initiatorStatId: "muscle", initiatorWeaponItemId: "sword", attackManeuvers: [], rollRequest: { roll: 31 } });
+  started = result.data as { workflowMessageUuid: string; workflow: CombatWorkflowRecord };
+  f.setUser("opposition-user");
+  result = await f.execute({ type: "combat.respond", commandId: "no-shield", workflowMessageUuid: started.workflowMessageUuid,
+    expectedRevision: 1, oppositionStatId: "score", oppositionWeaponItemId: "axe", responseManeuver: "melee", responseManeuvers: [], rollRequest: { roll: 31 } });
+  assert.equal(result.ok, false); assert.match(result.error ?? "", /Shield Weapon/);
+  f.opposition.items.get("axe").system.traitIds = ["shield:1", "defend:2"];
+  result = await f.execute({ type: "combat.respond", commandId: "shield-defense", workflowMessageUuid: started.workflowMessageUuid,
+    expectedRevision: 1, oppositionStatId: "muscle", oppositionWeaponItemId: "axe", responseManeuver: "melee", responseManeuvers: [], rollRequest: { roll: 31 } });
+  assert.equal(result.ok, true, result.error); record = result.data as CombatWorkflowRecord;
+  assert.equal(record.oppositionCheck?.hits, 5); assert.deepEqual(record.opposition.weaponTraitIds, ["shield:1", "defend:2"]);
+});
+
+async function resolveQualityCombat(attackTraits: string[], defenseTraits: string[] = []) {
+  const f = fixture();
+  f.initiator.items.get("sword").system.traitIds = attackTraits;
+  f.opposition.items.get("axe").system.traitIds = defenseTraits;
+  let result = await f.execute({ type: "combat.start", commandId: "quality-resolution-start", initiatorActorUuid: f.initiator.uuid,
+    oppositionActorUuid: f.opposition.uuid, initiatorStatId: "muscle", initiatorWeaponItemId: "sword",
+    attackManeuvers: [], rollRequest: { roll: 31 } });
+  assert.equal(result.ok, true, result.error);
+  const started = result.data as { workflowMessageUuid: string; workflow: CombatWorkflowRecord };
+  f.setUser("opposition-user");
+  result = await f.execute({ type: "combat.respond", commandId: "quality-resolution-response", workflowMessageUuid: started.workflowMessageUuid,
+    expectedRevision: 1, oppositionStatId: "score", oppositionWeaponItemId: "axe", responseManeuver: "melee",
+    responseManeuvers: [], rollRequest: { roll: 91 } });
+  assert.equal(result.ok, true, result.error); let record = result.data as CombatWorkflowRecord;
+  result = await f.execute({ type: "combat.chooseLocation", commandId: "quality-resolution-location", workflowMessageUuid: started.workflowMessageUuid,
+    expectedRevision: record.revision, initialLocation: "torso" });
+  assert.equal(result.ok, true, result.error); record = result.data as CombatWorkflowRecord;
+  f.setUser("initiator-user");
+  result = await f.execute({ type: "combat.adjustLocation", commandId: "quality-resolution-adjustment", workflowMessageUuid: started.workflowMessageUuid,
+    expectedRevision: record.revision, path: ["torso"] });
+  assert.equal(result.ok, true, result.error); record = result.data as CombatWorkflowRecord;
+  result = await f.execute({ type: "combat.commitBattleWear", commandId: "quality-resolution-weapon", workflowMessageUuid: started.workflowMessageUuid,
+    expectedRevision: record.revision, role: "attacker", weaponWear: 0 });
+  assert.equal(result.ok, true, result.error); record = result.data as CombatWorkflowRecord;
+  f.setUser("opposition-user");
+  result = await f.execute({ type: "combat.commitBattleWear", commandId: "quality-resolution-armor", workflowMessageUuid: started.workflowMessageUuid,
+    expectedRevision: record.revision, role: "defender", armorWearAllocations: [] });
+  assert.equal(result.ok, true, result.error); record = result.data as CombatWorkflowRecord;
+  f.setUser("gm", true);
+  result = await f.execute({ type: "combat.resolve", commandId: "quality-resolution-resolve", workflowMessageUuid: started.workflowMessageUuid,
+    expectedRevision: record.revision, injuryRollRequest: { specificLocationRoll: 3 } });
+  assert.equal(result.ok, true, result.error);
+  return result.data as any;
+}
+
+test("Brutal, Shield, and Superficial apply their exact rulebook values to final damage", async () => {
+  const baseline = await resolveQualityCombat([]);
+  assert.equal(baseline.weaponQualityDamage, 0);
+  assert.equal(baseline.weaponShieldArmor, 0);
+  assert.equal(baseline.armorEffectiveSoak, 7);
+  assert.equal(baseline.finalDamage, 8);
+
+  const brutal = await resolveQualityCombat(["brutal:3"]);
+  assert.equal(brutal.weaponQualityDamage, 3);
+  assert.equal(brutal.finalDamage, baseline.finalDamage + 3);
+
+  const shield = await resolveQualityCombat([], ["shield:2"]);
+  assert.equal(shield.weaponShieldArmor, 2);
+  assert.equal(shield.armorEffectiveSoak, baseline.armorEffectiveSoak + 2);
+  assert.equal(shield.finalDamage, baseline.finalDamage - 2);
+
+  const superficial = await resolveQualityCombat(["superficial"]);
+  assert.equal(superficial.armorEffectiveSoak, baseline.armorEffectiveSoak * 2);
+  assert.equal(superficial.finalDamage, 1);
+});
+
+test("Brace is unavailable until the responding Actor has a readied defensive stance", async () => {
+  const f = fixture(); const started = await start(f); f.setUser("opposition-user");
+  let result = await f.execute({ type: "combat.respond", commandId: "unreadied-brace", workflowMessageUuid: started.workflowMessageUuid,
+    expectedRevision: 1, oppositionStatId: "score", oppositionWeaponItemId: "axe", responseManeuver: "melee", responseManeuvers: ["brace"], rollRequest: { roll: 31 } });
+  assert.equal(result.ok, false); assert.match(result.error ?? "", /readied defensive stance/);
+  f.opposition.flags.witchIron.braceReady = true;
+  result = await f.execute({ type: "combat.respond", commandId: "readied-brace", workflowMessageUuid: started.workflowMessageUuid,
+    expectedRevision: 1, oppositionStatId: "muscle", oppositionWeaponItemId: "axe", responseManeuver: "melee", responseManeuvers: ["brace"], rollRequest: { roll: 31 } });
+  assert.equal(result.ok, true, result.error); assert.deepEqual((result.data as CombatWorkflowRecord).response?.maneuvers, ["melee", "brace"]);
+});
+
+test("Area attacks reject Called Shot before rolling", async () => {
+  const f = fixture(); f.initiator.items.get("sword").system.traitIds = ["area:1"];
+  const result = await f.execute({ type: "combat.start", commandId: "area-called-shot", initiatorActorUuid: f.initiator.uuid,
+    oppositionActorUuid: f.opposition.uuid, initiatorStatId: "muscle", initiatorWeaponItemId: "sword", attackManeuvers: ["calledShot"],
+    calledShot: { generalLocation: "head", specificLocationRoll: 5 }, rollRequest: { roll: 31 } });
+  assert.equal(result.ok, false); assert.match(result.error ?? "", /Area attacks cannot make a Called Shot/); assert.equal(f.messages.size, 0);
 });
 
 test("Called Shot applies its penalty, bypasses defender location choice, and forces the named Injury table", async () => {
@@ -200,9 +353,10 @@ test("Called Shot applies its penalty, bypasses defender location choice, and fo
   const started = result.data as { workflowMessageUuid: string; workflow: CombatWorkflowRecord };
   assert.equal(started.workflow.attack?.hitModifier, -4);
   assert.equal(started.workflow.attack?.calledShot?.specificLocationLabel, "Left Eye");
+  assert.equal(started.workflow.attack?.calledShot?.targetId, "head.eye.left");
   f.setUser("opposition-user");
   result = await f.execute({ type: "combat.respond", commandId: "called-response", workflowMessageUuid: started.workflowMessageUuid,
-    expectedRevision: 1, oppositionStatId: "score", responseManeuver: "melee", rollRequest: { roll: 91 } });
+    expectedRevision: 1, oppositionStatId: "score", responseManeuver: "dodge", rollRequest: { roll: 91 } });
   let record = result.data as CombatWorkflowRecord;
   assert.equal(record.status, "awaitingBattleWear");
   assert.deepEqual(record.location, { initial: "head", path: ["head"], final: "head", hitsSpent: 0, hitsRemaining: record.availableHits });
@@ -236,7 +390,7 @@ test("all 27 canonical Called Shot targets preserve side labels, force their tab
     assert.equal(started.workflow.attack?.calledShot?.specificLocationLabel, target.label);
     f.setUser("opposition-user");
     result = await f.execute({ type: "combat.respond", commandId: `respond-${target.location}-${target.roll}`, workflowMessageUuid: started.workflowMessageUuid,
-      expectedRevision: 1, oppositionStatId: "score", responseManeuver: "melee", rollRequest: { roll: 91 } });
+      expectedRevision: 1, oppositionStatId: "score", responseManeuver: "dodge", rollRequest: { roll: 91 } });
     let record = result.data as CombatWorkflowRecord; assert.equal(record.status, "awaitingBattleWear", target.label);
     f.setUser("initiator-user"); result = await f.execute({ type: "combat.commitBattleWear", commandId: `weapon-${target.location}-${target.roll}`,
       workflowMessageUuid: started.workflowMessageUuid, expectedRevision: record.revision, role: "attacker", weaponWear: 0 }); record = result.data as CombatWorkflowRecord;
@@ -292,7 +446,7 @@ test("owned opposed Checks can be edited or rerolled and recalculate the synchro
 test("post-roll edits preserve assembled Maneuver Hits and treat editor +Hits as additional", async () => {
   const f = fixture();
   const context = { actorUuid: f.initiator.uuid, statId: "muscle" as const, purpose: "combat-initiation" as const,
-    tags: ["physical", "visual", "melee"], targetActorUuid: f.opposition.uuid, weaponItemId: "sword", attackMode: "melee" as const };
+    tags: ["physical", "visual", "melee"], targetActorUuid: f.opposition.uuid, weaponItemId: "sword", attackMode: "melee" as const, combatActionId: "weaponAttack" as const };
   const preview = previewCheck(f.initiator, context);
   let result = await f.execute({ type: "combat.start", commandId: "charge-edit-start", initiatorActorUuid: f.initiator.uuid,
     oppositionActorUuid: f.opposition.uuid, initiatorStatId: "muscle", initiatorWeaponItemId: "sword", attackMode: "melee",
@@ -356,7 +510,7 @@ test("Actor-backed targets ignore caller tampering and invalid responders cannot
   assert.equal(denied.ok, false); assert.equal((await workflowForMessage(f.env, value.workflowMessageUuid))?.revision, 1);
   f.setUser("opposition-user");
   const response = await f.execute({ type: "combat.respond", commandId: "good", workflowMessageUuid: value.workflowMessageUuid,
-    expectedRevision: 1, oppositionStatId: "score", rollRequest: { roll: 20, target: 100 } as any });
+    expectedRevision: 1, oppositionStatId: "score", responseManeuver: "dodge", rollRequest: { roll: 20, target: 100 } as any });
   assert.equal((response.data as CombatWorkflowRecord).oppositionCheck?.target, 40);
 });
 
@@ -475,6 +629,21 @@ test("resolution validates rolls before mutation and compensates update failures
   assert.equal((await workflowForMessage(f.env, value.started.workflowMessageUuid))?.status, "readyToResolve");
 });
 
+test("compensated combat retries reuse the persisted authoritative randomness receipt", async () => {
+  const f = fixture(); const value = await ready(f); f.setUser("gm", true); f.failures.armor = true;
+  const command = { type: "combat.resolve" as const, commandId: "same-retry", workflowMessageUuid: value.started.workflowMessageUuid, expectedRevision: value.record.revision, armorWearRolls: [2] };
+  const failed = await f.execute(command);
+  assert.equal(failed.ok, false);
+  const afterFailure = await workflowForMessage(f.env, value.started.workflowMessageUuid);
+  assert.equal(afterFailure?.resolutionReceipt?.commandId, "same-retry");
+  const originalReceipt = structuredClone(afterFailure?.resolutionReceipt);
+  f.env.random = () => 0.99;
+  const retried = await f.execute(command);
+  assert.equal(retried.ok, true, retried.error);
+  const resolved = await workflowForMessage(f.env, value.started.workflowMessageUuid);
+  assert.deepEqual(resolved?.resolutionReceipt, originalReceipt);
+});
+
 test("Injury and Condition failures compensate; failed compensation records recovery details", async () => {
   for (const kind of ["weapon", "injury", "condition", "message"] as const) {
     const f = fixture(); const value = await ready(f); f.setUser("gm", true); f.failures[kind] = true;
@@ -508,7 +677,7 @@ test("every successful workflow transition emits a deeply immutable structured e
     "combat.locationAdjusted", "combat.battleWearCommitted", "combat.battleWearCommitted",
   ]);
   for (const event of f.events) {
-    assert.equal(event.contractVersion, "0.6.0");
+    assert.equal(event.contractVersion, "0.7.0");
     assert.equal(Object.isFrozen(event), true);
     assert.equal(Object.isFrozen(event.payload), true);
     assert.ok(event.workflowId); assert.ok(event.workflowMessageUuid); assert.ok(event.revision);

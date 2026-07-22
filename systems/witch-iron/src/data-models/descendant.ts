@@ -1,9 +1,10 @@
-import { ABILITY_IDS, type AbilityId, type RatedCondition } from "@witch-iron/contracts";
+import { ABILITY_IDS, ACTOR_EFFECT_SCHEMA_VERSION, ACTOR_ANATOMY_SCHEMA_VERSION, type AbilityId, type ActorEffectState, type RatedCondition } from "@witch-iron/contracts";
 import { conditionEncumbrance } from "@witch-iron/rules";
 import {
   abilityField,
   ArrayField,
   NumberField,
+  ObjectField,
   ratedConditionField,
   SchemaField,
   StringField,
@@ -15,6 +16,7 @@ export class DescendantDataModel extends foundry.abstract.TypeDataModel {
   declare abilities: Record<AbilityId, AbilityData>;
   declare conditions: RatedCondition[];
   declare encumbrance: { carried: number; capacity: number; conditions: number; total: number };
+  declare effects: ActorEffectState;
 
   static defineSchema(): Record<string, unknown> {
     return {
@@ -38,6 +40,7 @@ export class DescendantDataModel extends foundry.abstract.TypeDataModel {
       faith: new NumberField({ required: true, nullable: false, integer: true, min: 0, initial: 0 }),
       lifespan: new NumberField({ required: true, nullable: false, integer: true, min: 0, initial: 40 }),
       conditions: new ArrayField(ratedConditionField(), { initial: [] }),
+      effects: new ObjectField({ required: true, nullable: false, initial: emptyEffectState() }),
       encumbrance: new SchemaField({
         carried: new NumberField({ required: true, nullable: false, min: 0, initial: 0 }),
         capacity: new NumberField({ required: true, nullable: false, min: 0, initial: 0 }),
@@ -57,4 +60,8 @@ export class DescendantDataModel extends foundry.abstract.TypeDataModel {
     this.encumbrance.conditions = conditionEncumbrance(this.conditions);
     this.encumbrance.total = this.encumbrance.carried + this.encumbrance.conditions;
   }
+}
+
+function emptyEffectState(): ActorEffectState {
+  return { schemaVersion: ACTOR_EFFECT_SCHEMA_VERSION, revision: 0, profileId: "humanoid.v1", manualContributions: [], anatomyOverrides: [], receipts: [], anatomy: { schemaVersion: ACTOR_ANATOMY_SCHEMA_VERSION, sourceEffectRevision: 0, profileId: "humanoid.v1", parts: {}, contributionIds: [] }, statuses: [], mortalResults: [], instructions: [] };
 }

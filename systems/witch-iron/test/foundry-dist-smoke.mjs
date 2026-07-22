@@ -91,7 +91,7 @@ Object.assign(globalThis, {
 await import(`../dist/scripts/witch-iron.js?smoke=${Date.now()}`);
 await hooks.get("init")?.();
 
-assert.equal(game.witchIron.api.version, "0.6.0");
+assert.equal(game.witchIron.api.version, "0.7.0");
 assert.equal(typeof game.witchIron.api.combat.workflowForMessage, "function");
 assert.equal(typeof game.witchIron.api.combat.legalActionsForWorkflow, "function");
 assert.equal(typeof game.witchIron.api.combat.resolveDamagePreview, "function");

@@ -8,7 +8,7 @@ function connect(api: WitchIronSystemApi): void {
     const compatibilityError = `Witch Iron AI GM requires API ${WITCH_IRON_API_VERSION}; system provides ${api.version}. Mutation tools are disabled.`;
     console.error(compatibilityError);
     game.witchIronAiGm = Object.freeze({
-      version: "0.6.0",
+      version: "0.7.0",
       compatible: false,
       mutationToolsEnabled: false,
       compatibilityError,
@@ -19,7 +19,7 @@ function connect(api: WitchIronSystemApi): void {
 
   const groq = new GroqProvider({ getApiKey: () => sessionApiKey });
   game.witchIronAiGm = Object.freeze({
-    version: "0.6.0",
+    version: "0.7.0",
     compatible: true,
     mutationToolsEnabled: true,
     provider: groq,

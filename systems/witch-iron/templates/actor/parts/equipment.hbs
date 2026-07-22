@@ -18,7 +18,10 @@
         <button type="button" class="wi-item-name" data-action="openItem" data-item-id="{{itemId}}">{{name}}</button>
         <span>Damage {{effectiveDamage}} / {{baseDamage}}</span>
         <span>Wear {{wearState.current}} / {{wearState.maximum}}</span>
+        <span>{{attackMode}} · {{checkStatId}}</span>
+        {{#if needsConfiguration}}<span class="wi-warning">Review mechanics</span>{{/if}}
         {{#if ../editable}}<button type="button" data-action="toggleEquipped" data-item-id="{{itemId}}" data-equipped="{{equipped}}">{{#if equipped}}Unequip{{else}}Equip{{/if}}</button>{{else}}<span>{{#if equipped}}Equipped{{else}}Stored{{/if}}</span>{{/if}}
+        {{#if equipped}}{{#if configured}}{{#if ../editable}}<button type="button" class="wi-primary-action wi-weapon-attack" data-action="startAttack" data-item-id="{{itemId}}"><i class="fa-solid fa-crosshairs" aria-hidden="true"></i> Attack</button>{{/if}}{{/if}}{{/if}}
       </div>
     {{else}}<p class="wi-empty">No Weapons.</p>{{/each}}
   </div>

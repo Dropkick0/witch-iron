@@ -1,5 +1,6 @@
 import {
   EQUIPMENT_SCHEMA_VERSION,
+  INJURY_SCHEMA_VERSION,
   HIT_LOCATIONS,
   type ActorCombatProfile,
   type ArmorData,
@@ -94,6 +95,11 @@ function weaponProfile(item: FoundryItemDocument): WeaponProfile {
     equipped: system.equipped,
     destroyed: durability.destroyed,
     range: system.range,
+    attackMode: system.attackMode ?? "melee",
+    checkStatId: system.checkStatId ?? "muscle",
+    catalogId: system.catalogId ?? "",
+    configurationStatus: system.configurationStatus ?? "needsConfiguration",
+    mechanicsSource: system.mechanicsSource ?? "provisional",
     traitIds: [...system.traitIds],
     encumbrance: system.encumbrance,
     description: system.description,
@@ -128,7 +134,9 @@ function injuryProfile(item: FoundryItemDocument): InjuryProfile {
     itemId: item.id,
     itemUuid: item.uuid,
     name: item.name,
-    schemaVersion: EQUIPMENT_SCHEMA_VERSION,
+    schemaVersion: INJURY_SCHEMA_VERSION,
+    canonicalEntryId: system.canonicalEntryId ?? null,
+    targetId: system.targetId ?? null,
     generalLocation: system.generalLocation,
     specificLocationId: system.specificLocationId,
     specificLocationLabel: system.specificLocationLabel,
@@ -141,6 +149,9 @@ function injuryProfile(item: FoundryItemDocument): InjuryProfile {
     treatmentDifficulty: system.treatmentDifficulty,
     stabilized: system.stabilized,
     treated: system.treated,
+    resolvedEffects: structuredClone(system.resolvedEffects ?? []),
+    treatment: structuredClone(system.treatment ?? { requirement: "none" }),
+    ...(system.legacy ? { legacy: structuredClone(system.legacy) } : {}),
   };
 }
 

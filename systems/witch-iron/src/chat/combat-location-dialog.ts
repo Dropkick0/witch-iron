@@ -16,6 +16,7 @@ import {
   selectInitialLocation,
   type AnatomicalDraft,
 } from "./anatomical-selector.ts";
+import { createCommandId } from "../ids.ts";
 
 const ApplicationBase = foundry.applications.api.HandlebarsApplicationMixin(foundry.applications.api.ApplicationV2);
 
@@ -145,7 +146,7 @@ export class CombatLocationDialog extends ApplicationBase {
     const command = confirmedLocationCommand(
       this.record,
       this.workflowMessageUuid,
-      crypto.randomUUID(),
+      createCommandId(),
       this.mode,
       this.draft.path,
     );

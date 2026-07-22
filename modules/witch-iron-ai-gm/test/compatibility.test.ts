@@ -13,9 +13,9 @@ test("missing Groq credentials fail before any network request", async () => {
   } finally { globalThis.fetch = previous; }
 });
 
-test("compatible 0.6.0 contracts enable the isolated AI boundary", async () => {
+test("compatible 0.7.0 contracts enable the isolated AI boundary", async () => {
   const hooks = new Map<string, (...args: any[]) => unknown>();
-  const api: any = { version: "0.6.0", combat: { workflowForMessage() {}, legalActionsForWorkflow() {} } };
+  const api: any = { version: "0.7.0", combat: { workflowForMessage() {}, legalActionsForWorkflow() {} }, anatomy: { profileForActor() {}, legalActionsForActor() {} } };
   Object.assign(globalThis, {
     Hooks: { once(name: string, callback: (...args: any[]) => unknown) { hooks.set(name, callback); }, on(name: string, callback: (...args: any[]) => unknown) { hooks.set(name, callback); } },
     game: { witchIron: { api } },
@@ -23,9 +23,10 @@ test("compatible 0.6.0 contracts enable the isolated AI boundary", async () => {
   await import(`../src/main.ts?compatible=${Date.now()}`);
   hooks.get("ready")?.();
   const boundary: any = (globalThis as any).game.witchIronAiGm;
-  assert.equal(boundary.version, "0.6.0"); assert.equal(boundary.compatible, true);
+  assert.equal(boundary.version, "0.7.0"); assert.equal(boundary.compatible, true);
   assert.equal(boundary.mutationToolsEnabled, true); assert.equal(boundary.system, api);
   assert.equal(typeof boundary.system.combat.workflowForMessage, "function");
+  assert.equal(typeof boundary.system.anatomy.profileForActor, "function");
 });
 
 test("incompatible contracts expose a clear error with mutation tools disabled", async () => {
@@ -41,6 +42,6 @@ test("incompatible contracts expose a clear error with mutation tools disabled",
     hooks.get("ready")?.();
     const boundary: any = (globalThis as any).game.witchIronAiGm;
     assert.equal(boundary.compatible, false); assert.equal(boundary.mutationToolsEnabled, false);
-    assert.match(boundary.compatibilityError, /requires API 0.6.0/); assert.equal(errors.length, 1);
+    assert.match(boundary.compatibilityError, /requires API 0.7.0/); assert.equal(errors.length, 1);
   } finally { console.error = previous; }
 });

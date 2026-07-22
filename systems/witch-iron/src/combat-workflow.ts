@@ -1,6 +1,7 @@
 import {
   COMBAT_WORKFLOW_SCHEMA_VERSION,
   EQUIPMENT_SCHEMA_VERSION,
+  INJURY_SCHEMA_VERSION,
   HIT_LOCATIONS,
   WITCH_IRON_API_VERSION,
   type ActorCheckStatId,
@@ -25,16 +26,18 @@ import {
 } from "@witch-iron/contracts";
 import {
   applyArmorWear,
-  applyCondition,
   applyWeaponWear,
   hitLocationsAdjacent,
-  normalizeConditions,
   resolveCheck,
   resolveCombatDamage,
   resolveInjury,
+  canonicalInjuryEntry,
   resolveQuarrel,
   specificInjuryLocations,
+  resolveWeaponQualities,
+  unsupportedWeaponQualityIds,
 } from "@witch-iron/rules";
+import { assertEffectRevision, contributionsFromInjury, persistReconciledEffectState, readActorEffectState, reconcileActorEffectState } from "./effect-state.ts";
 import { buildActorCombatProfile } from "./combat-profile.ts";
 import { renderCombatWorkflowCard } from "./chat/combat-card.ts";
 import { attackManeuverDefinition, responseManeuverDefinition } from "./combat-maneuvers.ts";
@@ -119,23 +122,41 @@ async function start(command: Extract<CombatCommand, { type: "combat.start" }>, 
   const initiatorActor = await requiredActor(env, command.initiatorActorUuid);
   const oppositionActor = await requiredActor(env, command.oppositionActorUuid);
   authorizeActor(initiatorActor, env.user(), "start this attack");
-  const initiator = participant(initiatorActor, "initiator", command.initiatorStatId, command.initiatorWeaponItemId);
+  const newAttackSelection = command.initiatorWeaponItemId !== undefined || command.attackManeuvers !== undefined;
+  let attackStatId = command.initiatorStatId;
+  let attackMode = requireAttackMode(command.attackMode ?? "melee");
+  let attackQualityHits = 0;
+  let attackArea = false;
+  if (newAttackSelection) {
+    if (!command.initiatorWeaponItemId) throw new Error("A new combat attack must identify its equipped Weapon action.");
+    const weapon = embedded(initiatorActor, command.initiatorWeaponItemId, "weapon"); requireEquipped(weapon);
+    requireConfiguredWeapon(weapon);
+    attackMode = requireAttackMode(weapon.system.attackMode);
+    attackStatId = weapon.system.checkStatId as ActorCheckStatId;
+    const qualities = resolveWeaponQualities(weapon.system.traitIds ?? []);
+    attackQualityHits = qualities.attackHits;
+    attackArea = qualities.area > 0;
+  }
+  const initiator = participant(initiatorActor, "initiator", attackStatId, command.initiatorWeaponItemId);
   const opposition: CombatParticipant = {
     role: "opposition", actorUuid: oppositionActor.uuid, actorName: oppositionActor.name, statId: statForActor(oppositionActor),
   };
-  const target = actorCheckTarget(initiatorActor, command.initiatorStatId);
-  const attackMode = requireAttackMode(command.attackMode ?? "melee");
-  const attackDefinition = attackManeuverDefinition(command.attackManeuver ?? "standard", attackMode);
-  const attackManeuver = attackDefinition.id;
-  const calledShot = attackManeuver === "calledShot" ? requireCalledShot(command.calledShot) : undefined;
-  if (attackManeuver !== "calledShot" && command.calledShot) throw new Error("Only a Called Shot may select a specific Hit Location.");
-  const attackHitModifier = attackDefinition.hitModifier;
-  const checkContext: CheckContext = { actorUuid: initiatorActor.uuid, statId: command.initiatorStatId, purpose: "combat-initiation",
-    tags: ["physical", "visual", attackMode], targetActorUuid: oppositionActor.uuid, ...(initiator.weaponItemId ? { weaponItemId: initiator.weaponItemId } : {}), attackMode };
+  const target = actorCheckTarget(initiatorActor, attackStatId);
+  const attackManeuvers = uniqueManeuvers(command.attackManeuvers ?? (command.attackManeuver ? [command.attackManeuver] : []));
+  const attackDefinitions = attackManeuvers.map((id) => attackManeuverDefinition(id, attackMode));
+  if (attackManeuvers.includes("charge") && (!command.initiatorWeaponItemId || attackMode !== "melee")) throw new Error("Charge requires an equipped melee Weapon attack.");
+  if (attackManeuvers.includes("calledShot") && attackArea) throw new Error("Area attacks cannot make a Called Shot.");
+  const attackManeuver: CombatAttackManeuver = attackManeuvers.includes("calledShot") ? "calledShot" : attackManeuvers.includes("charge") ? "charge" : "standard";
+  const calledShot = attackManeuvers.includes("calledShot") ? requireCalledShot(command.calledShot) : undefined;
+  if (!attackManeuvers.includes("calledShot") && command.calledShot) throw new Error("Only a Called Shot may select a specific Hit Location.");
+  const attackHitModifier = attackDefinitions.reduce((sum, definition) => sum + definition.hitModifier, 0);
+  const checkContext: CheckContext = { actorUuid: initiatorActor.uuid, statId: attackStatId, purpose: "combat-initiation",
+    tags: ["physical", "visual", attackMode], targetActorUuid: oppositionActor.uuid, ...(initiator.weaponItemId ? { weaponItemId: initiator.weaponItemId } : {}), attackMode,
+    ...(newAttackSelection ? { combatActionId: "weaponAttack" as const } : {}) };
   const checkSetup = command.checkSetup ? assembleCheck(initiatorActor, checkContext, command.checkSetup, env.user()) : undefined;
-  if (checkSetup?.selectedManeuverId !== undefined && checkSetup.selectedManeuverId !== attackManeuver) throw new Error("The assembled Check maneuver does not match the attack maneuver.");
+  if (checkSetup && !sameManeuvers(checkSetup.selectedManeuverIds, newAttackSelection ? attackManeuvers : attackManeuvers.length ? attackManeuvers : [])) throw new Error("The assembled Check maneuvers do not match the attack maneuvers.");
   const initiatorCheck = { ...resolveCheck({ ...command.rollRequest, target: checkSetup?.finalTarget ?? target,
-    hitModifier: (command.rollRequest?.hitModifier ?? 0) + (checkSetup?.hitsDelta ?? attackHitModifier) }, env.random), ...(checkSetup ? { setup: checkSetup } : {}) };
+    hitModifier: (command.rollRequest?.hitModifier ?? 0) + (checkSetup?.hitsDelta ?? attackHitModifier + attackQualityHits) }, env.random), ...(checkSetup ? { setup: checkSetup } : {}) };
   const now = iso(env.now());
   const record: CombatWorkflowRecord = {
     schemaVersion: COMBAT_WORKFLOW_SCHEMA_VERSION,
@@ -147,7 +168,7 @@ async function start(command: Extract<CombatCommand, { type: "combat.start" }>, 
     updatedAt: now,
     initiator,
     opposition,
-    attack: { mode: attackMode, maneuver: attackManeuver, hitModifier: attackHitModifier, ...(calledShot ? { calledShot } : {}) },
+    attack: { mode: attackMode, maneuver: attackManeuver, maneuvers: attackManeuvers, hitModifier: attackHitModifier + attackQualityHits, ...(calledShot ? { calledShot } : {}), ...(attackArea ? { area: true } : {}) },
     initiatorCheck,
     ...(checkSetup ? { checkSetups: { initiator: checkSetup } } : {}),
   };
@@ -184,18 +205,45 @@ async function transition(command: Exclude<CombatCommand, { type: "combat.start"
       requireStatus(record, "awaitingResponse");
       const actor = await requiredActor(env, record.opposition.actorUuid);
       authorizeActor(actor, env.user(), "respond to this attack");
-      record.opposition = participant(actor, "opposition", command.oppositionStatId, command.oppositionWeaponItemId);
-      const target = actorCheckTarget(actor, command.oppositionStatId);
-      const responseDefinition = responseManeuverDefinition(command.responseManeuver ?? (record.attack?.mode === "ranged" ? "lightFoot" : "melee"), record.attack?.mode ?? "melee");
-      const responseManeuver = responseDefinition.id;
-      const responseHitModifier = responseDefinition.hitModifier;
-      const responseContext: CheckContext = { actorUuid: actor.uuid, statId: command.oppositionStatId, purpose: "combat-response",
+      const newResponseSelection = command.oppositionWeaponItemId !== undefined || command.responseManeuvers !== undefined;
+      let responseStatId = command.oppositionStatId;
+      let baseResponse: CombatResponseManeuver = command.responseManeuver === "lightFoot" ? "dodge" : command.responseManeuver ?? (record.attack?.mode === "ranged" ? "dodge" : "melee");
+      let responseQualityHits = 0;
+      if (newResponseSelection) {
+        if (command.oppositionWeaponItemId) {
+          const weapon = embedded(actor, command.oppositionWeaponItemId, "weapon"); requireEquipped(weapon);
+          requireConfiguredWeapon(weapon);
+          const qualities = resolveWeaponQualities(weapon.system.traitIds ?? []);
+          if (weapon.system.attackMode !== "melee") throw new Error("Only a melee Weapon can make a Weapon Response.");
+          if (record.attack?.mode === "ranged" && qualities.shieldArmor < 1) throw new Error("Only a Shield Weapon can respond to a ranged attack.");
+          responseStatId = weapon.system.checkStatId as ActorCheckStatId;
+          responseQualityHits = qualities.defenseHits;
+          baseResponse = "melee";
+        } else {
+          responseStatId = actor.system.stats?.score === undefined ? "quickness" : "score";
+          baseResponse = "dodge";
+        }
+      }
+      if (baseResponse === "melee" && !command.oppositionWeaponItemId) throw new Error("A Weapon Response must identify its equipped Weapon action.");
+      record.opposition = participant(actor, "opposition", responseStatId, command.oppositionWeaponItemId, false);
+      const target = actorCheckTarget(actor, responseStatId);
+      const responseManeuvers = uniqueManeuvers(command.responseManeuvers ?? []);
+      const responseDefinitions = [responseManeuverDefinition(baseResponse, record.attack?.mode ?? "melee"), ...responseManeuvers.map((id) => responseManeuverDefinition(id, record.attack?.mode ?? "melee"))];
+      if (baseResponse === "melee" && record.attack?.mode === "ranged" && !record.opposition.weaponItemId) throw new Error("A ranged attack requires Dodge or an equipped Shield Weapon response.");
+      const actionId = baseResponse === "melee" ? "weaponResponse" : "dodge";
+      for (const definition of responseDefinitions) if (!definition.actionIds.includes(actionId)) throw new Error(`${definition.id} is not applicable to this response action.`);
+      if (responseManeuvers.includes("brace") && !braceReady(actor)) throw new Error("Brace requires a readied defensive stance.");
+      const consequential = responseDefinitions.find((definition) => definition.id === "giveGround") ?? responseDefinitions.find((definition) => definition.id === "brace") ?? responseDefinitions[0]!;
+      const responseManeuver = consequential.id;
+      const responseHitModifier = responseDefinitions.reduce((sum, definition) => sum + definition.hitModifier, 0);
+      const responseContext: CheckContext = { actorUuid: actor.uuid, statId: responseStatId, purpose: "combat-response",
         tags: ["physical", "visual", "combat-response", record.attack?.mode ?? "melee"], targetActorUuid: record.initiator.actorUuid,
-        workflowMessageUuid: command.workflowMessageUuid, ...(record.opposition.weaponItemId ? { weaponItemId: record.opposition.weaponItemId } : {}), attackMode: record.attack?.mode ?? "melee" };
+        workflowMessageUuid: command.workflowMessageUuid, ...(record.opposition.weaponItemId ? { weaponItemId: record.opposition.weaponItemId } : {}), attackMode: record.attack?.mode ?? "melee",
+        ...(newResponseSelection ? { combatActionId: actionId } : {}) };
       const responseSetup = command.checkSetup ? assembleCheck(actor, responseContext, command.checkSetup, env.user()) : undefined;
-      if (responseSetup?.selectedManeuverId !== undefined && responseSetup.selectedManeuverId !== responseManeuver) throw new Error("The assembled Check maneuver does not match the response maneuver.");
+      if (responseSetup && !sameManeuvers(responseSetup.selectedManeuverIds, newResponseSelection ? responseManeuvers : [baseResponse])) throw new Error("The assembled Check maneuvers do not match the response maneuvers.");
       const oppositionCheck = { ...resolveCheck({ ...command.rollRequest, target: responseSetup?.finalTarget ?? target,
-        hitModifier: (command.rollRequest?.hitModifier ?? 0) + (responseSetup?.hitsDelta ?? responseHitModifier) }, env.random), ...(responseSetup ? { setup: responseSetup } : {}) };
+        hitModifier: (command.rollRequest?.hitModifier ?? 0) + (responseSetup?.hitsDelta ?? responseHitModifier + responseQualityHits) }, env.random), ...(responseSetup ? { setup: responseSetup } : {}) };
       const quarrel = resolveQuarrel({
         initiator: checkAsRequest(record.initiatorCheck),
         opposition: checkAsRequest(oppositionCheck),
@@ -204,9 +252,10 @@ async function transition(command: Exclude<CombatCommand, { type: "combat.start"
       if (responseSetup) record.checkSetups = { ...(record.checkSetups ?? {}), opposition: responseSetup };
       record.response = {
         maneuver: responseManeuver,
-        hitModifier: responseHitModifier,
-        canCounterInjure: responseDefinition.canCounterInjure,
-        ...(responseDefinition.movementInstruction ? { movementInstruction: responseDefinition.movementInstruction } : {}),
+        maneuvers: [baseResponse, ...responseManeuvers],
+        hitModifier: responseHitModifier + responseQualityHits,
+        canCounterInjure: responseDefinitions.every((definition) => definition.canCounterInjure),
+        ...(consequential.movementInstruction ? { movementInstruction: consequential.movementInstruction } : {}),
       };
       record.quarrel = { ...quarrel, initiator: record.initiatorCheck, opposition: oppositionCheck };
       applyQuarrelState(record);
@@ -341,6 +390,8 @@ async function transition(command: Exclude<CombatCommand, { type: "combat.start"
         if (selected) {
           const item = embedded(actor, selected, "weapon");
           requireEquipped(item);
+          requireConfiguredWeapon(item);
+          if (command.weaponWear > 0 && !resolveWeaponQualities(item.system.traitIds ?? []).battleWearAllowed) throw new Error(`${item.name} cannot be damaged for Battle Wear.`);
           const remaining = Math.max(0, Number(item.system.baseDamage) - Number(item.system.wear));
           if (command.weaponWear > remaining) throw new Error("Weapon Battle Wear exceeds remaining durability.");
         }
@@ -416,10 +467,13 @@ async function resolveWorkflow(
   const allocations = record.battleWear?.defender?.armorWearAllocations ?? [];
   validateArmorAllocations(defender, finalLocation, allocations);
   if (weapon) {
+    requireConfiguredWeapon(weapon);
+    if (weaponWear > 0 && !resolveWeaponQualities(weapon.system.traitIds ?? []).battleWearAllowed) throw new Error(`${weapon.name} cannot be damaged for Battle Wear.`);
     const remaining = Number(weapon.system.baseDamage) - Number(weapon.system.wear);
     if (weaponWear > remaining) throw new Error("Weapon Battle Wear exceeds remaining durability.");
   } else if (weaponWear !== 0) throw new Error("Unarmed attacks cannot spend Weapon Battle Wear.");
-  const rolls = command.armorWearRolls ?? allocations.flatMap((allocation) =>
+  const priorReceipt = record.resolutionReceipt?.commandId === command.commandId ? record.resolutionReceipt : undefined;
+  const rolls = priorReceipt?.armorWearRolls ?? command.armorWearRolls ?? allocations.flatMap((allocation) =>
     Array.from({ length: allocation.amount }, () => Math.floor(env.random() * 6) + 1));
   const totalArmorWear = allocations.reduce((sum, value) => sum + value.amount, 0);
   if (rolls.length !== totalArmorWear) throw new Error("Armor roll count must equal committed Armor Battle Wear.");
@@ -427,10 +481,18 @@ async function resolveWorkflow(
   const weaponEffectiveDamage = weapon
     ? attackerProfile.selectedWeapon?.effectiveDamage ?? 0
     : attackerProfile.legacyWeaponDamageFallback;
+  const attackerQualities = weapon ? resolveWeaponQualities(weapon.system.traitIds ?? []) : resolveWeaponQualities([]);
+  const weaponQualityDamage = attackerQualities.damageBonus;
   const actorBaseSoak = defenderProfile.baseSoakByLocation[finalLocation];
-  const armorEffectiveSoak = defenderProfile.armorValueByLocation[finalLocation];
+  const baseArmorEffectiveSoak = defenderProfile.armorValueByLocation[finalLocation];
+  const defenderParticipant = participantFor(record, defenderRole);
+  const defendingWeapon = defenderRole === "opposition" && defenderParticipant.weaponItemId
+    ? embedded(defender, defenderParticipant.weaponItemId, "weapon") : undefined;
+  const defenderQualities = defendingWeapon ? resolveWeaponQualities(defendingWeapon.system.traitIds ?? []) : resolveWeaponQualities([]);
+  const shieldArmor = defenderRole === "opposition" && record.response?.maneuvers?.includes("melee") ? defenderQualities.shieldArmor : 0;
+  const armorEffectiveSoak = Math.max(0, baseArmorEffectiveSoak - attackerQualities.rend) * (attackerQualities.superficial ? 2 : 1) + shieldArmor;
   const damage = resolveCombatDamage({
-    attackerDamage: attackerProfile.baseDamage + weaponEffectiveDamage,
+    attackerDamage: attackerProfile.baseDamage + weaponEffectiveDamage + weaponQualityDamage,
     defenderSoak: actorBaseSoak + armorEffectiveSoak,
     netHits: record.availableHits ?? 0,
     initialLocation: record.location.initial!,
@@ -440,18 +502,24 @@ async function resolveWorkflow(
     armorRolls: rolls,
   }, env.random);
   const forcedInjuryRoll = attackerRole === "initiator" ? record.attack?.calledShot?.specificLocationRoll : undefined;
-  const injury = damage.finalDamage > 0
-    ? resolveInjury(finalLocation, damage.finalDamage, forcedInjuryRoll === undefined ? command.injuryRollRequest : { specificLocationRoll: forcedInjuryRoll }, env.random)
+  const specificLocationRoll = damage.finalDamage > 0 ? forcedInjuryRoll ?? priorReceipt?.specificLocationRoll ?? command.injuryRollRequest?.specificLocationRoll ?? Math.floor(env.random() * 10) + 1 : undefined;
+  const quantityRolls = damage.finalDamage > 0 && specificLocationRoll !== undefined
+    ? priorReceipt?.quantityRolls ?? canonicalInjuryEntry(finalLocation, specificLocationRoll, damage.finalDamage).effects.filter((effect) => effect.type === "quantityLoss").map((effect) => Math.floor(env.random() * (effect.formula === "1d4" ? 4 : 10)) + 1)
+    : [];
+  const injury = damage.finalDamage > 0 && specificLocationRoll !== undefined
+    ? resolveInjury(finalLocation, damage.finalDamage, { specificLocationRoll, quantityRolls }, env.random)
     : undefined;
-  const nextConditions = injury
-    ? injury.appliedConditions.reduce((conditions, condition) => applyCondition(conditions, condition), normalizeConditions(defender.system.conditions ?? []))
-    : normalizeConditions(defender.system.conditions ?? []);
-
+  if (!priorReceipt) {
+    record.resolutionReceipt = { commandId: command.commandId, armorWearRolls: [...rolls], ...(specificLocationRoll === undefined ? {} : { specificLocationRoll }), quantityRolls: [...quantityRolls] };
+    await persistMessage(message, record);
+  }
   const armorItems = allocations.map((allocation) => embedded(defender, allocation.armorItemId, "armor"));
+  const effectStateBefore = readActorEffectState(defender);
   const snapshots = {
     weaponWear: weapon ? Number(weapon.system.wear) : undefined,
     armorWear: armorItems.map((item) => ({ item, wear: Number(item.system.wearByLocation[finalLocation]) })),
     conditions: structuredClone(defender.system.conditions ?? []),
+    effects: structuredClone(defender.system.effects),
     injuryItemId: undefined as string | undefined,
     injuryItemUuid: undefined as string | undefined,
   };
@@ -465,11 +533,14 @@ async function resolveWorkflow(
     }
     let created: FoundryItemDocument | undefined;
     if (injury) {
-      [created] = await defender.createEmbeddedDocuments("Item", [{ name: injury.name, type: "injury", system: injuryData(injury) }]);
+      const createdInjuryData = injuryData(injury);
+      [created] = await defender.createEmbeddedDocuments("Item", [{ name: injury.name, type: "injury", system: createdInjuryData }]);
       if (!created) throw new Error("Foundry did not create the resolved Injury Item.");
       snapshots.injuryItemId = created.id;
       snapshots.injuryItemUuid = created.uuid;
-      await defender.update({ "system.conditions": nextConditions });
+      assertEffectRevision(readActorEffectState(defender), effectStateBefore.revision);
+      const reconciled = reconcileActorEffectState(defender, effectStateBefore, true, { additionalContributions: contributionsFromInjury(created.uuid, createdInjuryData) });
+      await persistReconciledEffectState(defender, reconciled);
     }
     const armorRemainingDurability = allocations.map((allocation, index) => {
       const item = armorItems[index]!;
@@ -482,8 +553,8 @@ async function resolveWorkflow(
       attackerActorUuid: attacker.uuid, defenderActorUuid: defender.uuid,
       initialLocation: record.location.initial!, locationPath: [...record.location.path], finalLocation,
       hitsSpent: record.location.hitsSpent ?? 0, hitsRemaining: damage.remainingHits,
-      actorBaseDamage: attackerProfile.baseDamage, weaponEffectiveDamage, weaponWearSpent: weaponWear,
-      attackerDamage: attackerProfile.baseDamage + weaponEffectiveDamage + weaponWear,
+      actorBaseDamage: attackerProfile.baseDamage, weaponEffectiveDamage, weaponQualityDamage, weaponRend: attackerQualities.rend, weaponShieldArmor: shieldArmor, weaponWearSpent: weaponWear,
+      attackerDamage: attackerProfile.baseDamage + weaponEffectiveDamage + weaponQualityDamage + weaponWear,
       actorBaseSoak, armorEffectiveSoak,
       armorAtFinalLocation: defenderProfile.armor
         .filter((item) => item.equipped && item.coveredLocations.includes(finalLocation))
@@ -491,7 +562,7 @@ async function resolveWorkflow(
       armorWearAllocations: allocations.map((value) => ({ ...value })), armorWearRolls: [...rolls],
       armorWearSoak: damage.armorWearSoak,
       defenderSoak: actorBaseSoak + armorEffectiveSoak + damage.armorWearSoak,
-      rawDamage: attackerProfile.baseDamage + weaponEffectiveDamage + weaponWear + damage.remainingHits - actorBaseSoak - armorEffectiveSoak - damage.armorWearSoak,
+      rawDamage: attackerProfile.baseDamage + weaponEffectiveDamage + weaponQualityDamage + weaponWear + damage.remainingHits - actorBaseSoak - armorEffectiveSoak - damage.armorWearSoak,
       finalDamage: damage.finalDamage, severity: damage.severity,
       ...(injury ? { injury, injuryItemUuid: snapshots.injuryItemUuid! } : {}),
       appliedConditions: injury ? injury.appliedConditions.map((value) => ({ ...value })) : [],
@@ -504,8 +575,8 @@ async function resolveWorkflow(
     return success(command.type, snapshot(resolution), createdEvent);
   } catch (error) {
     const failures: string[] = [];
-    if (snapshots.injuryItemId) try { await defender.deleteEmbeddedDocuments?.("Item", [snapshots.injuryItemId]); } catch (value) { failures.push(messageFor(value)); }
-    try { await defender.update({ "system.conditions": snapshots.conditions }); } catch (value) { failures.push(messageFor(value)); }
+    if (snapshots.injuryItemId) try { await defender.deleteEmbeddedDocuments?.("Item", [snapshots.injuryItemId], { witchIronEffectCommand: true }); } catch (value) { failures.push(messageFor(value)); }
+    try { await defender.update({ "system.conditions": snapshots.conditions, "system.effects": snapshots.effects }); } catch (value) { failures.push(messageFor(value)); }
     for (const snapshotValue of [...snapshots.armorWear].reverse()) try {
       await snapshotValue.item.update({ [`system.wearByLocation.${finalLocation}`]: snapshotValue.wear });
     } catch (value) { failures.push(messageFor(value)); }
@@ -524,8 +595,9 @@ async function resolveWorkflow(
   }
 }
 
-function participant(actor: FoundryActorDocument, role: CombatParticipantRole, statId: ActorCheckStatId, weaponId?: string): CombatParticipant {
+function participant(actor: FoundryActorDocument, role: CombatParticipantRole, statId: ActorCheckStatId, weaponId?: string, allowAutomaticWeapon = true): CombatParticipant {
   actorCheckTarget(actor, statId);
+  if (!weaponId && !allowAutomaticWeapon) return { role, actorUuid: actor.uuid, actorName: actor.name, statId };
   const profile = buildActorCombatProfile(actor, weaponId);
   if (profile.ambiguousWeaponItemIds.length > 0) {
     throw new Error(`Multiple equipped Weapons are ambiguous on ${actor.name}; select one explicitly.`);
@@ -533,7 +605,7 @@ function participant(actor: FoundryActorDocument, role: CombatParticipantRole, s
   const selected = profile.selectedWeapon;
   return {
     role, actorUuid: actor.uuid, actorName: actor.name, statId,
-    ...(selected ? { weaponItemId: selected.itemId, weaponItemUuid: selected.itemUuid, weaponName: selected.name } : {}),
+    ...(selected ? { weaponItemId: selected.itemId, weaponItemUuid: selected.itemUuid, weaponName: selected.name, weaponTraitIds: [...selected.traitIds] } : {}),
   };
 }
 
@@ -587,8 +659,9 @@ function applyQuarrelState(record: CombatWorkflowRecord): void {
     record.actingAttacker = "initiator"; record.actingDefender = "opposition";
     record.availableHits = record.quarrel.netHits;
     const calledShot = record.attack?.calledShot;
-    if (calledShot) {
-      record.location = { initial: calledShot.generalLocation, path: [calledShot.generalLocation], final: calledShot.generalLocation, hitsSpent: 0, hitsRemaining: record.quarrel.netHits };
+    const forcedLocation = calledShot?.generalLocation ?? (record.attack?.area ? "torso" : undefined);
+    if (forcedLocation) {
+      record.location = { initial: forcedLocation, path: [forcedLocation], final: forcedLocation, hitsSpent: 0, hitsRemaining: record.quarrel.netHits };
       record.status = "awaitingBattleWear";
     } else record.status = "awaitingLocation";
   }
@@ -599,13 +672,25 @@ function requireAttackMode(value: string): CombatAttackMode {
   return value;
 }
 
+function uniqueManeuvers<T extends string>(values: readonly T[]): T[] {
+  const unique = [...new Set(values)];
+  if (unique.length !== values.length) throw new Error("A maneuver may only be selected once.");
+  return unique;
+}
+
+function sameManeuvers(left: readonly string[], right: readonly string[]): boolean {
+  return left.length === right.length && left.every((value) => right.includes(value));
+}
+
 function requireCalledShot(value: Extract<WitchIronCommand, { type: "combat.start" }>["calledShot"]): NonNullable<CombatWorkflowRecord["attack"]>["calledShot"] {
   if (!value) throw new Error("Choose the exact location for a Called Shot.");
   const generalLocation = requireLocation(value.generalLocation);
   if (!Number.isInteger(value.specificLocationRoll) || value.specificLocationRoll < 1 || value.specificLocationRoll > 10) {
     throw new Error("A Called Shot specific location must use a roll index from 1 through 10.");
   }
+  const target = canonicalInjuryEntry(generalLocation, value.specificLocationRoll, 1);
   return {
+    targetId: target.targetId,
     generalLocation,
     specificLocationRoll: value.specificLocationRoll,
     specificLocationLabel: specificInjuryLocations(generalLocation)[value.specificLocationRoll - 1]!,
@@ -627,13 +712,14 @@ function validateArmorAllocations(actor: FoundryActorDocument, location: HitLoca
 }
 
 function injuryData(injury: NonNullable<CombatResolutionRecord["injury"]>): InjuryData {
-  return { schemaVersion: EQUIPMENT_SCHEMA_VERSION, generalLocation: injury.generalLocation, specificLocationId: injury.specificLocationId,
+  return { schemaVersion: INJURY_SCHEMA_VERSION, canonicalEntryId: injury.canonicalEntryId ?? null, targetId: injury.targetId ?? null, generalLocation: injury.generalLocation, specificLocationId: injury.specificLocationId,
     specificLocationLabel: injury.specificLocationLabel, damage: injury.damage, severity: injury.severity,
     description: injury.description, effect: injury.effect, appliedConditions: injury.appliedConditions.map((value) => ({ ...value })),
     treatmentType: injury.treatmentType, treatmentDifficulty: injury.treatmentDifficulty,
     treatmentProcedure: injury.treatmentProcedure ?? "", failedTreatment: injury.failedTreatment ?? "",
     afterCare: injury.afterCare ?? "", afterCareDifficulty: injury.afterCareDifficulty ?? 0,
-    failedAfterCare: injury.failedAfterCare ?? "", stabilized: false, treated: false };
+    failedAfterCare: injury.failedAfterCare ?? "", stabilized: false, treated: false,
+    resolvedEffects: structuredClone(injury.resolvedEffects ?? []), treatment: structuredClone(injury.treatment ?? { requirement: "none" }) };
 }
 
 async function persistMessage(message: CombatMessageDocument, record: CombatWorkflowRecord): Promise<void> {
@@ -679,6 +765,16 @@ function embedded(actor: FoundryActorDocument, itemId: string, type: "weapon" | 
   if (item.type !== type) throw new Error(`Item ${itemId} must be ${type}; received ${item.type}.`); return item;
 }
 function requireEquipped(item: FoundryItemDocument): void { if (item.system.equipped !== true) throw new Error(`${item.name} is not equipped.`); }
+function requireConfiguredWeapon(item: FoundryItemDocument): void {
+  if (item.system.configurationStatus !== "configured") throw new Error(`${item.name} needs its Attack Type and Attack Check configured before combat.`);
+  requireAttackMode(item.system.attackMode);
+  if (typeof item.system.checkStatId !== "string") throw new Error(`${item.name} has no governing Check.`);
+  const unsupported = unsupportedWeaponQualityIds(item.system.traitIds ?? []);
+  if (unsupported.length) throw new Error(`${item.name} has unsupported Weapon qualities that cannot be ignored: ${unsupported.join(", ")}.`);
+}
+function braceReady(actor: FoundryActorDocument): boolean {
+  return (actor as unknown as { flags?: { witchIron?: { braceReady?: boolean } } }).flags?.witchIron?.braceReady === true;
+}
 function requireLocation(value: HitLocation): HitLocation { if (!(HIT_LOCATIONS as readonly string[]).includes(value)) throw new Error(`Unknown Hit Location: ${value}`); return value; }
 function terminal(status: CombatWorkflowRecord["status"]) { return status === "resolved" || status === "cancelled"; }
 function bump(record: CombatWorkflowRecord, env: CombatWorkflowEnvironment): void { record.revision += 1; record.updatedAt = iso(env.now()); delete record.error; }

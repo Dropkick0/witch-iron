@@ -5,6 +5,8 @@ import { registerItemSheets } from "./sheets/item-sheets.ts";
 import { registerSystemSocket } from "./socket.ts";
 import { registerCombatCardActions } from "./chat/combat-actions.ts";
 import { registerCombatHud, scheduleCombatHudRefresh } from "./hud/combat-hud.ts";
+import { registerMigrations } from "./migrations.ts";
+import { registerEffectStateGuards } from "./effect-state.ts";
 
 Hooks.once("init", () => {
   game.settings.register("witch-iron", "encumbranceMultiplier", {
@@ -38,6 +40,8 @@ Hooks.once("init", () => {
   registerSystemSocket();
   registerCombatCardActions();
   registerCombatHud();
+  registerMigrations();
+  registerEffectStateGuards();
   const api = createSystemApi();
 
   game.witchIron = Object.freeze({ api });

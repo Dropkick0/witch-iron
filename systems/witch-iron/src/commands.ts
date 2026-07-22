@@ -1,29 +1,47 @@
 import {
   EQUIPMENT_SCHEMA_VERSION,
+  INJURY_SCHEMA_VERSION,
+  WITCH_IRON_API_VERSION,
   HIT_LOCATIONS,
   type ActorCheckStatId,
   type ArmorData,
   type CommandResult,
   type HitLocation,
   type InjuryData,
+  type ResolvedInjury,
   type WeaponData,
   type WitchIronCommand,
   type WitchIronEvent,
 } from "@witch-iron/contracts";
 import {
   applyArmorWear,
-  applyCondition,
   applyWeaponWear,
   normalizeConditions,
-  reduceCondition,
   resolveCheck,
   resolveQuarrel,
+  resolveInjury,
+  CANONICAL_INJURY_REGISTRY,
+  HUMANOID_ANATOMY_PROFILE,
+  resolveAnatomySelector,
   setArmorWear,
   setWeaponWear,
 } from "@witch-iron/rules";
+import { createCommandId, createDocumentId } from "./ids.ts";
 import { postCheckCard, postQuarrelCard } from "./chat/cards.ts";
 import { executeCombatCommand, type CombatMessageDocument, type CombatUser } from "./combat-workflow.ts";
 import { assembleCheck } from "./check-builder.ts";
+import {
+  assertEffectRevision,
+  completeReceipt,
+  contributionsFromInjury,
+  findReceipt,
+  manualConditionAdjustment,
+  manualConditionContribution,
+  persistReconciledEffectState,
+  readActorEffectState,
+  reconcileActorEffectState,
+  withPreparedReceipt,
+} from "./effect-state.ts";
 
 export interface CommandEnvironment {
   resolveActor(uuid: string): Promise<FoundryActorDocument | null>;
@@ -31,6 +49,7 @@ export interface CommandEnvironment {
   postQuarrel: typeof postQuarrelCard;
   emit(createdEvent: WitchIronEvent): void;
   createId(): string;
+  createDocumentId(): string;
   now(): number;
   user?(): CombatUser;
   resolveMessage?(uuid: string): Promise<CombatMessageDocument | null>;
@@ -49,7 +68,8 @@ export function createCommandExecutor(
     postCheck: postCheckCard,
     postQuarrel: postQuarrelCard,
     emit: (createdEvent) => Hooks.callAll("witchIron.event", createdEvent),
-    createId: () => crypto.randomUUID(),
+    createId: createCommandId,
+    createDocumentId,
     now: () => Date.now(),
     user: () => ({ id: game.user.id, isGM: game.user.isGM }),
     resolveMessage: async (uuid) => {
@@ -109,29 +129,49 @@ export function createCommandExecutor(
         }
         case "condition.apply": {
           const actor = await getActor(environment, command.actorUuid, true);
-          const conditions = applyCondition(actor.system.conditions ?? [], command.condition);
-          await actor.update({ "system.conditions": conditions });
-          return success(command.type, conditions, event(environment, "condition.applied", {
+          if (!command.commandId || command.expectedEffectRevision === undefined) throw new Error("Condition application requires command ID and expected effect revision.");
+          let state = readActorEffectState(actor);
+          const prior = findReceipt(state, command.commandId);
+          if (prior?.state === "applied" && prior.result) return { ok: true, commandType: command.type, data: structuredClone(prior.result), events: [] };
+          assertEffectRevision(state, command.expectedEffectRevision);
+          state = withPreparedReceipt(state, command.commandId, command.type, [], environment.now());
+          state.manualContributions.push(manualConditionContribution(`manual:${command.commandId}`, command.condition, "manual", environment.now()));
+          const reconciled = reconcileActorEffectState(actor, state);
+          const resultData = { actorUuid: actor.uuid, conditions: reconciled.conditions, effectRevision: reconciled.state.revision };
+          reconciled.state = completeReceipt(reconciled.state, command.commandId, resultData);
+          await persistReconciledEffectState(actor, reconciled);
+          return success(command.type, reconciled.conditions, event(environment, "condition.applied", {
             actorUuid: actor.uuid,
             condition: command.condition,
-            conditions,
+            conditions: reconciled.conditions,
+            effectRevision: reconciled.state.revision,
+            commandId: command.commandId,
           }));
         }
         case "condition.reduce": {
           const actor = await getActor(environment, command.actorUuid, true);
-          const conditions = reduceCondition(
-            actor.system.conditions ?? [],
-            command.conditionId,
-            command.amount,
-            command.location,
-          );
-          await actor.update({ "system.conditions": conditions });
-          return success(command.type, conditions, event(environment, "condition.reduced", {
+          if (!command.commandId || command.expectedEffectRevision === undefined) throw new Error("Condition reduction requires command ID and expected effect revision.");
+          assertNonNegativeInteger(command.amount, "Condition reduction");
+          let state = readActorEffectState(actor);
+          const prior = findReceipt(state, command.commandId);
+          if (prior?.state === "applied" && prior.result) return { ok: true, commandType: command.type, data: structuredClone(prior.result), events: [] };
+          assertEffectRevision(state, command.expectedEffectRevision);
+          const existing = (actor.system.conditions ?? []).find((value) => value.id === command.conditionId && (value.location ?? undefined) === command.location);
+          const reduction = Math.min(existing?.rating ?? 0, command.amount);
+          state = withPreparedReceipt(state, command.commandId, command.type, [], environment.now());
+          if (reduction > 0) state.manualContributions.push(manualConditionAdjustment(`manual:${command.commandId}`, { id: command.conditionId, ...(command.location ? { location: command.location } : {}) }, -reduction, environment.now()));
+          const reconciled = reconcileActorEffectState(actor, state);
+          const resultData = { actorUuid: actor.uuid, conditions: reconciled.conditions, effectRevision: reconciled.state.revision };
+          reconciled.state = completeReceipt(reconciled.state, command.commandId, resultData);
+          await persistReconciledEffectState(actor, reconciled);
+          return success(command.type, reconciled.conditions, event(environment, "condition.reduced", {
             actorUuid: actor.uuid,
             conditionId: command.conditionId,
             amount: command.amount,
             ...(command.location === undefined ? {} : { location: command.location }),
-            conditions,
+            conditions: reconciled.conditions,
+            effectRevision: reconciled.state.revision,
+            commandId: command.commandId,
           }));
         }
         case "equipment.setEquipped": {
@@ -178,8 +218,37 @@ export function createCommandExecutor(
         }
         case "injury.create": {
           const actor = await getActor(environment, command.actorUuid, true);
+          if (command.canonicalEntryId) {
+            requireGm(environment, "create a canonical Injury");
+            if (!command.commandId || command.expectedEffectRevision === undefined || command.damage === undefined) throw new Error("Canonical Injury creation requires command ID, expected effect revision, and Damage.");
+            let state = readActorEffectState(actor);
+            const prior = findReceipt(state, command.commandId);
+            if (prior?.state === "applied" && prior.result) return { ok: true, commandType: command.type, data: structuredClone(prior.result), events: [] };
+            assertEffectRevision(state, command.expectedEffectRevision);
+            const entry = CANONICAL_INJURY_REGISTRY.find((value) => value.id === command.canonicalEntryId);
+            if (!entry || entry.damageRank !== Math.min(10, Math.max(1, Math.floor(command.damage)))) throw new Error("Canonical Injury ID does not match the supplied Damage rank.");
+            const priorRolls = prior?.rolls ?? [];
+            const resolved = resolveInjury(entry.generalLocation, command.damage, { specificLocationRoll: entry.unitsRange[0]!, ...(priorRolls.length ? { quantityRolls: priorRolls } : {}) }, environment.random);
+            const rolls = resolved.resolvedEffects?.flatMap((value) => value.roll ? [value.roll.result] : []) ?? [];
+            const itemId = prior?.documentId ?? environment.createDocumentId();
+            if (!prior) {
+              state = withPreparedReceipt(state, command.commandId, command.type, rolls, environment.now(), itemId);
+              await actor.update({ "system.effects": structuredClone(state) });
+            }
+            const injury = injuryDataFromResolved(resolved);
+            const existingItem = actor.items.get(itemId);
+            const [newlyCreated] = existingItem ? [] : await actor.createEmbeddedDocuments("Item", [{ _id: itemId, name: resolved.name, type: "injury", system: injury }], { keepId: true });
+            const created = existingItem ?? newlyCreated;
+            if (!created) throw new Error("Foundry did not create the Injury Item.");
+            const resultData = { actorUuid: actor.uuid, itemId: created.id, itemUuid: created.uuid, injury };
+            const reconciled = reconcileActorEffectState(actor, state, true, { additionalContributions: contributionsFromInjury(created.uuid, injury) });
+            reconciled.state = completeReceipt(reconciled.state, command.commandId, resultData);
+            await persistReconciledEffectState(actor, reconciled);
+            return success(command.type, resultData, event(environment, "injury.created", { ...resultData, priorEffectRevision: command.expectedEffectRevision, effectRevision: reconciled.state.revision, commandId: command.commandId }));
+          }
+          if (!command.injury) throw new Error("Legacy Injury creation requires Injury data.");
           const injury = validatedInjury(command.injury);
-          if (!command.name.trim()) throw new Error("Injury name is required.");
+          if (!command.name?.trim()) throw new Error("Injury name is required.");
           const [created] = await actor.createEmbeddedDocuments("Item", [{
             name: command.name.trim(),
             type: "injury",
@@ -188,6 +257,75 @@ export function createCommandExecutor(
           if (!created) throw new Error("Foundry did not create the Injury Item.");
           const data = { actorUuid: actor.uuid, itemId: created.id, itemUuid: created.uuid, injury };
           return success(command.type, data, event(environment, "injury.created", data));
+        }
+        case "injury.remove": {
+          requireGm(environment, "remove an Injury");
+          const actor = await getActor(environment, command.actorUuid, true);
+          if (!command.reason.trim()) throw new Error("Injury removal requires an audit reason.");
+          let state = readActorEffectState(actor);
+          const prior = findReceipt(state, command.commandId);
+          if (prior?.state === "applied" && prior.result) return { ok: true, commandType: command.type, data: structuredClone(prior.result), events: [] };
+          assertEffectRevision(state, command.expectedEffectRevision);
+          const item = getEmbeddedItem(actor, command.injuryItemId, ["injury"]);
+          const injury = item.system as InjuryData;
+          const sourceContributions = contributionsFromInjury(item.uuid, injury);
+          const preserved = command.disposition === "preservePermanentEffects" ? sourceContributions.filter((value) => {
+            const definition = value.effect.definition;
+            return value.lifecycle === "preservedPermanent" || ((definition.type === "anatomy" || definition.type === "quantityLoss") && definition.permanence === "permanent");
+          }).map((value) => ({ ...structuredClone(value), id: `preserved:${command.commandId}:${value.effectIndex}`, sourceUuid: `ActorEffect.${actor.uuid}`, sourceType: "manual" as const, lifecycle: "preservedPermanent" as const, reason: command.reason.trim() })) : [];
+          state = withPreparedReceipt(state, command.commandId, command.type, [], environment.now());
+          state.manualContributions.push(...preserved);
+          await actor.update({ "system.effects": structuredClone(state) });
+          if (!actor.deleteEmbeddedDocuments) throw new Error("Actor does not support embedded Injury deletion.");
+          await actor.deleteEmbeddedDocuments("Item", [item.id], { witchIronEffectCommand: true });
+          const resultData = { actorUuid: actor.uuid, injuryItemId: item.id, disposition: command.disposition, preservedContributionIds: preserved.map((value) => value.id) };
+          const reconciled = reconcileActorEffectState(actor, state, true, { excludedSourceUuids: [item.uuid] });
+          reconciled.state = completeReceipt(reconciled.state, command.commandId, resultData);
+          await persistReconciledEffectState(actor, reconciled);
+          return success(command.type, resultData, event(environment, "injury.removed", { ...resultData, reason: command.reason.trim(), priorEffectRevision: command.expectedEffectRevision, effectRevision: reconciled.state.revision, commandId: command.commandId }));
+        }
+        case "anatomy.correct": {
+          requireGm(environment, "correct anatomy");
+          const actor = await getActor(environment, command.actorUuid, true);
+          if (!command.reason.trim()) throw new Error("Anatomy correction requires an audit reason.");
+          if (command.effect.definition.type !== "anatomy" && command.effect.definition.type !== "quantityLoss") throw new Error("Anatomy corrections require an anatomy or quantity-loss effect.");
+          const authoritativeTargetIds = [...resolveAnatomySelector(HUMANOID_ANATOMY_PROFILE, command.effect.definition.selector)];
+          if (!authoritativeTargetIds.length) throw new Error("Anatomy correction selector does not match this anatomy profile.");
+          if (command.effect.targetInstanceIds.length && !sameIds(command.effect.targetInstanceIds, authoritativeTargetIds)) {
+            throw new Error("Anatomy correction targets do not match the authoritative selector.");
+          }
+          if (command.effect.definition.type === "quantityLoss") {
+            if (command.effect.resolution !== "resolved" || !Number.isInteger(command.effect.resolvedQuantity) || command.effect.resolvedQuantity! < 0) {
+              throw new Error("Quantity-loss corrections require a resolved non-negative quantity.");
+            }
+          }
+          const authoritativeEffect = { ...structuredClone(command.effect), targetInstanceIds: authoritativeTargetIds };
+          let state = readActorEffectState(actor);
+          const prior = findReceipt(state, command.commandId);
+          if (prior?.state === "applied" && prior.result) return { ok: true, commandType: command.type, data: structuredClone(prior.result), events: [] };
+          assertEffectRevision(state, command.expectedEffectRevision);
+          state = withPreparedReceipt(state, command.commandId, command.type, [], environment.now());
+          state.anatomyOverrides.push({ id: `override:${command.commandId}`, sourceUuid: `ActorEffect.${actor.uuid}`, sourceType: "override", effectIndex: authoritativeEffect.effectIndex, lifecycle: "active", effect: authoritativeEffect, occurredAt: environment.now(), reason: command.reason.trim() });
+          const reconciled = reconcileActorEffectState(actor, state);
+          const resultData = { actorUuid: actor.uuid, contributionId: `override:${command.commandId}`, effectRevision: reconciled.state.revision };
+          reconciled.state = completeReceipt(reconciled.state, command.commandId, resultData);
+          await persistReconciledEffectState(actor, reconciled);
+          return success(command.type, resultData, event(environment, "anatomy.corrected", { ...resultData, reason: command.reason.trim(), priorEffectRevision: command.expectedEffectRevision, commandId: command.commandId }));
+        }
+        case "anatomy.reconcile": {
+          requireGm(environment, "reconcile anatomy");
+          const actor = await getActor(environment, command.actorUuid, true);
+          if (!command.reason.trim()) throw new Error("Anatomy reconciliation requires an audit reason.");
+          let state = readActorEffectState(actor);
+          const prior = findReceipt(state, command.commandId);
+          if (prior?.state === "applied" && prior.result) return { ok: true, commandType: command.type, data: structuredClone(prior.result), events: [] };
+          assertEffectRevision(state, command.expectedEffectRevision);
+          state = withPreparedReceipt(state, command.commandId, command.type, [], environment.now());
+          const reconciled = reconcileActorEffectState(actor, state);
+          const resultData = { actorUuid: actor.uuid, effectRevision: reconciled.state.revision };
+          reconciled.state = completeReceipt(reconciled.state, command.commandId, resultData);
+          await persistReconciledEffectState(actor, reconciled);
+          return success(command.type, resultData, event(environment, "anatomy.reconciled", { ...resultData, reason: command.reason.trim(), priorEffectRevision: command.expectedEffectRevision, commandId: command.commandId }));
         }
       }
       throw new Error(`Unsupported Witch Iron command: ${(command as WitchIronCommand).type}`);
@@ -200,6 +338,10 @@ export function createCommandExecutor(
       };
     }
   };
+}
+
+function sameIds(left: readonly string[], right: readonly string[]): boolean {
+  return left.length === right.length && left.every((value, index) => value === right[index]);
 }
 
 function getActorCheckTarget(actor: FoundryActorDocument, statId: ActorCheckStatId | undefined): number {
@@ -250,10 +392,8 @@ function requireLocation(location: HitLocation | undefined, label: string): HitL
   return location;
 }
 
-function validatedInjury(
-  source: Omit<InjuryData, "schemaVersion"> & { schemaVersion?: typeof EQUIPMENT_SCHEMA_VERSION },
-): InjuryData {
-  if (source.schemaVersion !== undefined && source.schemaVersion !== EQUIPMENT_SCHEMA_VERSION) {
+function validatedInjury(source: NonNullable<Extract<WitchIronCommand, { type: "injury.create" }>["injury"]>): InjuryData {
+  if (source.schemaVersion !== undefined && source.schemaVersion !== 1 && source.schemaVersion !== INJURY_SCHEMA_VERSION) {
     throw new Error(`Unsupported Injury schema version: ${source.schemaVersion}`);
   }
   requireLocation(source.generalLocation, "Injury");
@@ -270,7 +410,11 @@ function validatedInjury(
   if (!specificLocationId) throw new Error("Injury specific Location ID is required.");
   return {
     ...source,
-    schemaVersion: EQUIPMENT_SCHEMA_VERSION,
+    schemaVersion: INJURY_SCHEMA_VERSION,
+    canonicalEntryId: source.canonicalEntryId ?? null,
+    targetId: source.targetId ?? null,
+    resolvedEffects: structuredClone(source.resolvedEffects ?? []),
+    treatment: structuredClone(source.treatment ?? { requirement: "none" }),
     specificLocationId,
     specificLocationLabel: source.specificLocationLabel.trim(),
     description: source.description.trim(),
@@ -291,6 +435,37 @@ function assertNonNegativeInteger(value: number, label: string): void {
   }
 }
 
+function requireGm(environment: CommandEnvironment, action: string): void {
+  if (!environment.user?.().isGM) throw new Error(`Only a GM may ${action}.`);
+}
+
+function injuryDataFromResolved(injury: ResolvedInjury): InjuryData {
+  return {
+    schemaVersion: INJURY_SCHEMA_VERSION,
+    canonicalEntryId: injury.canonicalEntryId ?? null,
+    targetId: injury.targetId ?? null,
+    generalLocation: injury.generalLocation,
+    specificLocationId: injury.specificLocationId,
+    specificLocationLabel: injury.specificLocationLabel,
+    damage: injury.damage,
+    severity: injury.severity,
+    description: injury.description,
+    effect: injury.effect,
+    appliedConditions: injury.appliedConditions.map((value) => ({ ...value })),
+    treatmentType: injury.treatmentType,
+    treatmentDifficulty: injury.treatmentDifficulty,
+    treatmentProcedure: injury.treatmentProcedure ?? "",
+    failedTreatment: injury.failedTreatment ?? "",
+    afterCare: injury.afterCare ?? "",
+    afterCareDifficulty: injury.afterCareDifficulty ?? 0,
+    failedAfterCare: injury.failedAfterCare ?? "",
+    stabilized: false,
+    treated: false,
+    resolvedEffects: structuredClone(injury.resolvedEffects ?? []),
+    treatment: structuredClone(injury.treatment ?? { requirement: "none" }),
+  };
+}
+
 function event(
   environment: CommandEnvironment,
   type: string,
@@ -300,6 +475,7 @@ function event(
     id: environment.createId(),
     type,
     timestamp: environment.now(),
+    contractVersion: WITCH_IRON_API_VERSION,
     payload,
   });
   environment.emit(value);

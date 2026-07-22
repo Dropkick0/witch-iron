@@ -54,7 +54,7 @@ test("system initializes against the Foundry V14 surface and sheet actions use t
       abilities: { muscle: { value: 57, bonus: 5 } },
       conditions: [],
     },
-    async update(changes: Record<string, unknown>) { actorUpdates.push(changes); },
+    async update(changes: Record<string, unknown>) { actorUpdates.push(changes); if (changes["system.effects"]) (actor.system as any).effects = changes["system.effects"]; if (changes["system.conditions"]) actor.system.conditions = changes["system.conditions"] as never[]; },
     async createEmbeddedDocuments() { return []; },
   };
 
@@ -113,13 +113,20 @@ test("system initializes against the Foundry V14 surface and sheet actions use t
   await hooks.get("init")?.();
 
   assert.ok((globalThis as any).game.witchIron.api);
-  assert.equal((globalThis as any).game.witchIron.api.version, "0.6.0");
+  assert.equal((globalThis as any).game.witchIron.api.version, "0.7.0");
   assert.equal(typeof (globalThis as any).game.witchIron.api.combat.workflowForMessage, "function");
   assert.equal((globalThis as any).game.witchIron.api.combat.overwhelmModifier(3, 1), 40);
   assert.equal((globalThis as any).game.witchIron.api.combat.sizeModifier("gigantic"), 10);
   const publicProfile = await (globalThis as any).game.witchIron.api.combat.profileForActor(actor.uuid);
   assert.equal(publicProfile.actorUuid, actor.uuid);
   assert.deepEqual(publicProfile.weapons, []);
+  const anatomyProfile = await (globalThis as any).game.witchIron.api.anatomy.profileForActor(actor.uuid);
+  assert.equal(anatomyProfile.actorUuid, actor.uuid);
+  assert.equal(anatomyProfile.parts.length, 32);
+  assert.equal(anatomyProfile.parts.find((part: any) => part.instanceId === "humanoid-007")?.partId, "eye");
+  assert.equal(Object.isFrozen(anatomyProfile), true);
+  assert.equal(Object.isFrozen(anatomyProfile.parts), true);
+  assert.deepEqual(await (globalThis as any).game.witchIron.api.anatomy.legalActionsForActor(actor.uuid), []);
   assert.equal(Object.keys((globalThis as any).CONFIG.Actor.dataModels).length, 2);
   assert.deepEqual(Object.keys((globalThis as any).CONFIG.Item.dataModels), ["weapon", "armor", "injury"]);
   assert.deepEqual(sheets.map((entry) => entry.options.types), [["descendant"], ["npc"]]);
@@ -127,7 +134,7 @@ test("system initializes against the Foundry V14 surface and sheet actions use t
   const WeaponModel = (globalThis as any).CONFIG.Item.dataModels.weapon;
   const ArmorModel = (globalThis as any).CONFIG.Item.dataModels.armor;
   assert.deepEqual(Object.keys(WeaponModel.defineSchema()), [
-    "schemaVersion", "baseDamage", "wear", "equipped", "range", "traitIds", "encumbrance", "description",
+    "schemaVersion", "baseDamage", "wear", "equipped", "range", "attackMode", "checkStatId", "catalogId", "configurationStatus", "mechanicsSource", "traitIds", "encumbrance", "description",
   ]);
   assert.throws(() => WeaponModel.validateJoint({ baseDamage: 3, wear: 4 }), /cannot exceed/);
   assert.throws(() => ArmorModel.validateJoint({
@@ -164,7 +171,8 @@ test("system initializes against the Foundry V14 surface and sheet actions use t
       return null;
     } }; } },
   );
-  assert.deepEqual(actorUpdates, [{ "system.conditions": [{ id: "pain", rating: 2 }] }]);
+  assert.equal((actorUpdates[0]?.["system.conditions"] as any[])[0]?.id, "pain");
+  assert.equal((actorUpdates[0]?.["system.effects"] as any).revision, 1);
 
   const context = await sheet._prepareContext({});
   assert.deepEqual(context.equipment.weapons, []);
