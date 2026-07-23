@@ -1,13 +1,21 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { CombatWorkflowRecord, WitchIronCommand, WitchIronEvent } from "@witch-iron/contracts";
-import { executeCombatCommand, legalActionsForWorkflow, workflowForMessage, type CombatWorkflowEnvironment } from "../src/combat-workflow.ts";
+import { coverViewForWorkflow, executeCombatCommand, legalActionsForWorkflow, legalPreviewsForWorkflow, previewDamageForWorkflow, workflowForMessage, type CombatWorkflowEnvironment } from "../src/combat-workflow.ts";
 import { previewCheck } from "../src/check-builder.ts";
 import { specificInjuryLocations } from "@witch-iron/rules";
 import { HIT_LOCATIONS, type HitLocation } from "@witch-iron/contracts";
+import { defaultCombatInstinctProfile } from "../src/combat-instincts.ts";
+
+class TestForcedReplacement<T> {
+  constructor(readonly value: T) {}
+}
 
 Object.assign(globalThis, {
-  foundry: { utils: { escapeHTML: (value: string) => value.replaceAll("<", "&lt;").replaceAll(">", "&gt;") } },
+  foundry: {
+    data: { operators: { ForcedReplacement: { create: <T>(value: T) => new TestForcedReplacement(value) } } },
+    utils: { escapeHTML: (value: string) => value.replaceAll("<", "&lt;").replaceAll(">", "&gt;") },
+  },
   ChatMessage: { getSpeaker: () => ({}) },
 });
 
@@ -17,7 +25,7 @@ function fixture() {
   let nextId = 0;
   const events: WitchIronEvent[] = [];
   const messages = new Map<string, any>();
-  const failures = { weapon: false, armor: false, condition: false, injury: false, message: false, compensation: false };
+  const failures = { weapon: false, armor: false, condition: false, injury: false, message: false, workflowMessage: false, compensation: false };
 
   const actor = (id: string, name: string, type: "descendant" | "npc", owner: string) => {
     const itemMap = new Map<string, any>();
@@ -86,8 +94,13 @@ function fixture() {
       const uuid = `ChatMessage.${++nextId}`;
       const message: any = { documentName: "ChatMessage", uuid, content: data.content, flags: structuredClone((data as any).flags),
         async update(changes: Record<string, any>) {
-          if (failures.message && changes["flags.witchIron.combatWorkflow"]?.status === "resolved") { failures.message = false; throw new Error("message update failed"); }
-          if (changes["flags.witchIron.combatWorkflow"]) message.flags.witchIron.combatWorkflow = structuredClone(changes["flags.witchIron.combatWorkflow"]);
+          const workflowChange = changes["flags.witchIron.combatWorkflow"];
+          const workflowValue = workflowChange instanceof TestForcedReplacement ? workflowChange.value : workflowChange;
+          if ((failures.message && workflowValue?.status === "resolved") || failures.workflowMessage) {
+            failures.message = false; failures.workflowMessage = false; throw new Error("message update failed");
+          }
+          if (workflowChange instanceof TestForcedReplacement) message.flags.witchIron.combatWorkflow = structuredClone(workflowValue);
+          else if (workflowChange) message.flags.witchIron.combatWorkflow = { ...message.flags.witchIron.combatWorkflow, ...structuredClone(workflowValue) };
           if (changes.content) message.content = changes.content;
         } };
       messages.set(uuid, message); return message;
@@ -111,13 +124,30 @@ async function respond(f: ReturnType<typeof fixture>, started: Awaited<ReturnTyp
   assert.equal(result.ok, true); return result.data as CombatWorkflowRecord;
 }
 
+const NO_COVER = Object.freeze({ head: false, torso: false, leftArm: false, rightArm: false, leftLeg: false, rightLeg: false });
+
+async function confirmCover(
+  f: ReturnType<typeof fixture>,
+  workflowMessageUuid: string,
+  record: CombatWorkflowRecord,
+  initialLocation?: HitLocation,
+) {
+  const defender = record.actingDefender === "initiator" ? f.initiator : f.opposition;
+  const result = await f.execute({
+    type: "combat.cover.confirm", commandId: `cover-${record.revision}-${initialLocation ?? "review"}`,
+    workflowMessageUuid, expectedRevision: record.revision, actingDefenderActorUuid: defender.uuid,
+    locations: NO_COVER, ...(initialLocation ? { initialLocation } : {}),
+  });
+  assert.equal(result.ok, true, result.error);
+  return result.data as CombatWorkflowRecord;
+}
+
 async function ready(f: ReturnType<typeof fixture>) {
   const started = await start(f); const response = await respond(f, started);
   f.setUser("opposition-user");
-  let result = await f.execute({ type: "combat.chooseLocation", commandId: "location", workflowMessageUuid: started.workflowMessageUuid, expectedRevision: response.revision, initialLocation: "torso" });
-  assert.equal(result.ok, true); let record = result.data as CombatWorkflowRecord;
+  let record = await confirmCover(f, started.workflowMessageUuid, response, "torso");
   f.setUser("initiator-user");
-  result = await f.execute({ type: "combat.adjustLocation", commandId: "adjust", workflowMessageUuid: started.workflowMessageUuid, expectedRevision: record.revision, path: ["torso", "head"] });
+  let result = await f.execute({ type: "combat.adjustLocation", commandId: "adjust", workflowMessageUuid: started.workflowMessageUuid, expectedRevision: record.revision, path: ["torso", "head"] });
   assert.equal(result.ok, true); record = result.data as CombatWorkflowRecord;
   result = await f.execute({ type: "combat.commitBattleWear", commandId: "attack-wear", workflowMessageUuid: started.workflowMessageUuid, expectedRevision: record.revision, role: "attacker", weaponWear: 1 });
   assert.equal(result.ok, true); record = result.data as CombatWorkflowRecord;
@@ -154,11 +184,11 @@ test("immutable Check setup snapshots cross Foundry ChatMessage persistence as m
 
 test("response resolves initiator victory, melee counter-injury, and combat ties for the initiator", async () => {
   let f = fixture(); let value = await start(f); let record = await respond(f, value, 91);
-  assert.equal(record.actingAttacker, "initiator"); assert.equal(record.status, "awaitingLocation");
+  assert.equal(record.actingAttacker, "initiator"); assert.equal(record.status, "awaitingCoverAndInitialLocation");
   f = fixture(); value = await start(f, 91); record = await respond(f, value, 31);
   assert.equal(record.actingAttacker, "opposition"); assert.equal(record.actingDefender, "initiator");
   f = fixture(); value = await start(f, 31); record = await respond(f, value, 31);
-  assert.equal(record.status, "awaitingLocation"); assert.equal(record.actingAttacker, "initiator"); assert.equal(record.availableHits, 0);
+  assert.equal(record.status, "awaitingCost"); assert.equal(record.actingAttacker, "initiator"); assert.equal(record.availableHits, 0);
 });
 
 test("modular attack and response maneuvers apply bonuses and enforce damage permissions", async () => {
@@ -248,7 +278,9 @@ test("server-read Weapon qualities affect Checks, response legality, area target
   result = await f.execute({ type: "combat.respond", commandId: "quality-dodge", workflowMessageUuid: started.workflowMessageUuid,
     expectedRevision: 1, oppositionStatId: "score", responseManeuver: "dodge", responseManeuvers: [], rollRequest: { roll: 91 } });
   assert.equal(result.ok, true, result.error); let record = result.data as CombatWorkflowRecord;
-  assert.equal(record.status, "awaitingBattleWear"); assert.equal(record.location?.final, "torso");
+  assert.equal(record.status, "awaitingCoverReview"); assert.equal(record.location?.final, "torso");
+  record = await confirmCover(f, started.workflowMessageUuid, record);
+  assert.equal(record.status, "awaitingBattleWear");
   f.setUser("initiator-user");
   result = await f.execute({ type: "combat.commitBattleWear", commandId: "meteoric-wear", workflowMessageUuid: started.workflowMessageUuid,
     expectedRevision: record.revision, role: "attacker", weaponWear: 1 });
@@ -283,9 +315,7 @@ async function resolveQualityCombat(attackTraits: string[], defenseTraits: strin
     expectedRevision: 1, oppositionStatId: "score", oppositionWeaponItemId: "axe", responseManeuver: "melee",
     responseManeuvers: [], rollRequest: { roll: 91 } });
   assert.equal(result.ok, true, result.error); let record = result.data as CombatWorkflowRecord;
-  result = await f.execute({ type: "combat.chooseLocation", commandId: "quality-resolution-location", workflowMessageUuid: started.workflowMessageUuid,
-    expectedRevision: record.revision, initialLocation: "torso" });
-  assert.equal(result.ok, true, result.error); record = result.data as CombatWorkflowRecord;
+  record = await confirmCover(f, started.workflowMessageUuid, record, "torso");
   f.setUser("initiator-user");
   result = await f.execute({ type: "combat.adjustLocation", commandId: "quality-resolution-adjustment", workflowMessageUuid: started.workflowMessageUuid,
     expectedRevision: record.revision, path: ["torso"] });
@@ -358,8 +388,9 @@ test("Called Shot applies its penalty, bypasses defender location choice, and fo
   result = await f.execute({ type: "combat.respond", commandId: "called-response", workflowMessageUuid: started.workflowMessageUuid,
     expectedRevision: 1, oppositionStatId: "score", responseManeuver: "dodge", rollRequest: { roll: 91 } });
   let record = result.data as CombatWorkflowRecord;
-  assert.equal(record.status, "awaitingBattleWear");
+  assert.equal(record.status, "awaitingCoverReview");
   assert.deepEqual(record.location, { initial: "head", path: ["head"], final: "head", hitsSpent: 0, hitsRemaining: record.availableHits });
+  record = await confirmCover(f, started.workflowMessageUuid, record);
   f.setUser("initiator-user");
   result = await f.execute({ type: "combat.commitBattleWear", commandId: "called-weapon", workflowMessageUuid: started.workflowMessageUuid,
     expectedRevision: record.revision, role: "attacker", weaponWear: 0 }); record = result.data as CombatWorkflowRecord;
@@ -391,7 +422,8 @@ test("all 27 canonical Called Shot targets preserve side labels, force their tab
     f.setUser("opposition-user");
     result = await f.execute({ type: "combat.respond", commandId: `respond-${target.location}-${target.roll}`, workflowMessageUuid: started.workflowMessageUuid,
       expectedRevision: 1, oppositionStatId: "score", responseManeuver: "dodge", rollRequest: { roll: 91 } });
-    let record = result.data as CombatWorkflowRecord; assert.equal(record.status, "awaitingBattleWear", target.label);
+    let record = result.data as CombatWorkflowRecord; assert.equal(record.status, "awaitingCoverReview", target.label);
+    record = await confirmCover(f, started.workflowMessageUuid, record);
     f.setUser("initiator-user"); result = await f.execute({ type: "combat.commitBattleWear", commandId: `weapon-${target.location}-${target.roll}`,
       workflowMessageUuid: started.workflowMessageUuid, expectedRevision: record.revision, role: "attacker", weaponWear: 0 }); record = result.data as CombatWorkflowRecord;
     f.setUser("opposition-user"); result = await f.execute({ type: "combat.commitBattleWear", commandId: `armor-${target.location}-${target.roll}`,
@@ -414,7 +446,7 @@ test("an avoided attack remains right-click editable and can reopen into a lande
     expectedRevision: record.revision, role: "initiator", roll: 11 });
   assert.equal(result.ok, true, result.error);
   record = result.data as CombatWorkflowRecord;
-  assert.equal(record.status, "awaitingLocation"); assert.equal(record.avoidance, undefined);
+  assert.equal(record.status, "awaitingCoverAndInitialLocation"); assert.equal(record.avoidance, undefined);
 });
 
 test("owned opposed Checks can be edited or rerolled and recalculate the synchronized Quarrel", async () => {
@@ -427,7 +459,7 @@ test("owned opposed Checks can be edited or rerolled and recalculate the synchro
   assert.equal(record.initiatorCheck.roll, 11); assert.equal(record.initiatorCheck.modifiedTarget, 70); assert.equal(record.initiatorCheck.hits, 8);
   assert.deepEqual(record.checkEdits?.initiator?.originalCheck, response.initiatorCheck);
   assert.deepEqual({ ...record.checkEdits?.initiator, originalCheck: undefined }, { originalCheck: undefined, luckSpent: 0, luckModifier: 0, hitModifier: 2, rerolls: 0, updatedByUserId: "initiator-user" });
-  assert.equal(record.quarrel?.netHits, 13); assert.equal(record.status, "awaitingLocation");
+  assert.equal(record.quarrel?.netHits, 13); assert.equal(record.status, "awaitingCoverAndInitialLocation");
   const denied = await f.execute({ type: "combat.editCheck", commandId: "wrong-owner", workflowMessageUuid: started.workflowMessageUuid,
     expectedRevision: record.revision, role: "opposition", roll: 20 });
   assert.equal(denied.ok, false);
@@ -522,18 +554,43 @@ test("optimistic concurrency and every illegal phase transition reject without m
   assert.equal((await workflowForMessage(f.env, value.workflowMessageUuid))?.revision, 1);
 });
 
-test("a zero-Net-Hit combat tie proceeds directly to location selection", async () => {
+test("a zero-Net-Hit combat tie records Victory at a Cost before Cover and location selection", async () => {
   const f = fixture(); const value = await start(f, 31); const tied = await respond(f, value, 31);
-  assert.equal(tied.status, "awaitingLocation"); assert.equal(tied.availableHits, 0);
+  assert.equal(tied.status, "awaitingCost"); assert.equal(tied.availableHits, 0);
+  f.setUser("initiator-user");
+  const recorded = await f.execute({ type: "combat.recordCost", commandId: "tie-cost", workflowMessageUuid: value.workflowMessageUuid,
+    expectedRevision: tied.revision, note: "The attacker loses footing." });
+  assert.equal(recorded.ok, true, recorded.error);
+  const afterCost = recorded.data as CombatWorkflowRecord;
+  assert.equal(afterCost.status, "awaitingCoverAndInitialLocation");
+  assert.equal(afterCost.cost?.note, "The attacker loses footing.");
   f.setUser("opposition-user");
-  const location = await f.execute({ type: "combat.chooseLocation", commandId: "tie-location", workflowMessageUuid: value.workflowMessageUuid, expectedRevision: tied.revision, initialLocation: "head" });
-  assert.equal(location.ok, true, location.error);
+  const location = await confirmCover(f, value.workflowMessageUuid, afterCost, "head");
+  assert.equal(location.location?.initial, "head");
+});
+
+test("a tied Called Shot preserves its forced location through Victory at a Cost and Cover review", async () => {
+  const f = fixture();
+  const startedResult = await f.execute({ type: "combat.start", commandId: "tied-called", initiatorActorUuid: f.initiator.uuid,
+    oppositionActorUuid: f.opposition.uuid, initiatorStatId: "muscle", initiatorWeaponItemId: "sword",
+    attackManeuvers: ["calledShot"], calledShot: { generalLocation: "head", specificLocationRoll: 5 }, rollRequest: { roll: 31 } });
+  assert.equal(startedResult.ok, true, startedResult.error);
+  const started = startedResult.data as { workflowMessageUuid: string; workflow: CombatWorkflowRecord };
+  const tied = await respond(f, started, 51);
+  assert.equal(tied.status, "awaitingCost");
+  assert.equal(tied.location?.final, "head");
+  f.setUser("initiator-user");
+  const recorded = await f.execute({ type: "combat.recordCost", commandId: "tied-called-cost", workflowMessageUuid: started.workflowMessageUuid,
+    expectedRevision: tied.revision, note: "Exposed position." });
+  assert.equal(recorded.ok, true, recorded.error);
+  assert.equal((recorded.data as CombatWorkflowRecord).status, "awaitingCoverReview");
+  assert.equal((recorded.data as CombatWorkflowRecord).location?.final, "head");
 });
 
 test("location adjustment validates one-element, adjacency, origin, and available Hits", async () => {
   const f = fixture(); const value = await start(f); const response = await respond(f, value); f.setUser("opposition-user");
-  let result = await f.execute({ type: "combat.chooseLocation", commandId: "loc", workflowMessageUuid: value.workflowMessageUuid, expectedRevision: response.revision, initialLocation: "leftArm" });
-  const chosen = result.data as CombatWorkflowRecord; f.setUser("initiator-user");
+  const chosen = await confirmCover(f, value.workflowMessageUuid, response, "leftArm"); f.setUser("initiator-user");
+  let result;
   assert.equal(chosen.status, "awaitingAdjustment");
   assert.match(f.messages.get(value.workflowMessageUuid).content, /ATTACKER ADJUSTS THE HIT LOCATION/);
   for (const path of [["torso"], ["leftArm", "head"], ["leftArm", "torso", "head", "torso", "head", "torso", "head"]] as any[]) {
@@ -547,8 +604,200 @@ test("location adjustment validates one-element, adjacency, origin, and availabl
 test("the acting defender may choose every canonical general Hit Location", async () => {
   for (const location of ["head", "torso", "leftArm", "rightArm", "leftLeg", "rightLeg"] as const) {
     const f = fixture(); const value = await start(f); const response = await respond(f, value); f.setUser("opposition-user");
-    const result = await f.execute({ type: "combat.chooseLocation", commandId: location, workflowMessageUuid: value.workflowMessageUuid, expectedRevision: response.revision, initialLocation: location });
-    assert.equal((result.data as CombatWorkflowRecord).location?.initial, location);
+    const result = await confirmCover(f, value.workflowMessageUuid, response, location);
+    assert.equal(result.location?.initial, location);
+  }
+});
+
+test("Cover confirmation is exact, permissioned, revisioned, atomic, and idempotent", async () => {
+  const f = fixture(); const started = await start(f); const response = await respond(f, started);
+  const command = { type: "combat.cover.confirm" as const, commandId: "cover-once", workflowMessageUuid: started.workflowMessageUuid,
+    expectedRevision: response.revision, actingDefenderActorUuid: f.opposition.uuid,
+    locations: { ...NO_COVER, head: true }, sourceLabel: "Stone wall", initialLocation: "torso" as const };
+  f.setUser("intruder");
+  const denied = await f.execute(command); assert.equal(denied.ok, false);
+  assert.equal((await workflowForMessage(f.env, started.workflowMessageUuid))?.revision, response.revision);
+  f.setUser("opposition-user");
+  const malformed = await f.execute({ ...command, commandId: "malformed", locations: { head: true } as any });
+  assert.equal(malformed.ok, false);
+  const accepted = await f.execute(command); assert.equal(accepted.ok, true, accepted.error);
+  const record = accepted.data as CombatWorkflowRecord;
+  assert.equal(record.status, "awaitingAdjustment"); assert.equal(record.cover?.locations.head, true);
+  assert.equal(record.cover?.sourceLabel, "Stone wall"); assert.equal(record.location?.initial, "torso");
+  const repeat = await f.execute(command); assert.equal(repeat.ok, true, repeat.error);
+  assert.equal((repeat.data as CombatWorkflowRecord).revision, record.revision);
+  const stale = await f.execute({ ...command, commandId: "stale-cover" }); assert.equal(stale.ok, false);
+});
+
+test("a failed Cover ChatMessage write leaves no in-memory terminal state or event", async () => {
+  const f = fixture(); const started = await start(f); const response = await respond(f, started); f.setUser("opposition-user");
+  const eventCount = f.events.length; f.failures.workflowMessage = true;
+  const failed = await f.execute({ type: "combat.cover.confirm", commandId: "failed-cover-write", workflowMessageUuid: started.workflowMessageUuid,
+    expectedRevision: response.revision, actingDefenderActorUuid: f.opposition.uuid, locations: { ...NO_COVER, torso: true }, initialLocation: "torso" });
+  assert.equal(failed.ok, false); const persisted = await workflowForMessage(f.env, started.workflowMessageUuid);
+  assert.equal(persisted?.revision, response.revision); assert.equal(persisted?.cover, undefined); assert.equal(f.events.length, eventCount);
+});
+
+test("a covered final location terminates atomically without Battle Wear or Injury", async () => {
+  const f = fixture(); const started = await start(f); const response = await respond(f, started); f.setUser("opposition-user");
+  const coverResult = await f.execute({ type: "combat.cover.confirm", commandId: "covered-head", workflowMessageUuid: started.workflowMessageUuid,
+    expectedRevision: response.revision, actingDefenderActorUuid: f.opposition.uuid,
+    locations: { ...NO_COVER, head: true }, initialLocation: "torso" });
+  assert.equal(coverResult.ok, true, coverResult.error);
+  const chosen = coverResult.data as CombatWorkflowRecord; f.setUser("initiator-user");
+  const blocked = await f.execute({ type: "combat.adjustLocation", commandId: "move-into-cover", workflowMessageUuid: started.workflowMessageUuid,
+    expectedRevision: chosen.revision, path: ["torso", "head"] });
+  assert.equal(blocked.ok, true, blocked.error); const record = blocked.data as CombatWorkflowRecord;
+  assert.equal(record.status, "blockedByCover"); assert.equal(record.blockedByCover?.finalLocation, "head");
+  assert.equal(record.blockedByCover?.hitsSpent, 2); assert.equal(record.battleWear, undefined); assert.equal(record.resolution, undefined);
+  assert.equal(f.initiator.items.get("sword").system.wear, 1);
+  assert.equal([...f.opposition.items.values()].filter((item: any) => item.type === "injury").length, 0);
+  const coverView = await coverViewForWorkflow(f.env, started.workflowMessageUuid);
+  assert.equal(coverView.actingDefenderActorUuid, f.opposition.uuid);
+  assert.equal(coverView.initialLocation, "torso"); assert.equal(coverView.finalLocation, "head");
+  assert.equal(coverView.finalLocationCovered, true); assert.equal(Object.isFrozen(coverView), true);
+  const repeat = await f.execute({ type: "combat.adjustLocation", commandId: "move-into-cover", workflowMessageUuid: started.workflowMessageUuid,
+    expectedRevision: chosen.revision, path: ["torso", "head"] });
+  assert.equal(repeat.ok, true); assert.equal((repeat.data as CombatWorkflowRecord).revision, record.revision);
+});
+
+test("an attacker may spend the existing movement cost to leave Cover and continue to Battle Wear", async () => {
+  const f = fixture(); const started = await start(f); const response = await respond(f, started); f.setUser("opposition-user");
+  const cover = await f.execute({ type: "combat.cover.confirm", commandId: "covered-torso", workflowMessageUuid: started.workflowMessageUuid,
+    expectedRevision: response.revision, actingDefenderActorUuid: f.opposition.uuid,
+    locations: { ...NO_COVER, torso: true }, initialLocation: "torso" });
+  const chosen = cover.data as CombatWorkflowRecord; f.setUser("initiator-user");
+  const moved = await f.execute({ type: "combat.adjustLocation", commandId: "leave-cover", workflowMessageUuid: started.workflowMessageUuid,
+    expectedRevision: chosen.revision, path: ["torso", "leftArm"] });
+  assert.equal(moved.ok, true, moved.error); const record = moved.data as CombatWorkflowRecord;
+  assert.equal(record.status, "awaitingBattleWear"); assert.equal(record.location?.hitsSpent, 2);
+  assert.equal(record.location?.hitsRemaining, (record.availableHits ?? 0) - 2); assert.equal(record.blockedByCover, undefined);
+});
+
+test("authoritative location previews retain Actor Damage, Weapon contribution, movement Hits, qualities, and protection", async () => {
+  const previewFor = async (traits: string[]) => {
+    const f = fixture(); f.initiator.items.get("sword").system.traitIds = traits;
+    const started = await start(f); const response = await respond(f, started); f.setUser("opposition-user");
+    await confirmCover(f, started.workflowMessageUuid, response, "torso");
+    return previewDamageForWorkflow(f.env, started.workflowMessageUuid, 0, [], ["torso", "head"]);
+  };
+  const baseline = await previewFor([]);
+  assert.equal(baseline.finalDamage, 8);
+  assert.equal(baseline.effectiveProtection, 10);
+  assert.equal(baseline.minimumDamage, baseline.maximumDamage);
+  const brutal = await previewFor(["brutal:3"]); assert.equal(brutal.finalDamage, baseline.finalDamage + 3);
+  const superficial = await previewFor(["superficial"]); assert.equal(superficial.finalDamage, 1);
+
+  const f = fixture(); const started = await start(f); const response = await respond(f, started); f.setUser("opposition-user");
+  await confirmCover(f, started.workflowMessageUuid, response, "leftArm");
+  await assert.rejects(() => previewDamageForWorkflow(f.env, started.workflowMessageUuid, 0, [], ["leftArm", "head"]), /illegal Hit Location jump/);
+});
+
+test("role reversal transfers Cover authority to the original attacker", async () => {
+  const f = fixture(); const started = await start(f, 91); const response = await respond(f, started, 31);
+  assert.equal(response.actingDefender, "initiator");
+  f.setUser("opposition-user");
+  const wrongOwner = await f.execute({ type: "combat.cover.confirm", commandId: "wrong-role-cover", workflowMessageUuid: started.workflowMessageUuid,
+    expectedRevision: response.revision, actingDefenderActorUuid: f.opposition.uuid, locations: NO_COVER, initialLocation: "head" });
+  assert.equal(wrongOwner.ok, false); assert.equal((await workflowForMessage(f.env, started.workflowMessageUuid))?.revision, response.revision);
+  f.setUser("initiator-user");
+  const correct = await f.execute({ type: "combat.cover.confirm", commandId: "reversed-cover", workflowMessageUuid: started.workflowMessageUuid,
+    expectedRevision: response.revision, actingDefenderActorUuid: f.initiator.uuid, locations: { ...NO_COVER, leftArm: true }, initialLocation: "leftArm" });
+  assert.equal(correct.ok, true, correct.error); assert.equal((correct.data as CombatWorkflowRecord).cover?.actingDefenderActorUuid, f.initiator.uuid);
+});
+
+test("Called Shot receives defender Cover review and covered forced locations skip resolution", async () => {
+  const f = fixture();
+  const startResult = await f.execute({ type: "combat.start", commandId: "called-cover", initiatorActorUuid: f.initiator.uuid,
+    oppositionActorUuid: f.opposition.uuid, initiatorStatId: "muscle", initiatorWeaponItemId: "sword",
+    attackManeuvers: ["calledShot"], calledShot: { generalLocation: "head", specificLocationRoll: 5 }, rollRequest: { roll: 11 } });
+  const started = startResult.data as { workflowMessageUuid: string; workflow: CombatWorkflowRecord }; f.setUser("opposition-user");
+  const responseResult = await f.execute({ type: "combat.respond", commandId: "called-cover-response", workflowMessageUuid: started.workflowMessageUuid,
+    expectedRevision: 1, oppositionStatId: "score", responseManeuver: "dodge", rollRequest: { roll: 91 } });
+  const response = responseResult.data as CombatWorkflowRecord; assert.equal(response.status, "awaitingCoverReview");
+  const forcedPreviews = await legalPreviewsForWorkflow(f.env, started.workflowMessageUuid);
+  assert.equal(forcedPreviews.length, 1); assert.equal(forcedPreviews[0]?.optionId, "location:head");
+  const result = await f.execute({ type: "combat.cover.confirm", commandId: "block-called", workflowMessageUuid: started.workflowMessageUuid,
+    expectedRevision: response.revision, actingDefenderActorUuid: f.opposition.uuid, locations: { ...NO_COVER, head: true } });
+  assert.equal(result.ok, true, result.error); const blocked = result.data as CombatWorkflowRecord;
+  assert.equal(blocked.status, "blockedByCover"); assert.equal(blocked.location?.final, "head");
+  assert.equal(blocked.attack?.calledShot?.specificLocationLabel, "Left Eye"); assert.equal(blocked.battleWear, undefined);
+});
+
+test("NPC Combat Instinct proposals persist, revalidate, approve through the same Cover transition, and can be disabled", async () => {
+  const f = fixture(); const started = await start(f); await respond(f, started); f.setUser("gm", true);
+  const proposed = await f.execute({ type: "combat.instinct.propose", commandId: "propose-cover", workflowMessageUuid: started.workflowMessageUuid,
+    expectedRevision: 2, actorUuid: f.opposition.uuid, decisionType: "coverAndInitialLocation" });
+  assert.equal(proposed.ok, true, proposed.error); let record = proposed.data as CombatWorkflowRecord;
+  const proposal = record.proposals?.at(-1); assert.equal(proposal?.decisionType, "coverAndInitialLocation");
+  assert.equal(proposal?.createdRevision, record.revision); assert.equal(proposal?.valid, true);
+  const approved = await f.execute({ type: "combat.instinct.approve", commandId: "approve-cover", workflowMessageUuid: started.workflowMessageUuid,
+    expectedRevision: record.revision, proposalId: proposal!.proposalId });
+  assert.equal(approved.ok, true, approved.error); record = approved.data as CombatWorkflowRecord;
+  assert.equal(record.status, "awaitingAdjustment"); assert.ok(record.cover); assert.ok(record.location?.initial);
+
+  const f2 = fixture(); const started2 = await start(f2); await respond(f2, started2); f2.setUser("gm", true);
+  const disabled = await f2.execute({ type: "combat.instinct.disable", commandId: "disable-instinct", workflowMessageUuid: started2.workflowMessageUuid,
+    expectedRevision: 2, actorUuid: f2.opposition.uuid });
+  assert.equal(disabled.ok, true, disabled.error); const disabledRecord = disabled.data as CombatWorkflowRecord;
+  const rejected = await f2.execute({ type: "combat.instinct.propose", commandId: "propose-disabled", workflowMessageUuid: started2.workflowMessageUuid,
+    expectedRevision: disabledRecord.revision, actorUuid: f2.opposition.uuid, decisionType: "coverAndInitialLocation" });
+  assert.equal(rejected.ok, false); assert.match(rejected.error ?? "", /disabled/);
+});
+
+test("authoritative random proposals persist their receipt, retry without rerolling, and reject stale approval", async () => {
+  const f = fixture();
+  f.opposition.system.combatInstincts = { ...defaultCombatInstinctProfile(), locationPolicy: "randomLegal", locationTieBreakers: ["authoritativeRandom"] };
+  const started = await start(f); await respond(f, started); f.setUser("gm", true);
+  let randomCalls = 0; f.env.random = () => { randomCalls += 1; return 0.75; };
+  const command = { type: "combat.instinct.propose" as const, commandId: "random-proposal", workflowMessageUuid: started.workflowMessageUuid,
+    expectedRevision: 2, actorUuid: f.opposition.uuid, decisionType: "coverAndInitialLocation" as const };
+  const first = await f.execute(command); assert.equal(first.ok, true, first.error); const record = first.data as CombatWorkflowRecord;
+  const proposal = record.proposals?.at(-1); assert.ok(proposal?.randomReceipt); assert.equal(proposal?.randomReceipt?.selectedIndex, 4);
+  assert.equal(proposal?.selectedOptionId, proposal?.randomReceipt?.optionIds[4]); assert.equal(randomCalls, 1);
+  const retry = await f.execute(command); assert.equal(retry.ok, true); assert.equal(randomCalls, 1);
+  assert.equal((retry.data as CombatWorkflowRecord).proposals?.length, 1);
+  const disabled = await f.execute({ type: "combat.instinct.disable", commandId: "invalidate-random", workflowMessageUuid: started.workflowMessageUuid,
+    expectedRevision: record.revision, actorUuid: f.opposition.uuid });
+  const stale = await f.execute({ type: "combat.instinct.approve", commandId: "approve-stale", workflowMessageUuid: started.workflowMessageUuid,
+    expectedRevision: (disabled.data as CombatWorkflowRecord).revision, proposalId: proposal!.proposalId });
+  assert.equal(stale.ok, false); assert.match(stale.error ?? "", /missing or expired/);
+});
+
+test("authoritative random tie-breaking selects uniformly from the highest-ranked tie group", async () => {
+  const f = fixture();
+  f.opposition.system.combatInstincts = { ...defaultCombatInstinctProfile(), locationPolicy: "protectHead", locationTieBreakers: ["authoritativeRandom"] };
+  const started = await start(f); await respond(f, started); f.setUser("gm", true);
+  f.env.random = () => 0;
+  const result = await f.execute({ type: "combat.instinct.propose", commandId: "random-tie", workflowMessageUuid: started.workflowMessageUuid,
+    expectedRevision: 2, actorUuid: f.opposition.uuid, decisionType: "coverAndInitialLocation" });
+  assert.equal(result.ok, true, result.error);
+  const proposal = (result.data as CombatWorkflowRecord).proposals?.at(-1);
+  assert.equal(proposal?.randomReceipt?.selectedIndex, 1);
+  assert.equal(proposal?.selectedOptionId, "location:torso");
+});
+
+test("Battle Wear proposals retain typed Item allocations and authoritative preview references", async () => {
+  const f = fixture(); const started = await start(f); const response = await respond(f, started); f.setUser("opposition-user");
+  let record = await confirmCover(f, started.workflowMessageUuid, response, "torso"); f.setUser("initiator-user");
+  const adjusted = await f.execute({ type: "combat.adjustLocation", commandId: "proposal-location", workflowMessageUuid: started.workflowMessageUuid,
+    expectedRevision: record.revision, path: ["torso", "head"] }); record = adjusted.data as CombatWorkflowRecord;
+  f.setUser("gm", true);
+  const proposed = await f.execute({ type: "combat.instinct.propose", commandId: "wear-proposal", workflowMessageUuid: started.workflowMessageUuid,
+    expectedRevision: record.revision, actorUuid: f.opposition.uuid, decisionType: "battleWearAllocation" });
+  assert.equal(proposed.ok, true, proposed.error); const proposal = (proposed.data as CombatWorkflowRecord).proposals?.at(-1);
+  assert.equal(proposal?.decisionType, "battleWearAllocation");
+  if (proposal?.decisionType !== "battleWearAllocation") throw new Error("Expected a Battle Wear proposal.");
+  assert.equal(proposal.payload.role, "defender"); assert.ok(proposal.payload.allocations.length > 0);
+  const selectedPreview = proposal.rankedAlternatives.find((value) => value.optionId === proposal.selectedOptionId)?.preview;
+  const selectedPreviewId = selectedPreview?.previewId;
+  const authoritative = await previewDamageForWorkflow(f.env, started.workflowMessageUuid, 0, [], record.location?.path);
+  const pathless = await previewDamageForWorkflow(f.env, started.workflowMessageUuid, 0, [], ["head"]);
+  assert.equal(selectedPreview?.finalDamage, authoritative.finalDamage);
+  assert.equal(pathless.finalDamage, authoritative.finalDamage + 2);
+  for (const allocation of proposal.payload.allocations) {
+    assert.match(allocation.itemUuid, /^Actor\.opposition\.Item\./); assert.equal(allocation.location, "head");
+    assert.equal(allocation.legalOptionId, proposal.selectedOptionId); assert.equal(allocation.previewId, selectedPreviewId);
   }
 });
 
@@ -556,8 +805,8 @@ test("Battle Wear commitments validate role, durability, coverage, duplicates, a
   const f = fixture(); const { started, record } = await ready(f);
   assert.equal(record.status, "readyToResolve"); assert.equal(record.battleWear?.defender?.armorWearAllocations[0]?.amount, 1);
   const f2 = fixture(); const s2 = await start(f2); const r2 = await respond(f2, s2); f2.setUser("opposition-user");
-  let result = await f2.execute({ type: "combat.chooseLocation", commandId: "loc", workflowMessageUuid: s2.workflowMessageUuid, expectedRevision: r2.revision, initialLocation: "torso" });
-  let state = result.data as CombatWorkflowRecord; f2.setUser("initiator-user");
+  let state = await confirmCover(f2, s2.workflowMessageUuid, r2, "torso"); f2.setUser("initiator-user");
+  let result;
   result = await f2.execute({ type: "combat.adjustLocation", commandId: "adj", workflowMessageUuid: s2.workflowMessageUuid, expectedRevision: state.revision, path: ["torso"] }); state = result.data as CombatWorkflowRecord;
   result = await f2.execute({ type: "combat.commitBattleWear", commandId: "zero", workflowMessageUuid: s2.workflowMessageUuid, expectedRevision: state.revision, role: "attacker", weaponWear: 0 });
   assert.equal(result.ok, true); state = result.data as CombatWorkflowRecord; f2.setUser("opposition-user");
@@ -596,8 +845,8 @@ test("when opposition wins it uses and wears only its own selected Weapon", asyn
   const f = fixture(); const started = await start(f, 91); const response = await respond(f, started, 31);
   assert.equal(response.actingAttacker, "opposition");
   f.setUser("initiator-user");
-  let result = await f.execute({ type: "combat.chooseLocation", commandId: "loc", workflowMessageUuid: started.workflowMessageUuid, expectedRevision: response.revision, initialLocation: "torso" });
-  let record = result.data as CombatWorkflowRecord; f.setUser("opposition-user");
+  let record = await confirmCover(f, started.workflowMessageUuid, response, "torso"); f.setUser("opposition-user");
+  let result;
   result = await f.execute({ type: "combat.adjustLocation", commandId: "path", workflowMessageUuid: started.workflowMessageUuid, expectedRevision: record.revision, path: ["torso"] }); record = result.data as CombatWorkflowRecord;
   result = await f.execute({ type: "combat.commitBattleWear", commandId: "axe-wear", workflowMessageUuid: started.workflowMessageUuid, expectedRevision: record.revision, role: "attacker", weaponWear: 1 }); record = result.data as CombatWorkflowRecord;
   f.setUser("initiator-user");
@@ -673,11 +922,11 @@ test("cancellation permissions, terminal rejection, workflow lookup, and legal a
 test("every successful workflow transition emits a deeply immutable structured event", async () => {
   const f = fixture(); await ready(f);
   assert.deepEqual(f.events.map((event) => event.type), [
-    "combat.workflowStarted", "combat.responseRecorded", "combat.locationChosen",
+    "combat.workflowStarted", "combat.responseRecorded", "combat.coverConfirmed",
     "combat.locationAdjusted", "combat.battleWearCommitted", "combat.battleWearCommitted",
   ]);
   for (const event of f.events) {
-    assert.equal(event.contractVersion, "0.7.0");
+    assert.equal(event.contractVersion, "0.8.0");
     assert.equal(Object.isFrozen(event), true);
     assert.equal(Object.isFrozen(event.payload), true);
     assert.ok(event.workflowId); assert.ok(event.workflowMessageUuid); assert.ok(event.revision);

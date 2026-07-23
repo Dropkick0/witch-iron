@@ -61,6 +61,21 @@ export function legalDraftLocations(draft: AnatomicalDraft): Readonly<Record<Hit
   ])) as Record<HitLocation, boolean>);
 }
 
+export function authoritativePreviewPaths(
+  draft: AnatomicalDraft,
+  forcedLocation = false,
+): readonly Readonly<{ location: HitLocation; path: readonly HitLocation[] }>[] {
+  if (forcedLocation) return draft.current ? Object.freeze([{ location: draft.current, path: Object.freeze([...draft.path]) }]) : Object.freeze([]);
+  const legal = legalDraftLocations(draft);
+  const previous = draft.path.length > 1 ? draft.path[draft.path.length - 2] : undefined;
+  return Object.freeze(HIT_LOCATIONS.flatMap((location) => {
+    if (location === draft.current) return [{ location, path: Object.freeze([...draft.path]) }];
+    if (location === previous) return [{ location, path: Object.freeze(draft.path.slice(0, -1)) }];
+    if (draft.current && draft.hitsRemaining >= 2 && legal[location]) return [{ location, path: Object.freeze([...draft.path, location]) }];
+    return [];
+  }));
+}
+
 export function randomHitLocation(random: () => number): HitLocation {
   const value = random();
   if (!Number.isFinite(value) || value < 0 || value >= 1) throw new Error("Random values must be at least zero and less than one.");

@@ -1,4 +1,4 @@
-import { ACTOR_EFFECT_SCHEMA_VERSION, ACTOR_ANATOMY_SCHEMA_VERSION, type ActorEffectState, type RatedCondition } from "@witch-iron/contracts";
+import { ACTOR_EFFECT_SCHEMA_VERSION, ACTOR_ANATOMY_SCHEMA_VERSION, type ActorEffectState, type CombatInstinctProfile, type RatedCondition } from "@witch-iron/contracts";
 import {
   ArrayField,
   NumberField,
@@ -7,12 +7,14 @@ import {
   SchemaField,
   StringField,
 } from "./fields.ts";
+import { defaultCombatInstinctProfile } from "../combat-instincts.ts";
 
 export class NpcDataModel extends foundry.abstract.TypeDataModel {
   declare hd: number;
   declare conditions: RatedCondition[];
   declare stats: { score: number; damage: number; soak: number; armorValue: number; attacks: number; speed: number };
   declare effects: ActorEffectState;
+  declare combatInstincts: CombatInstinctProfile;
 
   static defineSchema(): Record<string, unknown> {
     return {
@@ -33,6 +35,7 @@ export class NpcDataModel extends foundry.abstract.TypeDataModel {
       flaw: new StringField({ required: true, nullable: false, initial: "" }),
       conditions: new ArrayField(ratedConditionField(), { initial: [] }),
       effects: new ObjectField({ required: true, nullable: false, initial: emptyEffectState() }),
+      combatInstincts: new ObjectField({ required: true, nullable: false, initial: defaultCombatInstinctProfile() }),
     };
   }
 }

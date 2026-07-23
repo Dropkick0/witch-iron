@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { ActorCombatProfile, CombatWorkflowRecord, HitLocation } from "@witch-iron/contracts";
 import { HIT_LOCATIONS } from "@witch-iron/contracts";
-import { adjustmentDraft, confirmedLocationCommand, initialLocationDraft, legalDraftLocations, locationPreviews, moveLocationDraft, randomHitLocation, selectInitialLocation } from "../src/chat/anatomical-selector.ts";
+import { adjustmentDraft, authoritativePreviewPaths, confirmedLocationCommand, initialLocationDraft, legalDraftLocations, locationPreviews, moveLocationDraft, randomHitLocation, selectInitialLocation } from "../src/chat/anatomical-selector.ts";
 
 const locations = (value: number) => Object.fromEntries(HIT_LOCATIONS.map((location) => [location, value])) as Record<HitLocation, number>;
 const wear = Object.fromEntries(HIT_LOCATIONS.map((location) => [location, { current: 0, maximum: 2, remaining: 2 }])) as any;
@@ -32,6 +32,12 @@ test("adjustment allows canonical movement and immediate backtracking refunds tw
   assert.equal(refunded.hitsRemaining, 4);
   assert.equal(legalDraftLocations(refunded).rightLeg, true);
   assert.throws(() => moveLocationDraft(head, "rightArm"), /not adjacent/);
+});
+
+test("forced Cover review previews only its fixed location and never proposes movement", () => {
+  const draft = adjustmentDraft("head", 6);
+  assert.deepEqual(authoritativePreviewPaths(draft, true), [{ location: "head", path: ["head"] }]);
+  assert.ok(authoritativePreviewPaths(draft).some((entry) => entry.path.join(",") === "head,torso"));
 });
 
 test("insufficient Hits disable movement while a one-location path remains confirmable", () => {

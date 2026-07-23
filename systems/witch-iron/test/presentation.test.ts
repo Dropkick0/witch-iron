@@ -62,12 +62,14 @@ test("combat anatomy and HUD templates use accessible native controls and one ro
   assert.match(card, /data-wi-combat-action=\"openLocation\"/);
   assert.doesNotMatch(card, /data-wi-armor-rolls/);
   assert.match(card, /data-wi-injury-uuid/);
-  assert.doesNotMatch(card, /Retry Resolution|Armor d6 Rolls|data-wi-combat-action="resolve"/);
+  assert.doesNotMatch(card, /Armor d6 Rolls/);
+  assert.match(card, /Resolution paused safely[\s\S]*data-wi-combat-action="resolve"[\s\S]*Retry Resolution/);
   assert.match(card, /Rolling Armor Wear and resolving damage/);
   assert.match(card, /Right-Click to Modify Roll/);
   assert.match(actions, /dataset\.wiResponseAction/);
   assert.doesNotMatch(actions, /dataset\.wiResponseManeuver|dataset\.wiResponseStat|dataset\.wiResponseWeapon/);
   assert.match(actions, /record\.status === \"readyToResolve\"[\s\S]*resolveAutomatically/);
+  assert.match(actions, /if \(existingCard\) existingCard\.outerHTML = renderCombatWorkflowCard\(record\)/);
   assert.match(actions, /confirmCombatCancellation/);
   assert.doesNotMatch(actions, /\bprompt\s*\(/);
   assert.match(body, /role=\"group\" aria-label=\"Hit Locations\"/);
@@ -104,7 +106,9 @@ test("combat UI CSS is scoped, bundles local fonts, and has responsive HUD safeg
   assert.match(css, /\.wi-body-marker-torso\s*\{[^}]*right:\s*1%/);
   assert.match(css, /\.wi-body-marker-leftLeg\s*\{[^}]*top:\s*252px/);
   assert.match(css, /\.witch-iron-location-dialog \.wi-body-silhouette\s*\{[^}]*width:\s*172px;[^}]*height:\s*390px/);
-  assert.match(css, /grid-template-rows:\s*auto auto auto auto 402px auto/);
+  assert.match(css, /grid-template-rows:\s*repeat\(5,\s*auto\)\s*minmax\(320px,\s*402px\)\s*auto/);
+  assert.match(css, /\.wi-body-marker\.is-covered/);
+  assert.match(css, /\.wi-cover-toggle\.is-covered/);
   assert.match(css, /\.wi-wear-slider input\[type="range"\]/);
   assert.match(css, /\.wi-opposed-check-strip/);
   assert.match(css, /\.witch-iron-check-dialog/);
@@ -112,6 +116,6 @@ test("combat UI CSS is scoped, bundles local fonts, and has responsive HUD safeg
   assert.match(css, /:focus-visible/);
   assert.match(css, /prefers-reduced-motion/);
   assert.match(css, /overflow-wrap:\s*anywhere/);
-  assert.doesNotMatch(css, /linear-gradient/);
+  assert.doesNotMatch(css, /background:\s*linear-gradient/);
   assert.doesNotMatch(css, /(^|\n)\s*(button|input|select|table|article|aside)\b/);
 });

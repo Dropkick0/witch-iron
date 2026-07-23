@@ -13,9 +13,17 @@ test("missing Groq credentials fail before any network request", async () => {
   } finally { globalThis.fetch = previous; }
 });
 
-test("compatible 0.7.0 contracts enable the isolated AI boundary", async () => {
+test("compatible 0.8.0 contracts enable the isolated AI boundary", async () => {
   const hooks = new Map<string, (...args: any[]) => unknown>();
-  const api: any = { version: "0.7.0", combat: { workflowForMessage() {}, legalActionsForWorkflow() {} }, anatomy: { profileForActor() {}, legalActionsForActor() {} } };
+  const sourceCover = { phase: "awaitingCoverReview", proposals: [{ proposalId: "proposal-1" }] };
+  const sourceProfile = { executionMode: "propose", coverPolicy: { mode: "none" } };
+  const sourceProposal = { proposalId: "proposal-1", valid: true };
+  const api: any = {
+    version: "0.8.0",
+    combat: { workflowForMessage() {}, legalActionsForWorkflow() {}, async coverViewForWorkflow() { return sourceCover; } },
+    combatInstincts: { async profileForActor() { return sourceProfile; }, async proposalForWorkflow() { return sourceProposal; } },
+    anatomy: { profileForActor() {}, legalActionsForActor() {} },
+  };
   Object.assign(globalThis, {
     Hooks: { once(name: string, callback: (...args: any[]) => unknown) { hooks.set(name, callback); }, on(name: string, callback: (...args: any[]) => unknown) { hooks.set(name, callback); } },
     game: { witchIron: { api } },
@@ -23,10 +31,16 @@ test("compatible 0.7.0 contracts enable the isolated AI boundary", async () => {
   await import(`../src/main.ts?compatible=${Date.now()}`);
   hooks.get("ready")?.();
   const boundary: any = (globalThis as any).game.witchIronAiGm;
-  assert.equal(boundary.version, "0.7.0"); assert.equal(boundary.compatible, true);
+  assert.equal(boundary.version, "0.8.0"); assert.equal(boundary.compatible, true);
   assert.equal(boundary.mutationToolsEnabled, true); assert.equal(boundary.system, api);
   assert.equal(typeof boundary.system.combat.workflowForMessage, "function");
   assert.equal(typeof boundary.system.anatomy.profileForActor, "function");
+  const cover = await boundary.views.coverForWorkflow("ChatMessage.1");
+  const profile = await boundary.views.combatInstinctProfile("Actor.1");
+  const proposal = await boundary.views.combatProposal("ChatMessage.1");
+  assert.notEqual(cover, sourceCover); assert.equal(Object.isFrozen(cover), true); assert.equal(Object.isFrozen(cover.proposals), true);
+  assert.notEqual(profile, sourceProfile); assert.equal(Object.isFrozen(profile), true);
+  assert.notEqual(proposal, sourceProposal); assert.equal(Object.isFrozen(proposal), true);
 });
 
 test("incompatible contracts expose a clear error with mutation tools disabled", async () => {
@@ -42,6 +56,6 @@ test("incompatible contracts expose a clear error with mutation tools disabled",
     hooks.get("ready")?.();
     const boundary: any = (globalThis as any).game.witchIronAiGm;
     assert.equal(boundary.compatible, false); assert.equal(boundary.mutationToolsEnabled, false);
-    assert.match(boundary.compatibilityError, /requires API 0.7.0/); assert.equal(errors.length, 1);
+    assert.match(boundary.compatibilityError, /requires API 0.8.0/); assert.equal(errors.length, 1);
   } finally { console.error = previous; }
 });

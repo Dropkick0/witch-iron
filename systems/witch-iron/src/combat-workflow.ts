@@ -14,6 +14,10 @@ import {
   type CombatAttackMode,
   type CombatResponseManeuver,
   type CombatResolutionRecord,
+  type CombatCoverSnapshot,
+  type CombatInstinctProposal,
+  type CombatOptionPreview,
+  type CombatProposalAlternative,
   type CombatWorkflowRecord,
   type CheckContext,
   type CommandResult,
@@ -36,12 +40,20 @@ import {
   specificInjuryLocations,
   resolveWeaponQualities,
   unsupportedWeaponQualityIds,
+  coverBlocksInjury,
+  emptyCoverLocations,
+  normalizeCoverLocations,
+  rankBattleWearOptions,
+  rankLocationOptions,
+  type BattleWearDecisionOption,
+  type LocationDecisionOption,
 } from "@witch-iron/rules";
 import { assertEffectRevision, contributionsFromInjury, persistReconciledEffectState, readActorEffectState, reconcileActorEffectState } from "./effect-state.ts";
 import { buildActorCombatProfile } from "./combat-profile.ts";
 import { renderCombatWorkflowCard } from "./chat/combat-card.ts";
 import { attackManeuverDefinition, responseManeuverDefinition } from "./combat-maneuvers.ts";
 import { assembleCheck } from "./check-builder.ts";
+import { normalizeCombatInstinctProfile } from "./combat-instincts.ts";
 
 export interface CombatUser { id: string; isGM: boolean }
 export interface CombatMessageDocument {
@@ -83,7 +95,7 @@ export async function workflowForMessage(
 ): Promise<CombatWorkflowRecord | undefined> {
   const message = await environment.resolveMessage(messageUuid);
   const record = message?.flags.witchIron?.combatWorkflow;
-  return record ? freezeDeep(structuredClone(record)) : undefined;
+  return record ? freezeDeep(normalizePersistedRecord(record)) : undefined;
 }
 
 export async function legalActionsForWorkflow(
@@ -103,8 +115,9 @@ export async function legalActionsForWorkflow(
   const ownsRole = (role: CombatParticipantRole | undefined) => role === "initiator" ? ownsInitiator : ownsOpposition;
   const actions: WitchIronCommand["type"][] = [];
   if (record.status === "awaitingResponse" && (gm || ownsOpposition)) actions.push("combat.respond");
-  if ((["awaitingResponse", "awaitingCost", "awaitingLocation"].includes(record.status) || Boolean(record.avoidance)) && (gm || ownsInitiator || (record.oppositionCheck && ownsOpposition))) actions.push("combat.editCheck");
+  if ((["awaitingResponse", "awaitingCost", "awaitingLocation", "awaitingCoverAndInitialLocation", "awaitingCoverReview"].includes(record.status) || Boolean(record.avoidance)) && (gm || ownsInitiator || (record.oppositionCheck && ownsOpposition))) actions.push("combat.editCheck");
   if (record.status === "awaitingCost" && (gm || ownsRole(record.actingAttacker))) actions.push("combat.recordCost");
+  if ((record.status === "awaitingCoverAndInitialLocation" || record.status === "awaitingCoverReview") && (gm || ownsRole(record.actingDefender))) actions.push("combat.cover.confirm");
   if (record.status === "awaitingLocation" && (gm || ownsRole(record.actingDefender))) actions.push("combat.chooseLocation");
   if (record.status === "awaitingAdjustment" && (gm || ownsRole(record.actingAttacker))) actions.push("combat.adjustLocation");
   if (record.status === "awaitingBattleWear") {
@@ -112,8 +125,66 @@ export async function legalActionsForWorkflow(
     if (!record.battleWear?.defender && (gm || ownsRole(record.actingDefender))) actions.push("combat.commitBattleWear");
   }
   if (record.status === "readyToResolve" && gm) actions.push("combat.resolve");
+  if (gm && !terminal(record.status) && ["awaitingCoverAndInitialLocation", "awaitingCoverReview", "awaitingLocation", "awaitingBattleWear"].includes(record.status)) actions.push("combat.instinct.propose");
+  if (gm && record.proposals?.some((proposal) => proposal.valid)) actions.push("combat.instinct.approve", "combat.instinct.disable");
   if (!terminal(record.status) && (gm || (record.status === "awaitingResponse" && ownsInitiator))) actions.push("combat.cancel");
   return Object.freeze(actions);
+}
+
+export async function coverViewForWorkflow(
+  environment: Pick<CombatWorkflowEnvironment, "resolveMessage">,
+  messageUuid: string,
+) {
+  const record = await workflowForMessage(environment, messageUuid);
+  if (!record) throw new Error("Combat workflow ChatMessage not found.");
+  const actingDefenderActorUuid = record.actingDefender ? participantFor(record, record.actingDefender).actorUuid : undefined;
+  const finalLocation = record.location?.final;
+  return freezeDeep({ phase: record.status,
+    ...(actingDefenderActorUuid ? { actingDefenderActorUuid } : {}),
+    ...(record.cover ? { cover: structuredClone(record.cover) } : {}),
+    ...(record.location?.initial ? { initialLocation: record.location.initial } : {}),
+    ...(finalLocation ? { finalLocation, finalLocationCovered: record.cover?.locations[finalLocation] === true } : {}),
+    ...(record.blockedByCover ? { blockedByCover: structuredClone(record.blockedByCover) } : {}),
+    proposals: structuredClone(record.proposals ?? []) });
+}
+
+export async function legalPreviewsForWorkflow(
+  environment: Pick<CombatWorkflowEnvironment, "resolveMessage" | "resolveActor" | "createId">,
+  messageUuid: string,
+) {
+  const message = await environment.resolveMessage(messageUuid);
+  const record = requireRecord(message);
+  return legalCombatPreviewsForRecord(record, environment);
+}
+
+export async function previewDamageForWorkflow(
+  environment: Pick<CombatWorkflowEnvironment, "resolveMessage" | "resolveActor" | "createId">,
+  messageUuid: string,
+  weaponWear: number,
+  armorWearAllocations: readonly ArmorWearAllocation[],
+  locationPath?: readonly HitLocation[],
+) {
+  const message = await environment.resolveMessage(messageUuid);
+  const record = requireRecord(message);
+  if (!["awaitingCoverAndInitialLocation", "awaitingCoverReview", "awaitingLocation", "awaitingAdjustment", "awaitingBattleWear"].includes(record.status)) {
+    throw new Error("Damage previews require an active location or Battle Wear phase.");
+  }
+  const path = locationPath ? [...locationPath] : record.location?.path ? [...record.location.path] : record.location?.final ? [record.location.final] : [];
+  if (path.length < 1) throw new Error("A Damage preview requires a Hit Location path.");
+  path.forEach(requireLocation);
+  for (let index = 1; index < path.length; index += 1) {
+    if (!hitLocationsAdjacent(path[index - 1]!, path[index]!)) throw new Error("The preview path contains an illegal Hit Location jump.");
+  }
+  if (record.status === "awaitingAdjustment" && path[0] !== record.location?.initial) throw new Error("The preview path must begin at the confirmed initial Hit Location.");
+  if (record.status === "awaitingCoverReview" && (path.length !== 1 || path[0] !== record.location?.final)) throw new Error("A forced-location Cover review cannot move the attack.");
+  const hitsSpent = Math.max(0, path.length - 1) * 2;
+  if (hitsSpent > (record.availableHits ?? 0)) throw new Error("The preview path costs more Hits than are available.");
+  const final = path.at(-1);
+  if (!final) throw new Error("The final Hit Location is missing.");
+  if (record.status !== "awaitingBattleWear" && (weaponWear !== 0 || armorWearAllocations.length > 0)) throw new Error("Battle Wear cannot enter a location preview before its phase.");
+  const defender = await actorForRole(record, record.actingDefender!, environment);
+  if (record.status === "awaitingBattleWear") validateArmorAllocations(defender, final, armorWearAllocations);
+  return authoritativeDamagePreview(record, final, environment, weaponWear, armorWearAllocations, path);
 }
 
 async function start(command: Extract<CombatCommand, { type: "combat.start" }>, env: CombatWorkflowEnvironment): Promise<CommandResult> {
@@ -188,6 +259,16 @@ async function transition(command: Exclude<CombatCommand, { type: "combat.start"
   assertCommandId(command.commandId);
   const message = await env.resolveMessage(command.workflowMessageUuid);
   const current = requireRecord(message);
+  const instinctReceipt = current.instinctReceipts?.find((receipt) => receipt.commandId === command.commandId);
+  if (instinctReceipt && command.type.startsWith("combat.instinct.")) {
+    return { ok: true, commandType: command.type, data: snapshot(current), events: [] };
+  }
+  if (command.type === "combat.cover.confirm" && current.coverReceipt?.commandId === command.commandId && current.cover) {
+    return { ok: true, commandType: command.type, data: snapshot(current), events: [] };
+  }
+  if (command.type === "combat.adjustLocation" && current.terminalReceipt?.commandId === command.commandId && current.blockedByCover) {
+    return { ok: true, commandType: command.type, data: snapshot(current), events: [] };
+  }
   if (command.type === "combat.resolve" && current.status === "resolved" && current.resolution) {
     return { ok: true, commandType: command.type, data: snapshot(current.resolution), events: [] };
   }
@@ -264,7 +345,7 @@ async function transition(command: Exclude<CombatCommand, { type: "combat.start"
       break;
     }
     case "combat.editCheck": {
-      if (!(["awaitingResponse", "awaitingCost", "awaitingLocation"].includes(record.status) || record.avoidance)) {
+      if (!(["awaitingResponse", "awaitingCost", "awaitingLocation", "awaitingCoverAndInitialLocation", "awaitingCoverReview"].includes(record.status) || record.avoidance)) {
         throw new Error("Checks can only be edited before a Hit Location is confirmed.");
       }
       if (command.role === "opposition" && !record.oppositionCheck) throw new Error("The opposition Check has not been rolled yet.");
@@ -282,7 +363,7 @@ async function transition(command: Exclude<CombatCommand, { type: "combat.start"
         if (command.role === "initiator") record.initiatorCheck = structuredClone(priorEdit.originalCheck);
         else record.oppositionCheck = structuredClone(priorEdit.originalCheck);
         delete record.checkEdits?.[command.role];
-        delete record.cost; delete record.location; delete record.battleWear; delete record.resolution; delete record.avoidance; delete record.error;
+        resetPostCheckState(record);
         if (record.oppositionCheck) applyQuarrelState(record);
         else {
           record.status = "awaitingResponse";
@@ -332,7 +413,7 @@ async function transition(command: Exclude<CombatCommand, { type: "combat.start"
         rerolls: (priorEdit?.rerolls ?? 0) + (command.reroll ? 1 : 0),
         updatedByUserId: env.user().id,
       };
-      delete record.cost; delete record.location; delete record.battleWear; delete record.resolution; delete record.avoidance; delete record.error;
+      resetPostCheckState(record);
       if (record.oppositionCheck) applyQuarrelState(record);
       else {
         record.status = "awaitingResponse";
@@ -346,7 +427,43 @@ async function transition(command: Exclude<CombatCommand, { type: "combat.start"
       requireStatus(record, "awaitingCost"); await authorizeRole(record, record.actingAttacker, env, "record the cost");
       const note = boundedText(command.note, "Victory-at-a-Cost note", 1000, false);
       record.cost = { required: true, ...(note ? { note } : {}), recordedByUserId: env.user().id };
-      record.status = "awaitingLocation"; eventType = "combat.costRecorded"; eventPayload = { note };
+      record.status = coverPhaseFor(record); eventType = "combat.costRecorded"; eventPayload = { note };
+      break;
+    }
+    case "combat.cover.confirm": {
+      if (record.status !== "awaitingCoverAndInitialLocation" && record.status !== "awaitingCoverReview") throw new Error(`combat command requires a Cover phase; current state is ${record.status}.`);
+      await authorizeRole(record, record.actingDefender, env, "confirm Cover");
+      const defender = participantFor(record, record.actingDefender!);
+      if (command.actingDefenderActorUuid !== defender.actorUuid) throw new Error("Cover must belong to the current acting defender.");
+      const locations = normalizeCoverLocations(command.locations);
+      const sourceLabel = command.sourceLabel === undefined ? undefined : boundedText(command.sourceLabel, "Cover source label", 80, false);
+      const forcedLocationReview = record.status === "awaitingCoverReview";
+      if (forcedLocationReview && command.initialLocation !== undefined) throw new Error("A forced-location Cover review cannot select an initial location.");
+      if (!forcedLocationReview && command.initialLocation === undefined) throw new Error("Normal Cover confirmation requires an initial Hit Location.");
+      const snapshotValue = coverSnapshot(command.commandId, record, defender.actorUuid, locations, sourceLabel, env);
+      record.cover = snapshotValue;
+      record.coverReceipt = { commandId: command.commandId, resultRevision: record.revision + 1, snapshotId: snapshotValue.snapshotId };
+      expireProposals(record);
+      if (forcedLocationReview) {
+        const final = record.location?.final;
+        if (!final) throw new Error("The forced Hit Location is missing.");
+        if (coverBlocksInjury(locations, final)) {
+          blockByCover(record, command.commandId, final, [final], env);
+          eventType = "combat.coverBlockedInjury";
+          eventPayload = { cover: snapshotValue, resolution: record.blockedByCover! };
+        } else {
+          record.status = "awaitingBattleWear";
+          record.battleWear = {};
+          eventType = "combat.coverConfirmed";
+          eventPayload = { cover: snapshotValue, finalLocation: final };
+        }
+      } else {
+        const initial = requireLocation(command.initialLocation!);
+        record.location = { initial };
+        record.status = "awaitingAdjustment";
+        eventType = "combat.coverConfirmed";
+        eventPayload = { cover: snapshotValue, initialLocation: initial };
+      }
       break;
     }
     case "combat.chooseLocation": {
@@ -354,6 +471,46 @@ async function transition(command: Exclude<CombatCommand, { type: "combat.start"
       const location = requireLocation(command.initialLocation);
       record.location = { initial: location }; record.status = "awaitingAdjustment";
       eventType = "combat.locationChosen"; eventPayload = { initialLocation: location };
+      break;
+    }
+    case "combat.instinct.propose": {
+      if (!env.user().isGM) throw new Error("Only a GM may create a persisted Combat Instinct proposal.");
+      const actor = await requiredActor(env, command.actorUuid);
+      if (actor.system.stats?.score === undefined) throw new Error("Combat Instincts are available only to NPC/monster Actors in 0.8.");
+      if (![record.initiator.actorUuid, record.opposition.actorUuid].includes(actor.uuid)) throw new Error("The proposed Actor is not a combat participant.");
+      if (record.disabledInstinctActorUuids?.includes(actor.uuid)) throw new Error("Combat Instincts are disabled for this Actor in this workflow.");
+      const proposal = await createInstinctProposal(record, actor, command.decisionType, env);
+      expireProposals(record, actor.uuid, command.decisionType);
+      record.proposals ??= [];
+      record.proposals.push(proposal);
+      record.instinctReceipts ??= [];
+      record.instinctReceipts.push({ commandId: command.commandId, proposalId: proposal.proposalId, resultRevision: record.revision + 1, action: "propose" });
+      eventType = "combat.instinctProposalCreated";
+      eventPayload = { proposal };
+      break;
+    }
+    case "combat.instinct.disable": {
+      if (!env.user().isGM) throw new Error("Only a GM may disable Combat Instincts for a workflow.");
+      if (![record.initiator.actorUuid, record.opposition.actorUuid].includes(command.actorUuid)) throw new Error("The Actor is not a combat participant.");
+      record.disabledInstinctActorUuids = [...new Set([...(record.disabledInstinctActorUuids ?? []), command.actorUuid])];
+      expireProposals(record, command.actorUuid);
+      record.instinctReceipts ??= [];
+      record.instinctReceipts.push({ commandId: command.commandId, resultRevision: record.revision + 1, action: "disable" });
+      eventType = "combat.instinctDisabled";
+      eventPayload = { actorUuid: command.actorUuid };
+      break;
+    }
+    case "combat.instinct.approve": {
+      if (!env.user().isGM) throw new Error("Only a GM may approve a Combat Instinct proposal.");
+      const proposal = record.proposals?.find((value) => value.proposalId === command.proposalId);
+      if (!proposal || !proposal.valid) throw new Error("The Combat Instinct proposal is missing or expired.");
+      if (proposal.createdRevision !== record.revision) throw new Error("The Combat Instinct proposal is stale and must be recomputed.");
+      await applyApprovedProposal(record, proposal, command.commandId, env);
+      proposal.valid = false;
+      record.instinctReceipts ??= [];
+      record.instinctReceipts.push({ commandId: command.commandId, proposalId: proposal.proposalId, resultRevision: record.revision + 1, action: "approve" });
+      eventType = record.status === "blockedByCover" ? "combat.coverBlockedInjury" : "combat.instinctProposalApproved";
+      eventPayload = { proposalId: proposal.proposalId, decisionType: proposal.decisionType, resultingStatus: record.status, ...(record.blockedByCover ? { resolution: record.blockedByCover } : {}) };
       break;
     }
     case "combat.adjustLocation": {
@@ -370,9 +527,16 @@ async function transition(command: Exclude<CombatCommand, { type: "combat.start"
       const hitsSpent = (command.path.length - 1) * 2;
       const available = record.availableHits ?? 0;
       if (hitsSpent > available) throw new Error("The Hit Location path costs more Hits than are available.");
-      record.location = { initial, path: [...command.path], final: command.path[command.path.length - 1]!, hitsSpent, hitsRemaining: available - hitsSpent };
-      record.status = "awaitingBattleWear"; record.battleWear = {};
-      eventType = "combat.locationAdjusted"; eventPayload = { ...record.location };
+      const final = command.path[command.path.length - 1]!;
+      record.location = { initial, path: [...command.path], final, hitsSpent, hitsRemaining: available - hitsSpent };
+      expireProposals(record);
+      if (record.cover && coverBlocksInjury(record.cover.locations, final)) {
+        blockByCover(record, command.commandId, final, command.path, env);
+        eventType = "combat.coverBlockedInjury"; eventPayload = { ...record.location, cover: record.cover, resolution: record.blockedByCover! };
+      } else {
+        record.status = "awaitingBattleWear"; record.battleWear = {};
+        eventType = "combat.locationAdjusted"; eventPayload = { ...record.location };
+      }
       break;
     }
     case "combat.commitBattleWear": {
@@ -595,6 +759,265 @@ async function resolveWorkflow(
   }
 }
 
+export async function legalCombatPreviewsForRecord(
+  record: CombatWorkflowRecord,
+  env: Pick<CombatWorkflowEnvironment, "resolveActor" | "createId">,
+): Promise<readonly CombatProposalAlternative[]> {
+  if (record.status === "awaitingCoverAndInitialLocation" || record.status === "awaitingLocation") {
+    const cover = record.cover?.locations ?? emptyCoverLocations();
+    const options = await authoritativeLocationOptions(record, cover, env);
+    return freezeDeep(options.map((option) => alternative(option.optionId, `${labelLocation(option.location)} projects ${option.preview.finalDamage} Damage.`, option.preview)));
+  }
+  if (record.status === "awaitingCoverReview") {
+    const final = record.location?.final;
+    if (!final) throw new Error("The forced Hit Location is missing.");
+    const preview = await authoritativeDamagePreview(record, final, env);
+    return freezeDeep([alternative(`location:${final}`, `${labelLocation(final)} is the forced location and projects ${preview.finalDamage} Damage.`, preview)]);
+  }
+  if (record.status === "awaitingBattleWear") {
+    const actorUuid = participantFor(record, record.actingDefender!).actorUuid;
+    const actor = await requiredActor(env, actorUuid);
+    const options = await authoritativeBattleWearOptions(record, actor, env);
+    return freezeDeep(options.map((option) => alternative(option.optionId, `${option.preview.wearSpent} Wear projects ${option.preview.finalDamage} Damage.`, option.preview)));
+  }
+  return Object.freeze([]);
+}
+
+async function createInstinctProposal(
+  record: CombatWorkflowRecord,
+  actor: FoundryActorDocument,
+  decisionType: Extract<WitchIronCommand, { type: "combat.instinct.propose" }>["decisionType"],
+  env: CombatWorkflowEnvironment,
+): Promise<CombatInstinctProposal> {
+  const profile = normalizeCombatInstinctProfile(actor.system.combatInstincts);
+  if (profile.executionMode === "askGM") throw new Error("This Actor's Combat Instincts are set to Ask GM.");
+  const base = {
+    proposalId: env.createId(), actorUuid: actor.uuid, workflowId: record.workflowId,
+    evaluatedRevision: record.revision, createdRevision: record.revision + 1,
+    policySchemaVersion: profile.schemaVersion, createdAt: iso(env.now()), createdByUserId: env.user().id, valid: true,
+  };
+  if (decisionType === "coverAndInitialLocation" || decisionType === "locationChoice") {
+    const expected = decisionType === "coverAndInitialLocation" ? "awaitingCoverAndInitialLocation" : "awaitingLocation";
+    requireStatus(record, expected);
+    requireProposalActor(record, actor.uuid, record.actingDefender);
+    if (profile.locationPolicy === "manual") throw new Error("This Actor's location policy requires manual choice.");
+    const locations = decisionType === "locationChoice" ? record.cover?.locations ?? emptyCoverLocations() : proposedCover(profile);
+    const options = await authoritativeLocationOptions(record, locations, env);
+    const randomIndex = needsRandom(profile.locationPolicy, profile.locationTieBreakers)
+      ? authoritativeRandomIndex(options, profile.locationPolicy, profile.locationTieBreakers, env.random())
+      : undefined;
+    const ranked = rankLocationOptions(options, profile.locationPolicy, profile.locationTieBreakers, randomIndex);
+    const selected = ranked[0]!;
+    const rankedAlternatives = ranked.map((option) => alternative(option.optionId, locationReason(profile.locationPolicy, option), option.preview));
+    const randomReceipt = randomIndex === undefined ? undefined : { receiptId: env.createId(), selectedIndex: randomIndex, optionIds: options.map((option) => option.optionId) };
+    if (decisionType === "coverAndInitialLocation") return freezeDeep({ ...base, decisionType, selectedOptionId: selected.optionId, rankedAlternatives,
+      payload: { locations, ...(profile.coverPolicy.sourceLabel ? { sourceLabel: profile.coverPolicy.sourceLabel } : {}), initialLocation: selected.location }, ...(randomReceipt ? { randomReceipt } : {}) });
+    return freezeDeep({ ...base, decisionType, selectedOptionId: selected.optionId, rankedAlternatives,
+      payload: { initialLocation: selected.location }, ...(randomReceipt ? { randomReceipt } : {}) });
+  }
+  if (decisionType === "calledShotCoverReview") {
+    requireStatus(record, "awaitingCoverReview");
+    requireProposalActor(record, actor.uuid, record.actingDefender);
+    const locations = proposedCover(profile);
+    const final = record.location?.final;
+    if (!final) throw new Error("The forced Hit Location is missing.");
+    const preview = await authoritativeDamagePreview(record, final, env);
+    const optionId = `cover-review:${record.workflowId}:${record.revision}`;
+    return freezeDeep({ ...base, decisionType, selectedOptionId: optionId,
+      rankedAlternatives: [alternative(optionId, locations[final] ? "Configured Cover blocks the forced location." : "The forced location is uncovered.", preview)],
+      payload: { locations, ...(profile.coverPolicy.sourceLabel ? { sourceLabel: profile.coverPolicy.sourceLabel } : {}) } });
+  }
+  requireStatus(record, "awaitingBattleWear");
+  const role = participantFor(record, record.actingAttacker!).actorUuid === actor.uuid ? "attacker"
+    : participantFor(record, record.actingDefender!).actorUuid === actor.uuid ? "defender" : undefined;
+  if (!role) throw new Error("The Actor cannot commit Battle Wear in this workflow.");
+  const options = await authoritativeBattleWearOptions(record, actor, env, role);
+  const goal = role === "attacker" ? profile.battleWearPolicy.offensiveGoal : profile.battleWearPolicy.defensiveGoal;
+  const maximum = role === "attacker" ? profile.battleWearPolicy.maximumWeaponWear : profile.battleWearPolicy.maximumArmorWear;
+  const ranked = rankBattleWearOptions(options, goal, maximum, profile.battleWearPolicy.neverBreakEquipment, profile.battleWearPolicy.allowZeroDamagePrevention);
+  if (ranked.length === 0) throw new Error("This Actor's Battle Wear policy requires manual choice.");
+  const selected = ranked[0]!;
+  const allocations = allocationsForOption(selected.optionId, selected.preview.previewId, record, actor, role);
+  return freezeDeep({ ...base, decisionType, selectedOptionId: selected.optionId,
+    rankedAlternatives: ranked.map((option) => alternative(option.optionId, `${option.preview.wearSpent} Wear projects ${option.preview.finalDamage} Damage.`, option.preview)),
+    payload: { role, allocations } });
+}
+
+async function applyApprovedProposal(record: CombatWorkflowRecord, proposal: CombatInstinctProposal, commandId: string, env: CombatWorkflowEnvironment): Promise<void> {
+  if (proposal.decisionType === "coverAndInitialLocation" || proposal.decisionType === "calledShotCoverReview") {
+    const expected = proposal.decisionType === "coverAndInitialLocation" ? "awaitingCoverAndInitialLocation" : "awaitingCoverReview";
+    requireStatus(record, expected);
+    requireProposalActor(record, proposal.actorUuid, record.actingDefender);
+    const locations = normalizeCoverLocations(proposal.payload.locations);
+    const defender = participantFor(record, record.actingDefender!);
+    const cover = coverSnapshot(commandId, record, defender.actorUuid, locations, proposal.payload.sourceLabel, env);
+    record.cover = cover;
+    record.coverReceipt = { commandId, resultRevision: record.revision + 1, snapshotId: cover.snapshotId };
+    if (proposal.decisionType === "coverAndInitialLocation") {
+      const initial = requireLocation(proposal.payload.initialLocation);
+      record.location = { initial };
+      record.status = "awaitingAdjustment";
+    } else {
+      const final = record.location?.final;
+      if (!final) throw new Error("The forced Hit Location is missing.");
+      if (coverBlocksInjury(locations, final)) blockByCover(record, commandId, final, [final], env);
+      else { record.status = "awaitingBattleWear"; record.battleWear = {}; }
+    }
+    return;
+  }
+  if (proposal.decisionType === "locationChoice") {
+    requireStatus(record, "awaitingLocation");
+    requireProposalActor(record, proposal.actorUuid, record.actingDefender);
+    record.location = { initial: requireLocation(proposal.payload.initialLocation) };
+    record.status = "awaitingAdjustment";
+    return;
+  }
+  requireStatus(record, "awaitingBattleWear");
+  const actor = await requiredActor(env, proposal.actorUuid);
+  const freshOptions = await authoritativeBattleWearOptions(record, actor, env, proposal.payload.role);
+  if (!freshOptions.some((option) => option.optionId === proposal.selectedOptionId)) throw new Error("The proposed Battle Wear option is no longer legal.");
+  if (proposal.payload.role === "attacker") {
+    requireProposalActor(record, actor.uuid, record.actingAttacker);
+    if (record.battleWear?.attacker) throw new Error("Attacker Battle Wear is already committed.");
+    const allocation = proposal.payload.allocations[0];
+    const weaponWear = allocation?.wear ?? 0;
+    const selected = participantFor(record, record.actingAttacker!).weaponItemId;
+    if (weaponWear > 0 && (!selected || actor.items.get(selected)?.uuid !== allocation?.itemUuid)) throw new Error("The proposed Weapon allocation no longer matches the selected Weapon.");
+    record.battleWear ??= {};
+    record.battleWear.attacker = { role: "attacker", weaponWear, committedByUserId: env.user().id };
+  } else {
+    requireProposalActor(record, actor.uuid, record.actingDefender);
+    if (record.battleWear?.defender) throw new Error("Defender Battle Wear is already committed.");
+    const final = record.location?.final;
+    if (!final) throw new Error("The final Hit Location is missing.");
+    const allocations = proposal.payload.allocations.filter((allocation) => allocation.wear > 0).map((allocation) => {
+      const item = [...actor.items].find((value) => value.uuid === allocation.itemUuid);
+      if (!item) throw new Error(`Proposed Armor Item no longer exists: ${allocation.itemUuid}`);
+      return { armorItemId: item.id, armorItemName: item.name, amount: allocation.wear };
+    });
+    validateArmorAllocations(actor, final, allocations);
+    record.battleWear ??= {};
+    record.battleWear.defender = { role: "defender", armorWearAllocations: allocations, committedByUserId: env.user().id };
+  }
+  if (record.battleWear?.attacker && record.battleWear?.defender) record.status = "readyToResolve";
+}
+
+async function authoritativeLocationOptions(record: CombatWorkflowRecord, cover: Readonly<Record<HitLocation, boolean>>, env: Pick<CombatWorkflowEnvironment, "resolveActor" | "createId">): Promise<LocationDecisionOption[]> {
+  return Promise.all(HIT_LOCATIONS.map(async (location) => ({ optionId: `location:${location}`, location, covered: cover[location], preview: await authoritativeDamagePreview(record, location, env) })));
+}
+
+async function authoritativeBattleWearOptions(record: CombatWorkflowRecord, actor: FoundryActorDocument, env: Pick<CombatWorkflowEnvironment, "resolveActor" | "createId">, forcedRole?: "attacker" | "defender"): Promise<BattleWearDecisionOption[]> {
+  const role = forcedRole ?? (participantFor(record, record.actingDefender!).actorUuid === actor.uuid ? "defender" : "attacker");
+  const final = record.location?.final;
+  if (!final) throw new Error("The final Hit Location is missing.");
+  const locationPath = record.location?.path ?? [final];
+  if (role === "attacker") {
+    const participant = participantFor(record, record.actingAttacker!);
+    const item = participant.weaponItemId ? actor.items.get(participant.weaponItemId) : undefined;
+    const remaining = item ? Math.max(0, Number(item.system.baseDamage) - Number(item.system.wear)) : 0;
+    return Promise.all(Array.from({ length: remaining + 1 }, async (_, wear) => ({ optionId: `wear:attacker:${wear}`, preview: await authoritativeDamagePreview(record, final, env, wear, undefined, locationPath) })));
+  }
+  const armor = buildActorCombatProfile(actor).armor.filter((item) => item.equipped && item.coveredLocations.includes(final));
+  const combinations: Array<Array<{ armorItemId: string; amount: number }>> = [];
+  const walk = (index: number, values: Array<{ armorItemId: string; amount: number }>) => {
+    if (index === armor.length) { combinations.push(values); return; }
+    const item = armor[index]!;
+    const remaining = item.wearStateByLocation[final].remaining;
+    for (let amount = 0; amount <= remaining; amount += 1) walk(index + 1, [...values, { armorItemId: item.itemId, amount }]);
+  };
+  walk(0, []);
+  return Promise.all(combinations.map(async (allocations) => {
+    const key = allocations.map((value) => `${value.armorItemId}:${value.amount}`).join(",") || "none";
+    return { optionId: `wear:defender:${key}`, preview: await authoritativeDamagePreview(record, final, env, undefined, allocations, locationPath) };
+  }));
+}
+
+async function authoritativeDamagePreview(
+  record: CombatWorkflowRecord,
+  location: HitLocation,
+  env: Pick<CombatWorkflowEnvironment, "resolveActor" | "createId">,
+  weaponWearOverride?: number,
+  armorAllocationsOverride?: readonly { armorItemId: string; amount: number }[],
+  locationPathOverride?: readonly HitLocation[],
+): Promise<CombatOptionPreview> {
+  const attackerRole = record.actingAttacker!;
+  const defenderRole = record.actingDefender!;
+  const attacker = await actorForRole(record, attackerRole, env);
+  const defender = await actorForRole(record, defenderRole, env);
+  const attackerParticipant = participantFor(record, attackerRole);
+  const attackerProfile = buildActorCombatProfile(attacker, attackerParticipant.weaponItemId);
+  const defenderProfile = buildActorCombatProfile(defender);
+  const weapon = attackerParticipant.weaponItemId ? embedded(attacker, attackerParticipant.weaponItemId, "weapon") : undefined;
+  if (weapon) requireConfiguredWeapon(weapon);
+  const attackQualities = weapon ? resolveWeaponQualities(weapon.system.traitIds ?? []) : resolveWeaponQualities([]);
+  const defendingParticipant = participantFor(record, defenderRole);
+  const defendingWeapon = defenderRole === "opposition" && defendingParticipant.weaponItemId ? embedded(defender, defendingParticipant.weaponItemId, "weapon") : undefined;
+  const defenseQualities = defendingWeapon ? resolveWeaponQualities(defendingWeapon.system.traitIds ?? []) : resolveWeaponQualities([]);
+  const shieldArmor = defenderRole === "opposition" && record.response?.maneuvers?.includes("melee") ? defenseQualities.shieldArmor : 0;
+  const weaponEffectiveDamage = weapon ? attackerProfile.selectedWeapon?.effectiveDamage ?? 0 : attackerProfile.legacyWeaponDamageFallback;
+  const actorBaseSoak = defenderProfile.baseSoakByLocation[location];
+  const armorEffectiveSoak = Math.max(0, defenderProfile.armorValueByLocation[location] - attackQualities.rend) * (attackQualities.superficial ? 2 : 1) + shieldArmor;
+  const weaponWear = weaponWearOverride ?? record.battleWear?.attacker?.weaponWear ?? 0;
+  const allocations = armorAllocationsOverride ?? record.battleWear?.defender?.armorWearAllocations ?? [];
+  const armorWear = allocations.reduce((sum, value) => sum + value.amount, 0);
+  const locationPath = locationPathOverride ? [...locationPathOverride] : [location];
+  const request = { attackerDamage: attackerProfile.baseDamage + weaponEffectiveDamage + attackQualities.damageBonus,
+    defenderSoak: actorBaseSoak + armorEffectiveSoak, netHits: record.availableHits ?? 0,
+    initialLocation: locationPath[0]!, locationPath: locationPath.slice(1), weaponWearSpent: weaponWear, armorWearSpent: armorWear };
+  const maximumResult = resolveCombatDamage({ ...request, armorRolls: Array.from({ length: armorWear }, () => 1) });
+  const averageResult = resolveCombatDamage({ ...request, armorRolls: Array.from({ length: armorWear }, (_, index) => index % 2 ? 4 : 3) });
+  const minimumResult = resolveCombatDamage({ ...request, armorRolls: Array.from({ length: armorWear }, () => 6) });
+  const breaksEquipment = weaponWear > 0 && weapon ? weaponWear >= Math.max(0, Number(weapon.system.baseDamage) - Number(weapon.system.wear))
+    : allocations.some((allocation) => {
+      const item = defender.items.get(allocation.armorItemId);
+      return Boolean(item && allocation.amount > 0 && allocation.amount >= Number(item.system.armorValue) - Number(item.system.wearByLocation[location]));
+    });
+  return freezeDeep({ previewId: `preview:${record.workflowId}:${record.revision}:${location}:w${weaponWear}:a${allocations.map((value) => `${value.armorItemId}-${value.amount}`).join("_")}`,
+    finalDamage: averageResult.finalDamage, minimumDamage: minimumResult.finalDamage, averageDamage: averageResult.finalDamage, maximumDamage: maximumResult.finalDamage,
+    effectiveProtection: actorBaseSoak + armorEffectiveSoak + averageResult.armorWearSoak,
+    wouldCreateInjury: maximumResult.finalDamage > 0, wearSpent: weaponWear + armorWear, breaksEquipment });
+}
+
+function allocationsForOption(optionId: string, previewId: string, record: CombatWorkflowRecord, actor: FoundryActorDocument, role: "attacker" | "defender") {
+  if (role === "attacker") {
+    const wear = Number(optionId.split(":").at(-1));
+    const itemId = participantFor(record, record.actingAttacker!).weaponItemId;
+    const item = itemId ? actor.items.get(itemId) : undefined;
+    return item ? [{ itemUuid: item.uuid, wear, legalOptionId: optionId, previewId }] : [];
+  }
+  const encoded = optionId.replace(/^wear:defender:/, "");
+  if (encoded === "none") return [];
+  return encoded.split(",").map((entry) => {
+    const separator = entry.lastIndexOf(":");
+    const itemId = entry.slice(0, separator); const wear = Number(entry.slice(separator + 1));
+    const item = actor.items.get(itemId); if (!item) throw new Error(`Armor Item no longer exists: ${itemId}`);
+    const location = record.location!.final;
+    return { itemUuid: item.uuid, ...(location ? { location } : {}), wear, legalOptionId: optionId, previewId };
+  });
+}
+
+function proposedCover(profile: ReturnType<typeof normalizeCombatInstinctProfile>) {
+  if (profile.coverPolicy.mode === "manual") throw new Error("This Actor's Cover policy requires manual choice.");
+  return profile.coverPolicy.mode === "configured" ? normalizeCoverLocations(profile.coverPolicy.locations) : emptyCoverLocations();
+}
+function alternative(optionId: string, reason: string, preview: CombatOptionPreview): CombatProposalAlternative { return { optionId, reason, preview: structuredClone(preview) }; }
+function locationReason(policy: string, option: LocationDecisionOption): string { return `${labelLocation(option.location)} ranked by ${policy}; projected Damage ${option.preview.finalDamage}, protection ${option.preview.effectiveProtection}${option.covered ? ", covered" : ""}.`; }
+function labelLocation(value: HitLocation): string { return value.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/\b\w/g, (letter) => letter.toUpperCase()); }
+function needsRandom(policy: string, ties: readonly string[]): boolean { return policy === "randomLegal" || ties.includes("authoritativeRandom"); }
+function authoritativeRandomIndex(
+  options: readonly LocationDecisionOption[],
+  policy: Parameters<typeof rankLocationOptions>[1],
+  tieBreakers: Parameters<typeof rankLocationOptions>[2],
+  randomValue: number,
+): number {
+  if (policy === "randomLegal") return Math.min(options.length - 1, Math.floor(randomValue * options.length));
+  const possibleWinners = [...new Set(options.map((_, index) => rankLocationOptions(options, policy, tieBreakers, index)[0]!.optionId))]
+    .map((optionId) => options.findIndex((option) => option.optionId === optionId));
+  const chosen = Math.min(possibleWinners.length - 1, Math.floor(randomValue * possibleWinners.length));
+  return possibleWinners[chosen]!;
+}
+function requireProposalActor(record: CombatWorkflowRecord, actorUuid: string, role: CombatParticipantRole | undefined): void { if (!role || participantFor(record, role).actorUuid !== actorUuid) throw new Error("The proposal Actor does not own this combat decision."); }
+
 function participant(actor: FoundryActorDocument, role: CombatParticipantRole, statId: ActorCheckStatId, weaponId?: string, allowAutomaticWeapon = true): CombatParticipant {
   actorCheckTarget(actor, statId);
   if (!weaponId && !allowAutomaticWeapon) return { role, actorUuid: actor.uuid, actorName: actor.name, statId };
@@ -644,7 +1067,7 @@ function applyQuarrelState(record: CombatWorkflowRecord): void {
   if (record.quarrel.netHits < 0) {
     if (record.response?.canCounterInjure !== false) {
       record.actingAttacker = "opposition"; record.actingDefender = "initiator";
-      record.availableHits = Math.abs(record.quarrel.netHits); record.status = "awaitingLocation";
+      record.availableHits = Math.abs(record.quarrel.netHits); record.status = "awaitingCoverAndInitialLocation";
     } else {
       delete record.actingAttacker; delete record.actingDefender; delete record.availableHits;
       record.avoidance = {
@@ -662,8 +1085,10 @@ function applyQuarrelState(record: CombatWorkflowRecord): void {
     const forcedLocation = calledShot?.generalLocation ?? (record.attack?.area ? "torso" : undefined);
     if (forcedLocation) {
       record.location = { initial: forcedLocation, path: [forcedLocation], final: forcedLocation, hitsSpent: 0, hitsRemaining: record.quarrel.netHits };
-      record.status = "awaitingBattleWear";
-    } else record.status = "awaitingLocation";
+    }
+    if (record.quarrel.netHits === 0) record.status = "awaitingCost";
+    else if (forcedLocation) record.status = "awaitingCoverReview";
+    else record.status = "awaitingCoverAndInitialLocation";
   }
 }
 
@@ -722,14 +1147,72 @@ function injuryData(injury: NonNullable<CombatResolutionRecord["injury"]>): Inju
     resolvedEffects: structuredClone(injury.resolvedEffects ?? []), treatment: structuredClone(injury.treatment ?? { requirement: "none" }) };
 }
 
+function coverPhaseFor(record: CombatWorkflowRecord): "awaitingCoverAndInitialLocation" | "awaitingCoverReview" {
+  return record.attack?.calledShot || record.attack?.area ? "awaitingCoverReview" : "awaitingCoverAndInitialLocation";
+}
+
+function coverSnapshot(
+  commandId: string,
+  record: CombatWorkflowRecord,
+  actingDefenderActorUuid: string,
+  locations: Readonly<Record<HitLocation, boolean>>,
+  sourceLabel: string | undefined,
+  env: CombatWorkflowEnvironment,
+): CombatCoverSnapshot {
+  return freezeDeep({ snapshotId: env.createId(), workflowId: record.workflowId, sourceRevision: record.revision,
+    actingDefenderActorUuid, locations: normalizeCoverLocations(locations), ...(sourceLabel ? { sourceLabel } : {}),
+    declaredByUserId: env.user().id, declaredAt: iso(env.now()), commandId, confirmed: true });
+}
+
+function blockByCover(record: CombatWorkflowRecord, commandId: string, finalLocation: HitLocation, path: readonly HitLocation[], env: CombatWorkflowEnvironment): void {
+  if (!record.cover || !coverBlocksInjury(record.cover.locations, finalLocation)) throw new Error("Cover does not block the confirmed final location.");
+  const initial = record.location?.initial ?? path[0];
+  if (!initial) throw new Error("The initial Hit Location is missing.");
+  const hitsSpent = Math.max(0, (path.length - 1) * 2);
+  const resolution = freezeDeep({ outcome: "blockedByCover" as const, resolvedAt: iso(env.now()), resolvedByUserId: env.user().id,
+    actingAttacker: record.actingAttacker!, actingDefender: record.actingDefender!,
+    attackerActorUuid: participantFor(record, record.actingAttacker!).actorUuid,
+    defenderActorUuid: participantFor(record, record.actingDefender!).actorUuid,
+    initialLocation: initial, locationPath: [...path], finalLocation, hitsSpent,
+    hitsRemaining: Math.max(0, (record.availableHits ?? 0) - hitsSpent), coverSnapshotId: record.cover.snapshotId });
+  record.location = { initial, path: [...path], final: finalLocation, hitsSpent, hitsRemaining: resolution.hitsRemaining };
+  record.blockedByCover = resolution;
+  record.terminalReceipt = { commandId, resultRevision: record.revision + 1, outcome: "blockedByCover" };
+  record.status = "blockedByCover";
+  delete record.battleWear;
+  delete record.resolution;
+  delete record.resolutionReceipt;
+  expireProposals(record);
+}
+
+function expireProposals(record: CombatWorkflowRecord, actorUuid?: string, decisionType?: string): void {
+  for (const proposal of record.proposals ?? []) {
+    if ((!actorUuid || proposal.actorUuid === actorUuid) && (!decisionType || proposal.decisionType === decisionType)) proposal.valid = false;
+  }
+}
+
+function resetPostCheckState(record: CombatWorkflowRecord): void {
+  delete record.cost; delete record.location; delete record.cover; delete record.coverReceipt; delete record.terminalReceipt;
+  delete record.blockedByCover; delete record.battleWear; delete record.resolution; delete record.resolutionReceipt;
+  delete record.avoidance; delete record.error; expireProposals(record);
+}
+
 async function persistMessage(message: CombatMessageDocument, record: CombatWorkflowRecord): Promise<void> {
-  await message.update({ "flags.witchIron.combatWorkflow": structuredClone(record), content: renderCombatWorkflowCard(record) });
+  const workflow = structuredClone(record);
+  const replacement = foundry.data.operators?.ForcedReplacement?.create(workflow) ?? workflow;
+  await message.update({ "flags.witchIron.combatWorkflow": replacement, content: renderCombatWorkflowCard(record) });
 }
 
 function requireRecord(message: CombatMessageDocument | null): CombatWorkflowRecord {
   const record = message?.flags.witchIron?.combatWorkflow;
   if (!message || !record) throw new Error("Combat workflow ChatMessage not found.");
-  if (record.schemaVersion !== COMBAT_WORKFLOW_SCHEMA_VERSION) throw new Error("Unsupported combat workflow schema version.");
+  return normalizePersistedRecord(record);
+}
+
+function normalizePersistedRecord(record: CombatWorkflowRecord): CombatWorkflowRecord {
+  const version = Number((record as { schemaVersion: number }).schemaVersion);
+  if (version === 1) return { ...structuredClone(record), schemaVersion: COMBAT_WORKFLOW_SCHEMA_VERSION };
+  if (version !== COMBAT_WORKFLOW_SCHEMA_VERSION) throw new Error("Unsupported combat workflow schema version.");
   return record;
 }
 
@@ -776,7 +1259,7 @@ function braceReady(actor: FoundryActorDocument): boolean {
   return (actor as unknown as { flags?: { witchIron?: { braceReady?: boolean } } }).flags?.witchIron?.braceReady === true;
 }
 function requireLocation(value: HitLocation): HitLocation { if (!(HIT_LOCATIONS as readonly string[]).includes(value)) throw new Error(`Unknown Hit Location: ${value}`); return value; }
-function terminal(status: CombatWorkflowRecord["status"]) { return status === "resolved" || status === "cancelled"; }
+function terminal(status: CombatWorkflowRecord["status"]) { return status === "resolved" || status === "blockedByCover" || status === "cancelled"; }
 function bump(record: CombatWorkflowRecord, env: CombatWorkflowEnvironment): void { record.revision += 1; record.updatedAt = iso(env.now()); delete record.error; }
 function iso(value: number): string { return new Date(value).toISOString(); }
 function boundedText(value: unknown, label: string, max: number, required: boolean): string {

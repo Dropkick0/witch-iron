@@ -1,4 +1,4 @@
-import { HIT_LOCATIONS, type ActorCombatProfile, type HitLocation, type RatedCondition } from "@witch-iron/contracts";
+import { HIT_LOCATIONS, type ActorCombatProfile, type CombatCoverSnapshot, type HitLocation, type RatedCondition } from "@witch-iron/contracts";
 import { buildActorCombatProfile } from "../combat-profile.ts";
 import { buildActorAnatomyProfile } from "../anatomy-profile.ts";
 
@@ -26,11 +26,29 @@ export interface CombatHudActorCandidate { readonly uuid: string; readonly name:
 export function eligibleHudActors(controlled: readonly { actor?: FoundryActorDocument }[], character?: FoundryActorDocument | null): readonly CombatHudActorCandidate[] {
   const actors = new Map<string, FoundryActorDocument>();
   for (const token of controlled) if (token.actor?.isOwner) actors.set(token.actor.uuid, token.actor);
-  if (actors.size === 0 && character?.isOwner) actors.set(character.uuid, character);
+  // An explicitly assigned character is a safe read-only fallback even while
+  // Foundry is still hydrating its effective ownership level after reload.
+  if (actors.size === 0 && character) actors.set(character.uuid, character);
   return Object.freeze([...actors.values()].map((actor) => Object.freeze({ uuid: actor.uuid, name: actor.name, ...(actor.img ? { img: actor.img } : {}), actor })));
 }
 
-export function buildCombatHudView(actor: FoundryActorDocument, selectedWeaponItemId?: string): Readonly<Record<string, unknown>> {
+export function assignedHudActor(user: FoundryUser, actors?: Iterable<FoundryActorDocument> & { get?(id: string): FoundryActorDocument | undefined }): FoundryActorDocument | null {
+  if (user.character) return user.character;
+  const characterId = user._source?.character;
+  if (!actors) return null;
+  if (characterId) {
+    const direct = actors.get?.(characterId);
+    if (direct) return direct;
+    const matched = [...actors].find((actor) => actor.id === characterId || actor.uuid === characterId || actor.uuid === `Actor.${characterId}`);
+    if (matched) return matched;
+  }
+  // Foundry can hydrate the local User before its assigned-character getter/source
+  // is available. Recover only the unambiguous case; never guess among Actors.
+  const owned = [...actors].filter((actor) => actor.isOwner);
+  return owned.length === 1 ? owned[0]! : null;
+}
+
+export function buildCombatHudView(actor: FoundryActorDocument, selectedWeaponItemId?: string, cover?: CombatCoverSnapshot): Readonly<Record<string, unknown>> {
   let profile = buildActorCombatProfile(actor, selectedWeaponItemId);
   if (!profile.selectedWeapon && profile.equippedWeapons.length) profile = buildActorCombatProfile(actor, profile.equippedWeapons[0]!.itemId);
   const weapon = profile.selectedWeapon;
@@ -39,8 +57,9 @@ export function buildCombatHudView(actor: FoundryActorDocument, selectedWeaponIt
     actorUuid: actor.uuid, actorName: actor.name, actorImg: actor.img ?? "icons/svg/mystery-man.svg",
     weapon: weapon ? { name: weapon.name, effectiveDamage: weapon.effectiveDamage, wear: weapon.wearState.current, wearMaximum: weapon.wearState.maximum } : { name: "Unarmed", effectiveDamage: 0, wear: 0, wearMaximum: 0 },
     weaponAmbiguous: profile.equippedWeapons.length > 1,
-    anatomy: HIT_LOCATIONS.map((location) => anatomyView(profile, anatomyProfile, location)),
-    body: { interactive: false, compact: true, locations: HIT_LOCATIONS.map((location) => anatomyView(profile, anatomyProfile, location)) },
+    anatomy: HIT_LOCATIONS.map((location) => anatomyView(profile, anatomyProfile, location, cover)),
+    body: { interactive: false, compact: true, cover: cover?.locations, locations: HIT_LOCATIONS.map((location) => anatomyView(profile, anatomyProfile, location, cover)) },
+    ...(cover ? { activeCover: { sourceLabel: cover.sourceLabel ?? "Cover", locations: HIT_LOCATIONS.filter((location) => cover.locations[location]).map(label) } } : {}),
     conditions: (actor.system.conditions ?? []).filter((condition) => condition.rating > 0).map(conditionView),
     injuries: profile.injuries.map((injury) => ({ itemId: injury.itemId, name: injury.name, location: injury.specificLocationLabel, severity: label(injury.severity), damage: injury.damage, effect: injury.effect })),
   });
@@ -71,7 +90,7 @@ export class CombatHud extends ApplicationBase {
   get selectedActor(): FoundryActorDocument | undefined { return this.candidates.find((candidate) => candidate.uuid === this.selectedActorUuid)?.actor ?? this.candidates[0]?.actor; }
 
   async _prepareContext(): Promise<Record<string, unknown>> {
-    this.candidates = eligibleHudActors(canvas?.tokens?.controlled ?? [], game.user.character);
+    this.candidates = eligibleHudActors(canvas?.tokens?.controlled ?? [], assignedHudActor(game.user, game.actors));
     const storedPinnedUuid = String(game.settings.get("witch-iron", "combatHudPinnedActor") ?? "");
     // Linked Actors use Actor.* UUIDs while unlinked token Actors use
     // Scene.*.Token.* synthetic UUIDs. Both are valid pin targets.
@@ -83,11 +102,13 @@ export class CombatHud extends ApplicationBase {
     if (pinnedUuid) this.selectedActorUuid = pinnedUuid;
     if (!this.candidates.some((candidate) => candidate.uuid === this.selectedActorUuid)) this.selectedActorUuid = this.candidates[0]?.uuid;
     const actor = this.selectedActor;
+    const activeCover = actor ? [...(game.messages ?? [])].reverse().map((message) => message.flags.witchIron?.combatWorkflow)
+      .find((record) => record?.cover?.actingDefenderActorUuid === actor.uuid && !["resolved", "blockedByCover", "cancelled"].includes(record.status))?.cover : undefined;
     return {
       empty: !actor, scale: game.settings.get("witch-iron", "combatHudScale") === "compact" ? "compact" : "normal",
       minimized: game.settings.get("witch-iron", "combatHudMinimized") === true, pinned: Boolean(actor && pinnedUuid === actor.uuid),
       actors: this.candidates.map((candidate) => ({ uuid: candidate.uuid, name: candidate.name, selected: candidate.uuid === actor?.uuid })),
-      ...(actor ? buildCombatHudView(actor, this.selectedWeaponItemId) : {}),
+      ...(actor ? buildCombatHudView(actor, this.selectedWeaponItemId, activeCover) : {}),
     };
   }
 
@@ -124,8 +145,14 @@ export class CombatHud extends ApplicationBase {
 }
 
 export function registerCombatHud(): void {
-  Hooks.once("ready", () => { hud = new CombatHud(); scheduleCombatHudRefresh(); });
-  for (const event of ["canvasReady", "controlToken", "updateActor", "createItem", "updateItem", "deleteItem", "createToken", "updateToken", "deleteToken", "updateScene", "updateUser"]) Hooks.on(event, scheduleCombatHudRefresh);
+  Hooks.once("ready", () => {
+    hud = new CombatHud();
+    scheduleCombatHudRefresh();
+    // The local User can become ready before the world Actor collection has
+    // finished hydrating. Re-resolve the read-only fallback once after startup.
+    setTimeout(scheduleCombatHudRefresh, 750);
+  });
+  for (const event of ["canvasReady", "controlToken", "updateActor", "createItem", "updateItem", "deleteItem", "createToken", "updateToken", "deleteToken", "updateScene", "updateUser", "createChatMessage", "updateChatMessage", "deleteChatMessage"]) Hooks.on(event, scheduleCombatHudRefresh);
 }
 
 export function scheduleCombatHudRefresh(): void {
@@ -138,7 +165,7 @@ export function scheduleCombatHudRefresh(): void {
   }, 75);
 }
 
-function anatomyView(profile: ActorCombatProfile, anatomyProfile: ReturnType<typeof buildActorAnatomyProfile>, location: HitLocation): Readonly<Record<string, unknown>> {
+function anatomyView(profile: ActorCombatProfile, anatomyProfile: ReturnType<typeof buildActorAnatomyProfile>, location: HitLocation, cover?: CombatCoverSnapshot): Readonly<Record<string, unknown>> {
   const armor = profile.armor.filter((item) => item.equipped && item.coveredLocations.includes(location)).map((item) => ({ name: item.name, armorValue: item.effectiveArmorByLocation[location], wear: item.wearStateByLocation[location].current, wearMaximum: item.wearStateByLocation[location].maximum }));
   const trauma = profile.trauma.filter((condition) => condition.location === location).reduce((sum, condition) => sum + condition.rating, 0);
   const side = location.startsWith("left") ? "left" : location.startsWith("right") ? "right" : "none";
@@ -147,8 +174,11 @@ function anatomyView(profile: ActorCombatProfile, anatomyProfile: ReturnType<typ
   const state = root?.state;
   const stateLabel = state?.integrity === "missing" ? `Missing${state.permanence === "permanent" ? " · Permanent" : ""}` : state?.function === "lost" ? "Function Lost" : state?.function === "impaired" ? "Impaired" : state?.integrity === "damaged" ? "Damaged" : "";
   const sensoryLosses = location === "head" ? anatomyProfile.parts.filter((part) => part.categories.includes("sensory") && (part.state.integrity === "missing" || part.state.function !== "functional")).map((part) => part.label) : [];
-  const stateClass = state?.integrity === "missing" ? "is-missing" : state?.function === "lost" ? "is-function-lost" : state?.function === "impaired" ? "is-impaired" : state?.integrity === "damaged" ? "is-damaged" : "";
-  return { id: location, label: label(location), finalSoak: profile.finalSoakByLocation[location], armorValue: profile.armorValueByLocation[location], wear: profile.armorWearCapacityByLocation[location].current, wearMaximum: profile.armorWearCapacityByLocation[location].maximum, trauma, armor, stateClass, stateLabel, sensoryLosses: sensoryLosses.join(", ") };
+  const anatomyClass = state?.integrity === "missing" ? "is-missing" : state?.function === "lost" ? "is-function-lost" : state?.function === "impaired" ? "is-impaired" : state?.integrity === "damaged" ? "is-damaged" : "";
+  const covered = cover?.locations[location] === true;
+  const stateClass = [anatomyClass, covered ? "is-covered" : ""].filter(Boolean).join(" ");
+  return { id: location, label: label(location), finalSoak: profile.finalSoakByLocation[location], armorValue: profile.armorValueByLocation[location], wear: profile.armorWearCapacityByLocation[location].current, wearMaximum: profile.armorWearCapacityByLocation[location].maximum, trauma, armor, stateClass, stateLabel, sensoryLosses: sensoryLosses.join(", "), covered,
+    ariaLabel: `${label(location)}. ${stateLabel || "Intact"}. ${covered ? `Covered by ${cover?.sourceLabel ?? "Cover"}.` : "Uncovered."} Effective Soak ${profile.finalSoakByLocation[location]}. Armor Value ${profile.armorValueByLocation[location]}.` };
 }
 
 function conditionView(condition: RatedCondition): Readonly<Record<string, unknown>> {

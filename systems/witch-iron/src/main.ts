@@ -24,6 +24,11 @@ Hooks.once("init", () => {
     scope: "client", config: true, type: Boolean, default: true,
     onChange: scheduleCombatHudRefresh,
   });
+  game.settings.register("witch-iron", "combatInstinctAutoCommit", {
+    name: "Allow NPC Combat Instinct Auto-commit",
+    hint: "Allow explicitly configured NPCs to submit legal combat choices automatically through the active GM. Disabled by default.",
+    scope: "world", config: true, type: Boolean, default: false,
+  });
   game.settings.register("witch-iron", "combatHudScale", {
     name: "Combat HUD Scale",
     hint: "Use the compact layout on smaller displays or dense scenes.",
@@ -46,4 +51,14 @@ Hooks.once("init", () => {
 
   game.witchIron = Object.freeze({ api });
   Hooks.callAll("witchIron.apiReady", api);
+});
+
+Hooks.on("preUpdateActor", (_actor: FoundryActorDocument, changes: Record<string, unknown>) => {
+  const system = changes.system as Record<string, unknown> | undefined;
+  const flatChange = Object.keys(changes).some((key) => key.startsWith("system.combatInstincts"));
+  if ((system?.combatInstincts !== undefined || flatChange) && !game.user.isGM) {
+    ui.notifications.error("Only a GM may configure Combat Instincts.");
+    return false;
+  }
+  return undefined;
 });

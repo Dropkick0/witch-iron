@@ -56,3 +56,12 @@ export {
   type SupportedWeaponQualityId,
   type WeaponQualityEffects,
 } from "./weapon-qualities.ts";
+export {
+  coverBlocksInjury,
+  emptyCoverLocations,
+  normalizeCoverLocations,
+  rankBattleWearOptions,
+  rankLocationOptions,
+  type BattleWearDecisionOption,
+  type LocationDecisionOption,
+} from "./combat-instincts.ts";

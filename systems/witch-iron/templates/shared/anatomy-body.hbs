@@ -1,4 +1,4 @@
-<div class="wi-body-map{{#if interactive}} is-interactive{{/if}}{{#if compact}} is-compact{{/if}}" role="group" aria-label="Hit Locations">
+<div class="wi-body-map{{#if interactive}} is-interactive{{/if}}{{#if compact}} is-compact{{/if}}{{#if coverEditing}} is-cover-editing{{/if}}" role="group" aria-label="Hit Locations" data-cover-head="{{cover.head}}" data-cover-torso="{{cover.torso}}" data-cover-left-arm="{{cover.leftArm}}" data-cover-right-arm="{{cover.rightArm}}" data-cover-left-leg="{{cover.leftLeg}}" data-cover-right-leg="{{cover.rightLeg}}">
   <svg class="wi-body-silhouette" viewBox="0 0 240 340" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
     <circle class="wi-body-part wi-body-part-head" cx="120" cy="43" r="25" data-action="selectLocation" data-location="head" />
     <path class="wi-body-part wi-body-part-torso" d="M91 78 C99 67 141 67 149 78 L155 164 C151 193 137 205 120 222 C103 205 89 193 85 164 Z" data-action="selectLocation" data-location="torso" />
@@ -15,6 +15,7 @@
           <span class="wi-body-marker-defense"><i class="fa-solid fa-shield-halved" aria-hidden="true"></i> Soak <strong class="wi-number">{{finalSoak}}</strong> · AV <strong class="wi-number">{{armorValue}}</strong></span>
           <span class="wi-body-marker-damage">Projected <strong class="wi-number">{{projectedDamage}}</strong></span>
         </button>
+        {{#if ../coverEditing}}<button type="button" class="wi-cover-toggle wi-cover-toggle-{{id}}{{#if covered}} is-covered{{/if}}" data-action="toggleCover" data-location="{{id}}" aria-pressed="{{covered}}" aria-label="{{coverLabel}}" title="{{coverLabel}}"><i class="fa-solid fa-shield" aria-hidden="true"></i><span>{{#if covered}}Covered{{else}}Cover{{/if}}</span></button>{{/if}}
       {{else}}
         <article class="wi-body-marker wi-body-marker-{{id}} {{stateClass}}" aria-label="{{ariaLabel}}" title="{{title}}">
           <span class="wi-body-marker-name">{{label}}</span>

@@ -1,10 +1,11 @@
-export const WITCH_IRON_API_VERSION = "0.7.0" as const;
+export const WITCH_IRON_API_VERSION = "0.8.0" as const;
 export const EQUIPMENT_SCHEMA_VERSION = 3 as const;
 export const INJURY_SCHEMA_VERSION = 2 as const;
 export const ACTOR_EFFECT_SCHEMA_VERSION = 1 as const;
 export const ACTOR_ANATOMY_SCHEMA_VERSION = 1 as const;
-export const WORLD_SCHEMA_VERSION = 5 as const;
-export const COMBAT_WORKFLOW_SCHEMA_VERSION = 1 as const;
+export const WORLD_SCHEMA_VERSION = 6 as const;
+export const COMBAT_WORKFLOW_SCHEMA_VERSION = 2 as const;
+export const COMBAT_INSTINCT_SCHEMA_VERSION = 1 as const;
 export const CHECK_SETUP_SCHEMA_VERSION = 2 as const;
 
 export type CheckOutcome = "critical" | "success" | "failure" | "fumble";
@@ -428,6 +429,116 @@ export type CombatAttackMode = "melee" | "ranged";
 export type CombatActionId = "weaponAttack" | "weaponResponse" | "dodge";
 export type CombatAttackManeuver = "standard" | "charge" | "calledShot";
 export type CombatResponseManeuver = "melee" | "dodge" | "lightFoot" | "giveGround" | "brace";
+export type CombatInstinctExecutionMode = "askGM" | "propose" | "autoCommit";
+export type LocationPolicy = "manual" | "randomLegal" | "lowestProjectedDamage" | "highestEffectiveProtection" | "protectHead" | "preferCovered";
+export type LocationTieBreaker = "lowestProjectedDamage" | "highestEffectiveProtection" | "lowestLocationSortIndex" | "authoritativeRandom";
+export type CoverPolicyMode = "manual" | "configured" | "none";
+export type BattleWearPolicyGoal = "manual" | "neverSpend" | "minimizeFinalDamage" | "preventInjuryIfPossible" | "maximizeFinalDamage";
+export type CombatInstinctDecisionType = "coverAndInitialLocation" | "calledShotCoverReview" | "locationChoice" | "battleWearAllocation";
+export type CoverLocationState = Readonly<Record<HitLocation, boolean>>;
+
+export interface CombatInstinctProfile {
+  schemaVersion: typeof COMBAT_INSTINCT_SCHEMA_VERSION;
+  executionMode: CombatInstinctExecutionMode;
+  locationPolicy: LocationPolicy;
+  locationTieBreakers: LocationTieBreaker[];
+  coverPolicy: { mode: CoverPolicyMode; locations: CoverLocationState; sourceLabel?: string };
+  battleWearPolicy: {
+    offensiveGoal: BattleWearPolicyGoal;
+    defensiveGoal: BattleWearPolicyGoal;
+    maximumWeaponWear: number;
+    maximumArmorWear: number;
+    neverBreakEquipment: boolean;
+    allowZeroDamagePrevention: boolean;
+  };
+}
+
+export interface CombatCoverSnapshot {
+  snapshotId: string;
+  workflowId: string;
+  sourceRevision: number;
+  actingDefenderActorUuid: string;
+  locations: CoverLocationState;
+  sourceLabel?: string;
+  declaredByUserId: string;
+  declaredAt: string;
+  commandId: string;
+  confirmed: true;
+}
+
+export interface BlockedByCoverResolution {
+  outcome: "blockedByCover";
+  resolvedAt: string;
+  resolvedByUserId: string;
+  actingAttacker: CombatParticipantRole;
+  actingDefender: CombatParticipantRole;
+  attackerActorUuid: string;
+  defenderActorUuid: string;
+  initialLocation: HitLocation;
+  locationPath: HitLocation[];
+  finalLocation: HitLocation;
+  hitsSpent: number;
+  hitsRemaining: number;
+  coverSnapshotId: string;
+}
+
+export interface CombatOptionPreview {
+  previewId: string;
+  finalDamage: number;
+  minimumDamage: number;
+  averageDamage: number;
+  maximumDamage: number;
+  effectiveProtection: number;
+  wouldCreateInjury: boolean;
+  wearSpent: number;
+  breaksEquipment: boolean;
+}
+
+export interface CombatProposalAlternative {
+  optionId: string;
+  reason: string;
+  preview: CombatOptionPreview;
+}
+
+export interface ProposalBase {
+  proposalId: string;
+  actorUuid: string;
+  workflowId: string;
+  evaluatedRevision: number;
+  createdRevision: number;
+  policySchemaVersion: typeof COMBAT_INSTINCT_SCHEMA_VERSION;
+  selectedOptionId: string;
+  rankedAlternatives: CombatProposalAlternative[];
+  createdAt: string;
+  createdByUserId: string;
+  valid: boolean;
+  randomReceipt?: { receiptId: string; selectedIndex: number; optionIds: string[] };
+}
+
+export interface CoverAndInitialLocationProposal extends ProposalBase {
+  decisionType: "coverAndInitialLocation";
+  payload: { locations: CoverLocationState; sourceLabel?: string; initialLocation: HitLocation };
+}
+export interface CalledShotCoverReviewProposal extends ProposalBase {
+  decisionType: "calledShotCoverReview";
+  payload: { locations: CoverLocationState; sourceLabel?: string };
+}
+export interface LocationChoiceProposal extends ProposalBase {
+  decisionType: "locationChoice";
+  payload: { initialLocation: HitLocation };
+}
+export interface BattleWearProposalAllocation {
+  itemUuid: string;
+  location?: HitLocation;
+  wear: number;
+  legalOptionId: string;
+  previewId: string;
+}
+export interface BattleWearAllocationProposal extends ProposalBase {
+  decisionType: "battleWearAllocation";
+  payload: { role: "attacker" | "defender"; allocations: BattleWearProposalAllocation[] };
+}
+export type CombatInstinctProposal = CoverAndInitialLocationProposal | CalledShotCoverReviewProposal | LocationChoiceProposal | BattleWearAllocationProposal;
 export interface CombatCalledShot {
   /** Stable canonical Injury-table target. Absent only on legacy persisted cards. */
   targetId?: InjuryTargetId;
@@ -438,11 +549,14 @@ export interface CombatCalledShot {
 export type CombatWorkflowStatus =
   | "awaitingResponse"
   | "awaitingCost"
+  | "awaitingCoverAndInitialLocation"
+  | "awaitingCoverReview"
   | "awaitingLocation"
   | "awaitingAdjustment"
   | "awaitingBattleWear"
   | "readyToResolve"
   | "resolved"
+  | "blockedByCover"
   | "cancelled";
 
 export interface CombatParticipant {
@@ -590,6 +704,13 @@ export interface CombatWorkflowRecord {
     hitsSpent?: number;
     hitsRemaining?: number;
   };
+  cover?: CombatCoverSnapshot;
+  blockedByCover?: BlockedByCoverResolution;
+  coverReceipt?: { commandId: string; resultRevision: number; snapshotId: string };
+  terminalReceipt?: { commandId: string; resultRevision: number; outcome: "blockedByCover" };
+  proposals?: CombatInstinctProposal[];
+  instinctReceipts?: Array<{ commandId: string; proposalId?: string; resultRevision: number; action: "propose" | "approve" | "disable" }>;
+  disabledInstinctActorUuids?: string[];
   battleWear?: {
     attacker?: AttackerBattleWearCommitment;
     defender?: DefenderBattleWearCommitment;
@@ -832,6 +953,30 @@ export interface CombatChooseLocationCommand extends CombatWorkflowCommandBase {
   initialLocation: HitLocation;
 }
 
+export interface CombatConfirmCoverCommand extends CombatWorkflowCommandBase {
+  type: "combat.cover.confirm";
+  actingDefenderActorUuid: string;
+  locations: CoverLocationState;
+  sourceLabel?: string;
+  initialLocation?: HitLocation;
+}
+
+export interface CombatCreateProposalCommand extends CombatWorkflowCommandBase {
+  type: "combat.instinct.propose";
+  actorUuid: string;
+  decisionType: CombatInstinctDecisionType;
+}
+
+export interface CombatApproveProposalCommand extends CombatWorkflowCommandBase {
+  type: "combat.instinct.approve";
+  proposalId: string;
+}
+
+export interface CombatDisableInstinctCommand extends CombatWorkflowCommandBase {
+  type: "combat.instinct.disable";
+  actorUuid: string;
+}
+
 export interface CombatAdjustLocationCommand extends CombatWorkflowCommandBase {
   type: "combat.adjustLocation";
   path: HitLocation[];
@@ -881,6 +1026,10 @@ export type WitchIronCommand =
   | CombatEditCheckCommand
   | CombatRecordCostCommand
   | CombatChooseLocationCommand
+  | CombatConfirmCoverCommand
+  | CombatCreateProposalCommand
+  | CombatApproveProposalCommand
+  | CombatDisableInstinctCommand
   | CombatAdjustLocationCommand
   | CombatCommitBattleWearCommand
   | CombatResolveCommand
@@ -906,6 +1055,17 @@ export interface CommandResult<T = unknown> {
   events: WitchIronEvent[];
 }
 
+export interface CombatCoverView {
+  phase: CombatWorkflowStatus;
+  actingDefenderActorUuid?: string;
+  cover?: CombatCoverSnapshot;
+  initialLocation?: HitLocation;
+  finalLocation?: HitLocation;
+  finalLocationCovered?: boolean;
+  blockedByCover?: BlockedByCoverResolution;
+  proposals: readonly CombatInstinctProposal[];
+}
+
 export interface WitchIronSystemApi {
   readonly version: typeof WITCH_IRON_API_VERSION;
   checks: {
@@ -924,6 +1084,13 @@ export interface WitchIronSystemApi {
     workflowForMessage(messageUuid: string): Promise<CombatWorkflowRecord | undefined>;
     legalActionsForWorkflow(messageUuid: string, userId?: string): Promise<readonly WitchIronCommand["type"][]>;
     resolveDamagePreview(request: CombatDamageRequest): CombatDamageResult;
+    coverViewForWorkflow(messageUuid: string): Promise<Readonly<CombatCoverView>>;
+    legalPreviewsForWorkflow(messageUuid: string): Promise<readonly CombatProposalAlternative[]>;
+    previewDamageForWorkflow(messageUuid: string, weaponWear: number, armorWearAllocations: readonly ArmorWearAllocation[], locationPath?: readonly HitLocation[]): Promise<Readonly<CombatOptionPreview>>;
+  };
+  combatInstincts: {
+    profileForActor(actorUuid: string): Promise<Readonly<CombatInstinctProfile>>;
+    proposalForWorkflow(messageUuid: string, proposalId?: string): Promise<Readonly<CombatInstinctProposal> | undefined>;
   };
   anatomy: {
     profileForActor(actorUuid: string): Promise<ActorAnatomyProfile>;

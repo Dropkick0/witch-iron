@@ -8,6 +8,7 @@ import { CANONICAL_INJURY_REGISTRY, HUMANOID_ANATOMY_PROFILE, injurySeverity, re
 import { deterministicActiveGm } from "./socket.ts";
 import { emptyActorEffectState, hasCompleteAnatomyProjection, manualConditionContribution, persistReconciledEffectState, reconcileActorEffectState } from "./effect-state.ts";
 import { catalogWeaponMechanics } from "./weapon-catalog.ts";
+import { defaultCombatInstinctProfile, normalizeCombatInstinctProfile } from "./combat-instincts.ts";
 
 const SETTING = "worldSchemaVersion";
 
@@ -19,12 +20,32 @@ export function registerMigrations(): void {
 export async function runWorldMigrations(): Promise<void> {
   if (Number(game.settings.get("witch-iron", SETTING) ?? 0) >= WORLD_SCHEMA_VERSION) return;
   if (!game.user.isGM || deterministicActiveGm()?.id !== game.user.id) return;
-  for (const actor of game.actors ?? []) await migrateActorFrom060(actor);
+  for (const actor of collectMigratableActors(game.actors ?? [], game.scenes ?? [])) await migrateActorFrom060(actor);
   await game.settings.set("witch-iron", SETTING, WORLD_SCHEMA_VERSION);
   Hooks.callAll("witchIron.migrated", { worldSchemaVersion: WORLD_SCHEMA_VERSION });
 }
 
+export function collectMigratableActors(
+  worldActors: Iterable<FoundryActorDocument>,
+  scenes: Iterable<{ tokens: Iterable<{ actor?: FoundryActorDocument | null }> }>,
+): FoundryActorDocument[] {
+  const actors = new Map<string, FoundryActorDocument>();
+  for (const actor of worldActors) actors.set(actor.uuid, actor);
+  for (const scene of scenes) for (const token of scene.tokens) {
+    if (token.actor) actors.set(token.actor.uuid, token.actor);
+  }
+  return [...actors.values()];
+}
+
 export async function migrateActorFrom060(actor: FoundryActorDocument): Promise<void> {
+  if (actor.system.stats?.score !== undefined) {
+    const current = actor.system.combatInstincts;
+    const migrated = current ? normalizeCombatInstinctProfile(current) : defaultCombatInstinctProfile();
+    if (JSON.stringify(current ?? null) !== JSON.stringify(migrated)) {
+      await actor.update({ "system.combatInstincts": structuredClone(migrated) });
+      actor.system.combatInstincts = structuredClone(migrated);
+    }
+  }
   for (const item of actor.items) {
     if (item.type === "weapon" && Number(item.system.schemaVersion ?? 1) < 3) {
       const source = ((item as unknown as { _source?: { system?: Record<string, unknown> } })._source?.system ?? item.system) as Record<string, unknown>;
@@ -36,11 +57,13 @@ export async function migrateActorFrom060(actor: FoundryActorDocument): Promise<
   }
   const existing = actor.system.effects;
   const hasCurrentState = existing?.schemaVersion === 1;
-  if (hasCurrentState && existing.revision > 0 && hasCompleteAnatomyProjection(existing)) return;
   const state = hasCurrentState ? structuredClone(existing) : emptyActorEffectState();
+  let effectMigrationRequired = !hasCurrentState || !hasCompleteAnatomyProjection(state);
   if (hasCurrentState) {
     for (const contribution of [...state.manualContributions, ...state.anatomyOverrides]) {
-      contribution.effect.targetInstanceIds = contribution.effect.targetInstanceIds.map(migrateBodyPartInstanceId);
+      const targetInstanceIds = contribution.effect.targetInstanceIds.map(migrateBodyPartInstanceId);
+      if (targetInstanceIds.some((value, index) => value !== contribution.effect.targetInstanceIds[index])) effectMigrationRequired = true;
+      contribution.effect.targetInstanceIds = targetInstanceIds;
     }
   }
   const defaultEffectState = state.revision === 0
@@ -48,6 +71,7 @@ export async function migrateActorFrom060(actor: FoundryActorDocument): Promise<
     && state.anatomyOverrides.length === 0
     && state.receipts.length === 0;
   if (!hasCurrentState || defaultEffectState) {
+    effectMigrationRequired = true;
     for (let index = 0; index < (actor.system.conditions ?? []).length; index += 1) {
       state.manualContributions.push(manualConditionContribution(`legacy-condition:${actor.uuid}:${index}`, actor.system.conditions![index]!, "legacy", 0));
     }
@@ -55,9 +79,13 @@ export async function migrateActorFrom060(actor: FoundryActorDocument): Promise<
   for (const item of actor.items) {
     if (item.type !== "injury") continue;
     const migrated = migrateLegacyInjuryData(item.system as Partial<InjuryData> & Record<string, unknown>);
-    await item.update(systemUpdate(migrated));
-    Object.assign(item.system, structuredClone(migrated));
+    if (JSON.stringify(item.system) !== JSON.stringify(migrated)) {
+      await item.update(systemUpdate(migrated));
+      Object.assign(item.system, structuredClone(migrated));
+      effectMigrationRequired = true;
+    }
   }
+  if (!effectMigrationRequired && hasCurrentState && existing.revision > 0) return;
   const reconciled = reconcileActorEffectState(actor, state, true);
   await persistReconciledEffectState(actor, reconciled);
 }

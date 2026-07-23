@@ -569,6 +569,22 @@
 .wi-body-marker.is-impaired { box-shadow: inset 0 0 0 2px rgba(122, 28, 33, 0.35); }
 .wi-body-marker.is-function-lost { background: color-mix(in srgb, var(--wi-parchment) 65%, #777); }
 .wi-body-marker.is-missing { background: color-mix(in srgb, var(--wi-parchment) 42%, #211); opacity: 0.74; }
+.wi-body-marker.is-covered { background-image: repeating-linear-gradient(135deg, rgba(35, 39, 43, 0.18) 0 5px, rgba(179, 133, 52, 0.12) 5px 10px); border-color: #6f541e; }
+.wi-body-marker.is-current.is-covered { background-color: var(--wi-blood); background-image: repeating-linear-gradient(135deg, rgba(255,255,255,0.14) 0 5px, transparent 5px 10px); }
+.wi-body-map[data-cover-head="true"] .wi-body-part-head,
+.wi-body-map[data-cover-torso="true"] .wi-body-part-torso,
+.wi-body-map[data-cover-left-arm="true"] .wi-body-part-leftArm,
+.wi-body-map[data-cover-right-arm="true"] .wi-body-part-rightArm,
+.wi-body-map[data-cover-left-leg="true"] .wi-body-part-leftLeg,
+.wi-body-map[data-cover-right-leg="true"] .wi-body-part-rightLeg { stroke: #9b742d; stroke-width: 8px; stroke-dasharray: 7 5; }
+.wi-cover-toggle { position: absolute; z-index: 4; display: inline-flex; align-items: center; justify-content: center; gap: 0.2rem; min-height: 24px; width: min(27%, 122px); padding: 0.1rem 0.25rem; border: 1px solid #6f541e; background: var(--wi-parchment); color: var(--wi-black); font-size: 0.68rem; }
+.wi-cover-toggle.is-covered { color: #fff7e8; background: #6f541e; }
+.wi-cover-toggle-head { top: 62px; left: 1%; }
+.wi-cover-toggle-torso { top: 62px; right: 1%; }
+.wi-cover-toggle-leftArm { top: 154px; left: 1%; }
+.wi-cover-toggle-rightArm { top: 154px; right: 1%; }
+.wi-cover-toggle-leftLeg { top: 310px; left: 1%; }
+.wi-cover-toggle-rightLeg { top: 310px; right: 1%; }
 .wi-body-marker.is-legal:not(.is-current) { border: 3px double var(--wi-blood); }
 .wi-body-marker.is-origin { box-shadow: inset 0 0 0 2px var(--wi-iron); }
 .wi-body-marker.is-current { color: #fff7e8; background: var(--wi-blood); outline: 2px solid var(--wi-black); outline-offset: 2px; }
@@ -583,7 +599,7 @@
 .wi-body-marker.is-current:disabled { opacity: 1; cursor: default; }
 
 .witch-iron-location-dialog .window-content { padding: 0; background: var(--wi-parchment); color: var(--wi-black); }
-.witch-iron-location-dialog .wi-location-dialog-content { display: grid; grid-template-rows: auto auto auto auto 402px auto; gap: 0.42rem; align-content: start; min-height: 100%; padding: 0.55rem; overflow-y: auto; }
+.witch-iron-location-dialog .wi-location-dialog-content { display: grid; grid-template-rows: repeat(5, auto) minmax(320px, 402px) auto; gap: 0.42rem; align-content: start; min-height: 100%; padding: 0.55rem; overflow-y: auto; }
 .witch-iron-location-dialog .wi-body-map { height: 402px; min-height: 402px; }
 .witch-iron-location-dialog .wi-body-silhouette { width: 172px; height: 390px; }
 .witch-iron-location-dialog .wi-body-marker-leftLeg,
@@ -602,6 +618,20 @@
 .witch-iron-location-dialog .wi-location-dialog-actions.is-two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .witch-iron-location-dialog .wi-location-dialog-actions button { min-height: 42px; }
 .witch-iron-location-dialog .wi-location-dialog-actions .wi-primary-action { color: #fff7e8; background: var(--wi-blood); }
+.witch-iron-location-dialog .wi-cover-editor { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.35rem; align-items: end; padding: 0.4rem; border: 1px solid #6f541e; background: repeating-linear-gradient(135deg, rgba(179,133,52,0.08) 0 6px, transparent 6px 12px); }
+.witch-iron-location-dialog .wi-cover-editor label { display: grid; gap: 0.15rem; }
+.witch-iron-location-dialog .wi-cover-editor small { grid-column: 1 / -1; }
+.wi-cover-summary, .wi-hud-cover { display: flex; flex-wrap: wrap; gap: 0.3rem 0.55rem; align-items: center; padding: 0.3rem 0.4rem; border: 1px solid #6f541e; background: repeating-linear-gradient(135deg, rgba(179,133,52,0.1) 0 6px, transparent 6px 12px); }
+.wi-cover-summary strong, .wi-hud-cover strong { color: #6f541e; }
+.witch-iron.combat-workflow-card .wi-cover-blocked { border: 2px solid #6f541e; background: repeating-linear-gradient(135deg, rgba(35,39,43,0.12) 0 6px, transparent 6px 12px); }
+.wi-instinct-proposal { display: grid; gap: 0.3rem; margin: 0.45rem 0; padding: 0.45rem; border: 1px solid #6f541e; background: color-mix(in srgb, var(--wi-parchment) 88%, #b38534); }
+.wi-instinct-proposal p { margin: 0; }
+.wi-instinct-proposal-actions { display: flex; flex-wrap: wrap; gap: 0.3rem; }
+.wi-combat-instinct-editor .wi-instinct-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.45rem; }
+.wi-combat-instinct-editor .wi-instinct-grid label { display: grid; gap: 0.15rem; }
+.wi-combat-instinct-editor .wi-instinct-grid .wi-checkbox { display: flex; align-items: center; }
+.wi-instinct-cover { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.3rem; margin: 0.5rem 0; }
+.wi-warning { padding: 0.35rem; border-left: 4px solid var(--wi-blood); }
 
 /* Check editing stays out of the combat card until explicitly opened by right-click. */
 .witch-iron-check-dialog .window-content { padding: 0; background: var(--wi-parchment); color: var(--wi-black); }
@@ -698,6 +728,21 @@
 .witch-iron-combat-hud .wi-body-marker-name { font-size: 0.71rem; }
 .witch-iron-combat-hud .wi-body-marker-defense,
 .witch-iron-combat-hud .wi-body-marker-wear { font-size: 0.61rem; }
+.witch-iron-combat-hud .wi-hud-cover { margin: 0.2rem 0; font-size: 0.72rem; }
+
+@media (max-width: 700px), (max-height: 760px) {
+  .witch-iron-location-dialog .wi-location-dialog-content { grid-template-rows: repeat(5, auto) minmax(300px, 1fr) auto; }
+  .witch-iron-location-dialog .wi-body-map { height: 340px; min-height: 340px; }
+  .witch-iron-location-dialog .wi-body-marker-leftLeg,
+  .witch-iron-location-dialog .wi-body-marker-rightLeg { top: 258px; }
+  .witch-iron-location-dialog .wi-cover-toggle-leftLeg,
+  .witch-iron-location-dialog .wi-cover-toggle-rightLeg { top: 316px; }
+  .wi-combat-instinct-editor .wi-instinct-grid { grid-template-columns: 1fr; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .witch-iron .wi-body-part, .witch-iron button { transition: none !important; }
+}
 .witch-iron-combat-hud .wi-hud-condition-rail { display: grid; align-content: start; gap: 0.18rem; padding-top: 0.25rem; }
 .witch-iron-combat-hud .wi-hud-condition-rail div { display: grid; grid-template-columns: 1fr auto; gap: 0.1rem; align-items: center; padding: 0.18rem; border: 1px solid rgba(17, 16, 14, 0.45); text-align: center; }
 .witch-iron-combat-hud .wi-hud-condition-rail small { grid-column: 1 / -1; overflow: hidden; font-size: 0.58rem; text-overflow: ellipsis; white-space: nowrap; }

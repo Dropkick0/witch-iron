@@ -11,7 +11,9 @@ export function renderCombatWorkflowCard(record: CombatWorkflowRecord): string {
     <header class="wi-combat-header">${duel(record)}</header>
     ${checkStrip(record)}
     ${activeContext(record, participant)}
+    ${coverSummary(record)}
     ${primaryOutcome(record)}
+    ${proposalCard(record)}
     ${controls}
     <details class="wi-combat-disclosure"><summary>Combat Record</summary><dl class="wi-combat-summary">
       <dt class="wi-record-section">Opposed Checks</dt><dd class="wi-record-section-spacer"></dd>
@@ -29,6 +31,8 @@ export function renderCombatWorkflowCard(record: CombatWorkflowRecord): string {
       ${location?.initial ? `<dt class="wi-record-section">Location &amp; Hits</dt><dd class="wi-record-section-spacer"></dd><dt>Initial Hit Location</dt><dd>${label(location.initial)}</dd>` : ""}
       ${location?.path ? `<dt>Adjustment Path</dt><dd>${location.path.map(label).join(" → ")}</dd><dt>Final Hit Location</dt><dd>${label(location.final ?? location.initial!)}</dd>` : ""}
       ${location?.hitsSpent !== undefined ? `<dt>Hits</dt><dd>${location.hitsSpent} spent; ${location.hitsRemaining} remaining</dd>` : ""}
+      ${record.cover ? `<dt class="wi-record-section">Cover</dt><dd class="wi-record-section-spacer"></dd><dt>Covered Locations</dt><dd>${coveredLabels(record).join(", ") || "None"}</dd><dt>Cover Source</dt><dd>${escape(record.cover.sourceLabel ?? "Unlabeled Cover")}</dd>` : ""}
+      ${record.blockedByCover ? `<dt>Cover Outcome</dt><dd>Injury blocked at ${label(record.blockedByCover.finalLocation)}; Battle Wear skipped.</dd>` : ""}
       ${wear?.attacker || wear?.defender ? `<dt class="wi-record-section">Battle Wear</dt><dd class="wi-record-section-spacer"></dd>` : ""}
       ${wear?.attacker ? `<dt>Weapon Wear</dt><dd>${wear.attacker.weaponWear}</dd>` : ""}
       ${wear?.defender ? `<dt>Armor Wear</dt><dd>${wear.defender.armorWearAllocations.map((value) => `${escape(value.armorItemName ?? "Armor")}: ${value.amount}`).join(", ") || "0"}</dd>` : ""}
@@ -40,7 +44,7 @@ export function renderCombatWorkflowCard(record: CombatWorkflowRecord): string {
 }
 
 function checkStrip(record: CombatWorkflowRecord): string {
-  if (!(["awaitingResponse", "awaitingCost", "awaitingLocation"].includes(record.status) || record.avoidance)) return "";
+  if (!(["awaitingResponse", "awaitingCost", "awaitingLocation", "awaitingCoverAndInitialLocation", "awaitingCoverReview"].includes(record.status) || record.avoidance)) return "";
   return `<section class="wi-opposed-check-strip" aria-label="Opposed Checks">
     ${checkSummary(record, "initiator")}
     ${record.oppositionCheck ? checkSummary(record, "opposition") : `<div class="wi-check-summary is-waiting"><span>Opposition</span><strong>Awaiting response</strong></div>`}
@@ -114,6 +118,8 @@ function phaseControls(record: CombatWorkflowRecord): string {
   switch (record.status) {
     case "awaitingResponse": return `<div class="wi-combat-controls"><div data-wi-response-fields></div><button type="button" class="wi-primary-action" data-wi-combat-action="respond" ${common}>Respond</button>${cancel}</div>`;
     case "awaitingCost": return `<div class="wi-combat-controls"><p>Both sides failed equally. Continue with the agreed cost.</p><button type="button" class="wi-primary-action" data-wi-combat-action="recordCost" ${common}>Continue at a Cost</button>${cancel}</div>`;
+    case "awaitingCoverAndInitialLocation": return coverLauncher(record, false, common, cancel);
+    case "awaitingCoverReview": return coverLauncher(record, true, common, cancel);
     case "awaitingLocation": return locationLauncher(record, "initial", common, cancel);
     case "awaitingAdjustment": return locationLauncher(record, "adjustment", common, cancel);
     case "awaitingBattleWear": {
@@ -125,7 +131,12 @@ function phaseControls(record: CombatWorkflowRecord): string {
         : `<div class="wi-wear-equation"><span>Soak</span><strong class="wi-number" data-wi-base-soak>—</strong><span>+</span><output class="wi-number" data-wi-armor-dice>0d6</output><span>Battle Wear</span></div><div data-wi-armor-allocations></div><button type="button" class="${record.battleWear?.attacker ? "wi-primary-action" : "wi-secondary-action"}" data-wi-combat-action="commitDefenderWear" ${common}>Commit &amp; Resolve</button>`;
       return `<div class="wi-combat-controls wi-battle-wear-controls"><section class="wi-wear-choice"><h3>Attacker · Weapon Wear</h3>${attacker}</section><section class="wi-wear-choice"><h3>Defender · Armor Wear</h3>${defender}</section>${cancel}</div>`;
     }
-    case "readyToResolve": return `<div class="wi-combat-controls wi-auto-resolve-status"><strong>Rolling Armor Wear and resolving damage…</strong>${cancel}</div>`;
+    case "readyToResolve": {
+      if (record.error) {
+        return `<div class="wi-combat-controls wi-auto-resolve-status"><strong>Resolution paused safely.</strong><span>${escape(record.error.message)}</span><button type="button" class="wi-primary-action" data-wi-combat-action="resolve" ${common}>Retry Resolution</button>${cancel}</div>`;
+      }
+      return `<div class="wi-combat-controls wi-auto-resolve-status"><strong>Rolling Armor Wear and resolving damage…</strong>${cancel}</div>`;
+    }
     default: return "";
   }
 }
@@ -145,21 +156,39 @@ function locationLauncher(record: CombatWorkflowRecord, mode: "initial" | "adjus
   </section>`;
 }
 
+function coverLauncher(record: CombatWorkflowRecord, review: boolean, common: string, cancel: string): string {
+  const defender = record.actingDefender === "initiator" ? record.initiator : record.opposition;
+  const target = record.location?.final;
+  return `<section class="wi-location-launcher wi-cover-launcher" data-mode="${review ? "coverReview" : "coverInitial"}">
+    <div class="wi-location-launcher-copy"><span class="wi-combat-role">Defender decision</span><strong>${escape(defender.actorName)}</strong>
+      <p>${review ? `Review Cover for the forced ${label(target ?? "unknown")} location. ${record.attack?.area ? "Area attacks" : "Called Shots"} cannot move.` : "Mark exchange-scoped Cover and choose the initial Hit Location."}</p>
+      <span class="wi-location-hits"><b class="wi-number">${record.availableHits ?? 0}</b> attacker Hits · 2 per adjacent step</span>
+    </div>
+    <button type="button" class="wi-primary-action wi-open-location" data-wi-combat-action="openLocation" data-mode="${review ? "coverReview" : "coverInitial"}" ${common}><i class="fa-solid fa-shield" aria-hidden="true"></i> ${review ? "Review Cover" : "Cover & Location"}</button>
+    ${cancel}
+  </section>`;
+}
+
 function phaseBar(record: CombatWorkflowRecord): string {
+  if (record.status === "blockedByCover") return "COVER BLOCKED THE INJURY";
   if (record.avoidance) return "ATTACK AVOIDED";
   return ({
     awaitingResponse: "DEFENDER RESPONDS",
     awaitingCost: "VICTORY AT A COST",
+    awaitingCoverAndInitialLocation: "DEFENDER DECLARES COVER AND CHOOSES LOCATION",
+    awaitingCoverReview: "DEFENDER REVIEWS COVER",
     awaitingLocation: "DEFENDER CHOOSES THE INITIAL HIT LOCATION",
     awaitingAdjustment: "ATTACKER ADJUSTS THE HIT LOCATION",
     awaitingBattleWear: "COMBATANTS COMMIT BATTLE WEAR",
     readyToResolve: "GM RESOLVES COMBAT",
     resolved: "COMBAT RESOLVED",
+    blockedByCover: "COVER BLOCKED THE INJURY",
     cancelled: "COMBAT CANCELLED",
   } as const)[record.status];
 }
 
 function primaryOutcome(record: CombatWorkflowRecord): string {
+  if (record.blockedByCover) return `<section class="wi-combat-outcome wi-cover-blocked" aria-label="Cover blocked the Injury"><span>${label(record.blockedByCover.finalLocation)}</span><strong><i class="fa-solid fa-shield" aria-hidden="true"></i> Cover Blocked the Injury</strong><span>Battle Wear skipped</span></section>`;
   if (record.avoidance) return `<section class="wi-combat-outcome" aria-label="Final combat result"><span>${label(record.avoidance.maneuver)}</span><strong>Attack Avoided</strong><span>${signed(record.avoidance.netHits)} Net Hits</span></section>${record.avoidance.movementInstruction ? `<p class="wi-maneuver-consequence">${escape(record.avoidance.movementInstruction)}</p>` : ""}`;
   if (!record.resolution) return "";
   const value = record.resolution;
@@ -167,6 +196,27 @@ function primaryOutcome(record: CombatWorkflowRecord): string {
     ? `<section class="wi-combat-injury-result" aria-label="Resolved Injury"><span>Injury</span><button type="button" class="wi-injury-link" data-wi-injury-uuid="${escape(value.injuryItemUuid ?? "")}"><i class="fa-solid fa-bone" aria-hidden="true"></i> ${escape(value.injury.name)}</button><small>${escape(value.injury.specificLocationLabel)} · ${escape(value.injury.effect)}</small></section>`
     : "";
   return `<section class="wi-combat-outcome" aria-label="Final combat result"><span>${label(value.finalLocation)}</span><strong class="wi-number">${value.finalDamage} Damage</strong><span>${label(value.severity)}</span></section>${injury}`;
+}
+
+function coverSummary(record: CombatWorkflowRecord): string {
+  if (!record.cover) return "";
+  const covered = coveredLabels(record);
+  return `<section class="wi-cover-summary" aria-label="Confirmed Cover"><strong><i class="fa-solid fa-shield" aria-hidden="true"></i> Cover</strong><span>${covered.join(", ") || "No covered locations"}</span>${record.cover.sourceLabel ? `<small>${escape(record.cover.sourceLabel)}</small>` : ""}</section>`;
+}
+
+function coveredLabels(record: CombatWorkflowRecord): string[] {
+  return record.cover ? Object.entries(record.cover.locations).filter(([, covered]) => covered).map(([location]) => label(location)) : [];
+}
+
+function proposalCard(record: CombatWorkflowRecord): string {
+  const proposal = [...(record.proposals ?? [])].reverse().find((value) => value.valid);
+  if (!proposal) return "";
+  const selected = proposal.rankedAlternatives.find((value) => value.optionId === proposal.selectedOptionId);
+  return `<aside class="wi-instinct-proposal" aria-label="Combat Instinct proposal" data-proposal-id="${escape(proposal.proposalId)}">
+    <span class="wi-combat-role">Combat Instincts · Proposal</span><strong>${label(proposal.decisionType)}</strong>
+    <p>${escape(selected?.reason ?? "A legal option is ready for review.")}</p>
+    <div class="wi-instinct-proposal-actions"><button type="button" class="wi-primary-action" data-wi-combat-action="approveProposal" data-proposal-id="${escape(proposal.proposalId)}">Approve</button><button type="button" class="wi-secondary-action" data-wi-combat-action="changeProposal">Change</button><button type="button" class="wi-secondary-action" data-wi-combat-action="disableInstinct" data-actor-uuid="${escape(proposal.actorUuid)}">Disable for this Combat</button></div>
+  </aside>`;
 }
 
 function resolutionRows(value: NonNullable<CombatWorkflowRecord["resolution"]>, record: CombatWorkflowRecord): string {

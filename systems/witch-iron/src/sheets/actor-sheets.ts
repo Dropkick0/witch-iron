@@ -10,6 +10,7 @@ import {
 import { buildActorCombatProfile } from "../combat-profile.ts";
 import { openCheckBuilder } from "../check-builder-dialog.ts";
 import { createCommandId } from "../ids.ts";
+import { combatInstinctChoices, normalizeCombatInstinctProfile } from "../combat-instincts.ts";
 
 const ActorSheetBase = foundry.applications.api.HandlebarsApplicationMixin(
   foundry.applications.sheets.ActorSheetV2,
@@ -286,6 +287,28 @@ export class NpcSheet extends WitchIronActorSheet {
     overview: { template: "systems/witch-iron/templates/actor/npc.hbs", scrollable: [""] },
     equipment: { template: "systems/witch-iron/templates/actor/parts/equipment.hbs", scrollable: [""] },
   };
+
+  async _prepareContext(options: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const context = await super._prepareContext(options);
+    const profile = normalizeCombatInstinctProfile(this.actor.system.combatInstincts);
+    const choices = combatInstinctChoices();
+    const optionsFor = (values: readonly string[], selected: string) => values.map((value) => ({ value, label: label(value), selected: value === selected }));
+    return { ...context, combatInstincts: profile, canConfigureCombatInstincts: game.user.isGM,
+      instinctChoices: {
+        executionModes: optionsFor(choices.executionModes, profile.executionMode),
+        locationPolicies: optionsFor(choices.locationPolicies, profile.locationPolicy),
+        coverModes: optionsFor(choices.coverModes, profile.coverPolicy.mode),
+        offensiveGoals: optionsFor(choices.wearGoals, profile.battleWearPolicy.offensiveGoal),
+        defensiveGoals: optionsFor(choices.wearGoals, profile.battleWearPolicy.defensiveGoal),
+      },
+      instinctTieBreakerRows: [0, 1, 2].map((index) => {
+        const selected = profile.locationTieBreakers[index] ?? choices.tieBreakers[index]!;
+        return { index, label: `Tie-break ${index + 1}`, options: optionsFor(choices.tieBreakers, selected) };
+      }),
+      instinctCoverLocations: HIT_LOCATIONS.map((id) => ({ id, label: label(id), covered: profile.coverPolicy.locations[id] })),
+      worldAutoCommitAllowed: game.settings.get("witch-iron", "combatInstinctAutoCommit") === true,
+    };
+  }
 }
 
 export function registerActorSheets(): void {

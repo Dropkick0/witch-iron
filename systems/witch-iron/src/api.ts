@@ -1,4 +1,4 @@
-import { WITCH_IRON_API_VERSION, type CheckContext, type WitchIronSystemApi } from "@witch-iron/contracts";
+import { WITCH_IRON_API_VERSION, type ArmorWearAllocation, type CheckContext, type WitchIronSystemApi } from "@witch-iron/contracts";
 import {
   overwhelmModifier,
   resolveCheck,
@@ -9,10 +9,11 @@ import {
 } from "@witch-iron/rules";
 import { createCommandExecutor } from "./commands.ts";
 import { buildActorCombatProfile } from "./combat-profile.ts";
-import { legalActionsForWorkflow, workflowForMessage } from "./combat-workflow.ts";
+import { coverViewForWorkflow, legalActionsForWorkflow, legalPreviewsForWorkflow, previewDamageForWorkflow, workflowForMessage } from "./combat-workflow.ts";
 import { executeCombatThroughSocket } from "./socket.ts";
 import { previewCheck } from "./check-builder.ts";
 import { buildActorAnatomyProfile, legalAnatomyActionsForActor } from "./anatomy-profile.ts";
+import { normalizeCombatInstinctProfile } from "./combat-instincts.ts";
 
 export function createSystemApi(): WitchIronSystemApi {
   const executeLocal = createCommandExecutor();
@@ -30,6 +31,7 @@ export function createSystemApi(): WitchIronSystemApi {
       const document = await fromUuid(uuid);
       return document?.documentName === "ChatMessage" ? document : null;
     },
+    createId: () => foundry.utils.randomID(32),
   };
   return Object.freeze({
     version: WITCH_IRON_API_VERSION,
@@ -52,6 +54,22 @@ export function createSystemApi(): WitchIronSystemApi {
       },
       workflowForMessage: (messageUuid: string) => workflowForMessage(lookupEnvironment, messageUuid),
       legalActionsForWorkflow: (messageUuid: string, userId?: string) => legalActionsForWorkflow(lookupEnvironment, messageUuid, userId),
+      coverViewForWorkflow: (messageUuid: string) => coverViewForWorkflow(lookupEnvironment, messageUuid),
+      legalPreviewsForWorkflow: (messageUuid: string) => legalPreviewsForWorkflow(lookupEnvironment, messageUuid),
+      previewDamageForWorkflow: (messageUuid: string, weaponWear: number, armorWearAllocations: readonly ArmorWearAllocation[], locationPath?: readonly import("@witch-iron/contracts").HitLocation[]) => previewDamageForWorkflow(lookupEnvironment, messageUuid, weaponWear, armorWearAllocations, locationPath),
+    }),
+    combatInstincts: Object.freeze({
+      async profileForActor(actorUuid: string) {
+        const document = await fromUuid(actorUuid);
+        if (!document || document.documentName !== "Actor" || document.system.stats?.score === undefined) throw new Error(`NPC Actor not found: ${actorUuid}`);
+        return freezeDeep(structuredClone(normalizeCombatInstinctProfile(document.system.combatInstincts)));
+      },
+      async proposalForWorkflow(messageUuid: string, proposalId?: string) {
+        const record = await workflowForMessage(lookupEnvironment, messageUuid);
+        const proposals = record?.proposals ?? [];
+        const proposal = proposalId ? proposals.find((value) => value.proposalId === proposalId) : [...proposals].reverse().find((value) => value.valid);
+        return proposal ? freezeDeep(structuredClone(proposal)) : undefined;
+      },
     }),
     anatomy: Object.freeze({
       async profileForActor(actorUuid: string) {
@@ -68,3 +86,5 @@ export function createSystemApi(): WitchIronSystemApi {
     commands: Object.freeze({ execute }),
   });
 }
+
+function freezeDeep<T>(value: T): T { if (value && typeof value === "object" && !Object.isFrozen(value)) { for (const nested of Object.values(value as Record<string, unknown>)) freezeDeep(nested); Object.freeze(value); } return value; }

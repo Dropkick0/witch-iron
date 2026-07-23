@@ -5,6 +5,13 @@
     <div><span class="wi-location-role">{{actorRole}}</span><strong>{{actorName}}</strong></div>
   </header>
   <p class="wi-location-dialog-instructions">{{instructions}}</p>
+  {{#if coverEditing}}
+    <section class="wi-cover-editor" aria-label="Location Cover">
+      <label>Cover source <input type="text" maxlength="80" value="{{sourceLabel}}" data-cover-source placeholder="Optional label"></label>
+      <button type="button" class="wi-secondary-action" data-action="clearCover"><i class="fa-solid fa-broom" aria-hidden="true"></i> Clear Cover</button>
+      <small>Cover is exchange-scoped and blocks Injury only when the final location remains covered.</small>
+    </section>
+  {{/if}}
   <section class="wi-location-ledger" aria-live="polite">
     {{#if adjustment}}
       <span><small>Available Hits</small><strong class="wi-number">{{hitsAvailable}}</strong></span>
@@ -18,7 +25,6 @@
   </section>
   {{> "systems/witch-iron/templates/shared/anatomy-body.hbs" body}}
   <footer class="wi-location-dialog-actions{{#if adjustment}} is-two{{/if}}">
-    {{#unless adjustment}}<button type="button" data-action="randomLocation"><i class="fa-solid fa-dice" aria-hidden="true"></i> Random Location</button>{{/unless}}
     <button type="button" class="wi-secondary-action" data-action="closeDialog">Cancel</button>
     <button type="button" class="wi-primary-action" data-action="confirmLocation" {{#unless canConfirm}}disabled title="Select a Hit Location before confirming."{{/unless}}>{{#if confirming}}Confirming…{{else}}{{confirmLabel}}{{/if}}</button>
   </footer>

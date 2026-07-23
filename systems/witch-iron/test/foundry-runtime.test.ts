@@ -8,6 +8,7 @@ test("system initializes against the Foundry V14 surface and sheet actions use t
   const chats: Record<string, unknown>[] = [];
   const errors: string[] = [];
   const actorUpdates: Record<string, unknown>[] = [];
+  const settings = new Map<string, Record<string, unknown>>();
   let applicationRenders = 0;
 
   class MockActorSheetV2 {
@@ -69,7 +70,7 @@ test("system initializes against the Foundry V14 surface and sheet actions use t
       users: Object.assign([{ id: "gm", isGM: true, active: true, targets: new Set() }], { get(id: string) { return this.find((user: any) => user.id === id); } }),
       socket: { on() {}, emit() {} },
       settings: {
-        register() {},
+        register(namespace: string, key: string, options: Record<string, unknown>) { settings.set(`${namespace}.${key}`, options); },
         get() { return 3; },
       },
     },
@@ -113,8 +114,14 @@ test("system initializes against the Foundry V14 surface and sheet actions use t
   await hooks.get("init")?.();
 
   assert.ok((globalThis as any).game.witchIron.api);
-  assert.equal((globalThis as any).game.witchIron.api.version, "0.7.0");
+  assert.equal((globalThis as any).game.witchIron.api.version, "0.8.0");
+  assert.equal(settings.get("witch-iron.combatInstinctAutoCommit")?.default, false);
   assert.equal(typeof (globalThis as any).game.witchIron.api.combat.workflowForMessage, "function");
+  assert.equal(typeof (globalThis as any).game.witchIron.api.combat.coverViewForWorkflow, "function");
+  assert.equal(typeof (globalThis as any).game.witchIron.api.combat.legalPreviewsForWorkflow, "function");
+  assert.equal(typeof (globalThis as any).game.witchIron.api.combat.previewDamageForWorkflow, "function");
+  assert.equal(typeof (globalThis as any).game.witchIron.api.combatInstincts.profileForActor, "function");
+  assert.equal(typeof (globalThis as any).game.witchIron.api.combatInstincts.proposalForWorkflow, "function");
   assert.equal((globalThis as any).game.witchIron.api.combat.overwhelmModifier(3, 1), 40);
   assert.equal((globalThis as any).game.witchIron.api.combat.sizeModifier("gigantic"), 10);
   const publicProfile = await (globalThis as any).game.witchIron.api.combat.profileForActor(actor.uuid);

@@ -11,7 +11,7 @@ Object.assign(globalThis, {
   canvas: { tokens: { controlled: [] } },
 });
 
-const { CombatHud, buildCombatHudView, eligibleHudActors, registerCombatHud } = await import("../src/hud/combat-hud.ts");
+const { CombatHud, assignedHudActor, buildCombatHudView, eligibleHudActors, registerCombatHud } = await import("../src/hud/combat-hud.ts");
 const { buildActorCombatProfile } = await import("../src/combat-profile.ts");
 const { emptyActorEffectState } = await import("../src/effect-state.ts");
 const zeroWear = { head: 0, torso: 0, leftArm: 0, rightArm: 0, leftLeg: 0, rightLeg: 0 };
@@ -29,7 +29,17 @@ test("HUD actor selection uses owned controlled tokens, deduplicates, and falls 
   const first = actor("Actor.first"); const second = actor("Actor.second"); const denied = actor("Actor.denied", false);
   assert.deepEqual(eligibleHudActors([{ actor: first }, { actor: first }, { actor: second }, { actor: denied }], actor("Actor.fallback")).map((value) => value.uuid), ["Actor.first", "Actor.second"]);
   assert.deepEqual(eligibleHudActors([], first).map((value) => value.uuid), ["Actor.first"]);
-  assert.deepEqual(eligibleHudActors([], denied), []);
+  assert.deepEqual(eligibleHudActors([], denied).map((value) => value.uuid), ["Actor.denied"]);
+});
+
+test("HUD resolves the assigned character from persisted User source data during reload hydration", () => {
+  const assigned = actor("Actor.assigned");
+  assigned.id = "assigned";
+  const actors = Object.assign([assigned], { get(id: string) { return id === assigned.id ? assigned : undefined; } });
+  assert.equal(assignedHudActor({ character: null, _source: { character: "assigned" } } as any, actors), assigned);
+  assert.equal(assignedHudActor({ character: assigned, _source: { character: "stale" } } as any, actors), assigned);
+  assert.equal(assignedHudActor({ character: null } as any, actors), assigned);
+  assert.equal(assignedHudActor({ character: null } as any, Object.assign([assigned, actor("Actor.other")], { get() { return undefined; } })), null);
 });
 
 test("HUD derives Damage, anatomy, armor details, Trauma, Conditions, and Injuries without mutation", () => {

@@ -15,6 +15,50 @@
   </div>
 </section>
 
+<section class="wi-panel wi-combat-instinct-editor">
+  <h2>Combat Instincts</h2>
+  <p class="wi-help"><strong>Propose is the safe default.</strong> Presets rank authoritative legal previews and never calculate combat outcomes themselves.</p>
+  <div class="wi-instinct-grid">
+    <label>Execution mode
+      <select name="system.combatInstincts.executionMode" {{#unless canConfigureCombatInstincts}}disabled{{/unless}}>
+        {{#each instinctChoices.executionModes}}<option value="{{value}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}
+      </select>
+    </label>
+    <label>Location policy
+      <select name="system.combatInstincts.locationPolicy" {{#unless canConfigureCombatInstincts}}disabled{{/unless}}>
+        {{#each instinctChoices.locationPolicies}}<option value="{{value}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}
+      </select>
+    </label>
+    <label>Cover policy
+      <select name="system.combatInstincts.coverPolicy.mode" {{#unless canConfigureCombatInstincts}}disabled{{/unless}}>
+        {{#each instinctChoices.coverModes}}<option value="{{value}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}
+      </select>
+    </label>
+    <label>Cover source
+      <input name="system.combatInstincts.coverPolicy.sourceLabel" maxlength="80" value="{{combatInstincts.coverPolicy.sourceLabel}}" {{#unless canConfigureCombatInstincts}}disabled{{/unless}}>
+    </label>
+  </div>
+  <fieldset class="wi-instinct-ties"><legend>Location tie-break order</legend>
+    {{#each instinctTieBreakerRows}}<label>{{label}}
+      <select name="system.combatInstincts.locationTieBreakers.{{index}}" {{#unless ../canConfigureCombatInstincts}}disabled{{/unless}}>
+        {{#each options}}<option value="{{value}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}
+      </select>
+    </label>{{/each}}
+  </fieldset>
+  <fieldset class="wi-instinct-cover"><legend>Configured Cover</legend>
+    {{#each instinctCoverLocations}}<label><input type="checkbox" name="system.combatInstincts.coverPolicy.locations.{{id}}" {{checked covered}} {{#unless ../canConfigureCombatInstincts}}disabled{{/unless}}> {{label}}</label>{{/each}}
+  </fieldset>
+  <div class="wi-instinct-grid">
+    <label>Offensive Wear goal<select name="system.combatInstincts.battleWearPolicy.offensiveGoal" {{#unless canConfigureCombatInstincts}}disabled{{/unless}}>{{#each instinctChoices.offensiveGoals}}<option value="{{value}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}</select></label>
+    <label>Defensive Wear goal<select name="system.combatInstincts.battleWearPolicy.defensiveGoal" {{#unless canConfigureCombatInstincts}}disabled{{/unless}}>{{#each instinctChoices.defensiveGoals}}<option value="{{value}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}</select></label>
+    <label>Maximum Weapon Wear<input type="number" min="0" step="1" name="system.combatInstincts.battleWearPolicy.maximumWeaponWear" value="{{combatInstincts.battleWearPolicy.maximumWeaponWear}}" {{#unless canConfigureCombatInstincts}}disabled{{/unless}}></label>
+    <label>Maximum Armor Wear<input type="number" min="0" step="1" name="system.combatInstincts.battleWearPolicy.maximumArmorWear" value="{{combatInstincts.battleWearPolicy.maximumArmorWear}}" {{#unless canConfigureCombatInstincts}}disabled{{/unless}}></label>
+    <label class="wi-checkbox"><input type="checkbox" name="system.combatInstincts.battleWearPolicy.neverBreakEquipment" {{checked combatInstincts.battleWearPolicy.neverBreakEquipment}} {{#unless canConfigureCombatInstincts}}disabled{{/unless}}> Never break equipment</label>
+    <label class="wi-checkbox"><input type="checkbox" name="system.combatInstincts.battleWearPolicy.allowZeroDamagePrevention" {{checked combatInstincts.battleWearPolicy.allowZeroDamagePrevention}} {{#unless canConfigureCombatInstincts}}disabled{{/unless}}> Allow zero-Damage prevention</label>
+  </div>
+  {{#if (eq combatInstincts.executionMode "autoCommit")}}<p class="wi-warning"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i> Auto-commit submits validated commands only. World permission is currently {{#if worldAutoCommitAllowed}}enabled{{else}}disabled{{/if}}.</p>{{/if}}
+</section>
+
 <section class="wi-panel">
   <h2>Conditions</h2>
   <div class="wi-condition-list">

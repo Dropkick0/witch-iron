@@ -2,9 +2,11 @@ import { type ActorCheckStatId, type CheckContext, type CombatParticipantRole, t
 import { renderCombatWorkflowCard } from "./combat-card.ts";
 import { resolveWeaponQualities } from "@witch-iron/rules";
 import { createCommandId } from "../ids.ts";
+import { deterministicActiveGm } from "../socket.ts";
 
 const pendingCardActors = new Set<string>();
 const automaticResolutions = new Set<string>();
+const automaticProposals = new Set<string>();
 let cardRefreshTimer: ReturnType<typeof setTimeout> | undefined;
 
 export function registerCombatCardActions(): void {
@@ -13,14 +15,13 @@ export function registerCombatCardActions(): void {
     if (!record) return;
     const root = html;
     const existingCard = root.querySelector<HTMLElement>(".combat-workflow-card");
-    if (record.resolution?.injury && existingCard && !existingCard.querySelector(".wi-combat-injury-result")) {
-      existingCard.outerHTML = renderCombatWorkflowCard(record);
-    }
+    if (existingCard) existingCard.outerHTML = renderCombatWorkflowCard(record);
     const legal: readonly WitchIronCommand["type"][] = await api().combat.legalActionsForWorkflow(message.uuid).catch(() => [] as WitchIronCommand["type"][]);
     await hydrateParticipantPortraits(root);
     await setupResponseControls(root, record);
-    await appendDurability(root, record);
-    if (record.status === "readyToResolve" && game.user.isGM && !automaticResolutions.has(message.uuid)) {
+    await appendDurability(root, record, message.uuid);
+    if (await maybeCreateInstinctProposal(message.uuid, record)) return;
+    if (record.status === "readyToResolve" && !record.error && game.user.isGM && !automaticResolutions.has(message.uuid)) {
       automaticResolutions.add(message.uuid);
       void resolveAutomatically(message.uuid, record);
     }
@@ -59,7 +60,7 @@ async function refreshCombatCards(): Promise<void> {
   pendingCardActors.clear();
   for (const message of game.messages ?? []) {
     const record = message.flags.witchIron?.combatWorkflow;
-    if (!record || record.status === "resolved" || record.status === "cancelled") continue;
+    if (!record || record.status === "resolved" || record.status === "blockedByCover" || record.status === "cancelled") continue;
     if (![...actors].some((actorUuid) => workflowReferencesActor(record, actorUuid))) continue;
     await message.update({ content: renderCombatWorkflowCard(record) });
   }
@@ -73,6 +74,23 @@ async function act(messageUuid: string, record: CombatWorkflowRecord, button: HT
     const { openCombatLocationDialog } = await import("./combat-location-dialog.ts");
     openCombatLocationDialog(messageUuid, record);
     return;
+  } else if (action === "approveProposal") {
+    const proposalId = button.dataset.proposalId;
+    if (!proposalId) return ui.notifications.error("The Combat Instinct proposal is missing.");
+    command = { type: "combat.instinct.approve", ...base, proposalId };
+  } else if (action === "disableInstinct") {
+    const actorUuid = button.dataset.actorUuid;
+    if (!actorUuid) return ui.notifications.error("The Combat Instinct Actor is missing.");
+    command = { type: "combat.instinct.disable", ...base, actorUuid };
+  } else if (action === "changeProposal") {
+    if (record.status === "awaitingCoverAndInitialLocation" || record.status === "awaitingCoverReview" || record.status === "awaitingLocation") {
+      const { openCombatLocationDialog } = await import("./combat-location-dialog.ts");
+      openCombatLocationDialog(messageUuid, record);
+      return;
+    }
+    const proposal = [...(record.proposals ?? [])].reverse().find((value) => value.valid);
+    if (!proposal) return ui.notifications.error("The Combat Instinct proposal is missing.");
+    command = { type: "combat.instinct.disable", ...base, actorUuid: proposal.actorUuid };
   } else if (action === "respond") {
     const actor = record.opposition;
     const controls = button.closest<HTMLElement>(".wi-combat-controls");
@@ -105,7 +123,7 @@ async function act(messageUuid: string, record: CombatWorkflowRecord, button: HT
       .map((input) => ({ armorItemId: input.dataset.armorItemId ?? "", amount: Number(input.value) })).filter((value) => value.amount > 0);
     command = { type: "combat.commitBattleWear", ...base, role: "defender", armorWearAllocations };
   } else if (action === "resolve") {
-    command = { type: "combat.resolve", ...base };
+    command = { type: "combat.resolve", ...base, commandId: record.resolutionReceipt?.commandId ?? base.commandId };
   } else if (action === "cancel") {
     if (record.status !== "awaitingResponse" && !await confirmCombatCancellation()) return;
     command = { type: "combat.cancel", ...base };
@@ -149,16 +167,17 @@ async function setupResponseControls(root: HTMLElement, record: CombatWorkflowRe
 
 function commandType(button: HTMLButtonElement): WitchIronCommand["type"] | undefined {
   const action = button.dataset.wiCombatAction ?? "";
-  if (action === "openLocation") return button.dataset.mode === "initial" ? "combat.chooseLocation" : "combat.adjustLocation";
+  if (action === "openLocation") return button.dataset.mode === "coverInitial" || button.dataset.mode === "coverReview" ? "combat.cover.confirm" : button.dataset.mode === "initial" ? "combat.chooseLocation" : "combat.adjustLocation";
   return ({ respond: "combat.respond", editCheck: "combat.editCheck", rerollCheck: "combat.editCheck", recordCost: "combat.recordCost", commitAttackerWear: "combat.commitBattleWear",
-    commitDefenderWear: "combat.commitBattleWear", resolve: "combat.resolve", cancel: "combat.cancel" } as Record<string, WitchIronCommand["type"]>)[action];
+    commitDefenderWear: "combat.commitBattleWear", approveProposal: "combat.instinct.approve", disableInstinct: "combat.instinct.disable",
+    resolve: "combat.resolve", cancel: "combat.cancel" } as Record<string, WitchIronCommand["type"]>)[action];
 }
 
 function api(): WitchIronSystemApi { const value = game.witchIron?.api; if (!value) throw new Error("Witch Iron API is not ready."); return value; }
 
 async function resolveAutomatically(messageUuid: string, record: CombatWorkflowRecord): Promise<void> {
   const result = await api().commands.execute({
-    type: "combat.resolve", commandId: createCommandId(), workflowMessageUuid: messageUuid, expectedRevision: record.revision,
+    type: "combat.resolve", commandId: record.resolutionReceipt?.commandId ?? createCommandId(), workflowMessageUuid: messageUuid, expectedRevision: record.revision,
   });
   if (!result.ok) ui.notifications.error(result.error ?? "Automatic combat resolution failed. Use Retry Resolution on the card.");
 }
@@ -197,7 +216,7 @@ async function openCheckEditor(messageUuid: string, record: CombatWorkflowRecord
 }
 
 async function handleCheckContextMenu(event: MouseEvent, messageUuid: string, record: CombatWorkflowRecord): Promise<void> {
-  if (!(["awaitingResponse", "awaitingCost", "awaitingLocation"].includes(record.status) || record.avoidance)) return;
+  if (!(["awaitingResponse", "awaitingCost", "awaitingLocation", "awaitingCoverAndInitialLocation", "awaitingCoverReview"].includes(record.status) || record.avoidance)) return;
   event.preventDefault();
   const roleHost = (event.target as HTMLElement).closest<HTMLElement>("[data-wi-check-role]");
   let role = roleHost?.dataset.wiCheckRole as CombatParticipantRole | undefined;
@@ -209,6 +228,39 @@ async function handleCheckContextMenu(event: MouseEvent, messageUuid: string, re
   await openCheckEditor(messageUuid, record, role ?? "initiator");
 }
 
+async function maybeCreateInstinctProposal(messageUuid: string, record: CombatWorkflowRecord): Promise<boolean> {
+  if (!game.user.isGM || deterministicActiveGm()?.id !== game.user.id || record.proposals?.some((proposal) => proposal.valid)) return false;
+  let actorUuid: string | undefined;
+  let decisionType: Extract<WitchIronCommand, { type: "combat.instinct.propose" }>["decisionType"] | undefined;
+  if (record.status === "awaitingCoverAndInitialLocation" || record.status === "awaitingCoverReview" || record.status === "awaitingLocation") {
+    actorUuid = participant(record, record.actingDefender!).actorUuid;
+    decisionType = record.status === "awaitingCoverAndInitialLocation" ? "coverAndInitialLocation" : record.status === "awaitingCoverReview" ? "calledShotCoverReview" : "locationChoice";
+  } else if (record.status === "awaitingBattleWear") {
+    const attacker = participant(record, record.actingAttacker!);
+    const defender = participant(record, record.actingDefender!);
+    actorUuid = !record.battleWear?.attacker ? attacker.actorUuid : !record.battleWear?.defender ? defender.actorUuid : undefined;
+    decisionType = actorUuid ? "battleWearAllocation" : undefined;
+  }
+  if (!actorUuid || !decisionType || record.disabledInstinctActorUuids?.includes(actorUuid)) return false;
+  const actor = await fromUuid(actorUuid).catch(() => null);
+  if (actor?.documentName !== "Actor" || actor.system.stats?.score === undefined) return false;
+  const profile = await api().combatInstincts.profileForActor(actorUuid).catch(() => undefined);
+  if (!profile || profile.executionMode === "askGM") return false;
+  const key = `${messageUuid}:${record.revision}:${actorUuid}:${decisionType}`;
+  if (automaticProposals.has(key)) return false;
+  automaticProposals.add(key);
+  const proposed = await api().commands.execute({ type: "combat.instinct.propose", commandId: createCommandId(), workflowMessageUuid: messageUuid,
+    expectedRevision: record.revision, actorUuid, decisionType });
+  if (!proposed.ok) { automaticProposals.delete(key); return false; }
+  const workflow = proposed.data as CombatWorkflowRecord;
+  const proposal = [...(workflow.proposals ?? [])].reverse().find((value) => value.valid);
+  if (profile.executionMode === "autoCommit" && game.settings.get("witch-iron", "combatInstinctAutoCommit") === true && proposal) {
+    await api().commands.execute({ type: "combat.instinct.approve", commandId: createCommandId(), workflowMessageUuid: messageUuid,
+      expectedRevision: workflow.revision, proposalId: proposal.proposalId });
+  }
+  return true;
+}
+
 async function hydrateParticipantPortraits(root: HTMLElement): Promise<void> {
   await Promise.all([...root.querySelectorAll<HTMLImageElement>("[data-wi-participant-portrait]")].map(async (image) => {
     const actor = image.dataset.actorUuid ? await fromUuid(image.dataset.actorUuid).catch(() => null) : null;
@@ -218,7 +270,7 @@ async function hydrateParticipantPortraits(root: HTMLElement): Promise<void> {
   }));
 }
 
-async function appendDurability(root: HTMLElement, record: CombatWorkflowRecord): Promise<void> {
+async function appendDurability(root: HTMLElement, record: CombatWorkflowRecord, messageUuid: string): Promise<void> {
   if (record.status !== "awaitingBattleWear" || !record.actingAttacker || !record.actingDefender) return;
   const controls = root.querySelector<HTMLElement>(".wi-combat-controls"); if (!controls) return;
   const attacker = participant(record, record.actingAttacker); const defender = participant(record, record.actingDefender);
@@ -251,9 +303,9 @@ async function appendDurability(root: HTMLElement, record: CombatWorkflowRecord)
   }
   const preview = document.createElement("div"); preview.className = "wi-wear-preview wi-net-damage-preview"; preview.dataset.wiNetDamagePreview = "";
   controls.insertBefore(preview, controls.querySelector(".wi-wear-choice:nth-of-type(2)")?.nextSibling ?? controls.lastChild);
-  const update = () => updateWearPreviews(controls, record, attackProfile, defenseProfile);
+  const update = () => void updateWearPreviews(controls, record, messageUuid);
   for (const input of controls.querySelectorAll<HTMLInputElement>('input[type="range"]')) input.addEventListener("input", update);
-  update();
+  await updateWearPreviews(controls, record, messageUuid);
 }
 
 async function eligibleForRoleButton(button: HTMLButtonElement, record: CombatWorkflowRecord): Promise<boolean> {
@@ -268,7 +320,7 @@ async function eligibleForRoleButton(button: HTMLButtonElement, record: CombatWo
   return actor?.documentName === "Actor" && actor.isOwner;
 }
 
-function updateWearPreviews(controls: HTMLElement, record: CombatWorkflowRecord, attackProfile: Awaited<ReturnType<WitchIronSystemApi["combat"]["profileForActor"]>> | undefined, defenseProfile: Awaited<ReturnType<WitchIronSystemApi["combat"]["profileForActor"]>> | undefined): void {
+async function updateWearPreviews(controls: HTMLElement, record: CombatWorkflowRecord, messageUuid: string): Promise<void> {
   const weaponInput = controls.querySelector<HTMLInputElement>("[data-wi-weapon-wear]");
   const weaponWear = Number(weaponInput?.value ?? record.battleWear?.attacker?.weaponWear ?? 0);
   const weaponOutput = controls.querySelector<HTMLOutputElement>("[data-wi-weapon-wear-value]");
@@ -279,28 +331,18 @@ function updateWearPreviews(controls: HTMLElement, record: CombatWorkflowRecord,
   }
   const armorWear = [...controls.querySelectorAll<HTMLInputElement>("[data-wi-armor-wear]")].reduce((sum, input) => sum + Number(input.value), 0)
     || record.battleWear?.defender?.armorWearAllocations.reduce((sum, value) => sum + value.amount, 0) || 0;
-  const selectedWeaponDamage = attackProfile?.selectedWeapon?.effectiveDamage ?? (attackProfile?.equippedWeapons.length === 0 ? attackProfile.legacyWeaponDamageFallback : 0) ?? 0;
-  const attackQualities = resolveWeaponQualities(participant(record, record.actingAttacker!).weaponTraitIds ?? []);
-  const defenseQualities = resolveWeaponQualities(participant(record, record.actingDefender!).weaponTraitIds ?? []);
-  const location = record.location?.final;
-  const baseActorSoak = location ? defenseProfile?.baseSoakByLocation[location] ?? 0 : 0;
-  const baseArmor = location ? defenseProfile?.armorValueByLocation[location] ?? 0 : 0;
-  const shield = record.actingDefender === "opposition" && record.response?.maneuvers?.includes("melee") ? defenseQualities.shieldArmor : 0;
-  const qualityArmor = Math.max(0, baseArmor - attackQualities.rend) * (attackQualities.superficial ? 2 : 1) + shield;
-  const finalSoak = baseActorSoak + qualityArmor;
-  const baseDamage = Math.max(0, (attackProfile?.baseDamage ?? 0) + selectedWeaponDamage + attackQualities.damageBonus + (record.location?.hitsRemaining ?? record.availableHits ?? 0) - finalSoak);
-  const beforeArmor = baseDamage + weaponWear;
-  const minimum = Math.max(0, beforeArmor - armorWear * 6);
-  const average = Math.max(0, beforeArmor - armorWear * 3.5);
-  const maximum = Math.max(0, beforeArmor - armorWear);
+  const armorWearAllocations = [...controls.querySelectorAll<HTMLInputElement>("[data-wi-armor-wear]")]
+    .map((input) => ({ armorItemId: input.dataset.armorItemId ?? "", amount: Number(input.value) })).filter((value) => value.amount > 0);
+  const preview = await api().combat.previewDamageForWorkflow(messageUuid, weaponWear, armorWearAllocations).catch(() => undefined);
+  if (!preview) return;
   const baseDamageOutput = controls.querySelector<HTMLElement>("[data-wi-base-damage]");
-  if (baseDamageOutput) baseDamageOutput.textContent = String(baseDamage);
+  if (baseDamageOutput) baseDamageOutput.textContent = String(preview.averageDamage);
   const baseSoakOutput = controls.querySelector<HTMLElement>("[data-wi-base-soak]");
-  if (baseSoakOutput) baseSoakOutput.textContent = String(finalSoak);
+  if (baseSoakOutput) baseSoakOutput.textContent = String(preview.effectiveProtection);
   const armorDiceOutput = controls.querySelector<HTMLOutputElement>("[data-wi-armor-dice]");
   if (armorDiceOutput) armorDiceOutput.textContent = `${armorWear}d6`;
   const net = controls.querySelector<HTMLElement>("[data-wi-net-damage-preview]");
-  if (net) net.innerHTML = `<span>Net <b class="wi-number">${compactNumber(minimum)}</b> min · <b class="wi-number">${compactNumber(average)}</b> avg · <b class="wi-number">${compactNumber(maximum)}</b> max</span>`;
+  if (net) net.innerHTML = `<span>Net <b class="wi-number">${compactNumber(preview.minimumDamage)}</b> min · <b class="wi-number">${compactNumber(preview.averageDamage)}</b> avg · <b class="wi-number">${compactNumber(preview.maximumDamage)}</b> max</span>`;
 }
 
 function compactNumber(value: number): string { return Number.isInteger(value) ? String(value) : value.toFixed(1); }

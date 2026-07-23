@@ -66,6 +66,18 @@ test("active card controls carry the current revision and user-authored text is 
   assert.match(html.trim(), /^<article\b[\s\S]*<\/article>$/);
 });
 
+test("a compensated resolution exposes an explicit safe retry instead of appearing to roll forever", () => {
+  const value = workflow("readyToResolve");
+  value.error = { code: "resolution-failed", message: "Repair <required>", occurredAt: "now", compensationSucceeded: true };
+  value.resolutionReceipt = { commandId: "original-resolution-command", armorWearRolls: [], specificLocationRoll: 10, quantityRolls: [] };
+  const html = renderCombatWorkflowCard(value);
+  assert.match(html, /Resolution paused safely/);
+  assert.match(html, /Repair &lt;required&gt;/);
+  assert.match(html, /data-wi-combat-action="resolve"/);
+  assert.match(html, />Retry Resolution</);
+  assert.doesNotMatch(html, /Rolling Armor Wear and resolving damage/);
+});
+
 test("Battle Wear exposes one dominant action and advances dominance after one commitment", () => {
   const value = workflow("awaitingBattleWear");
   value.location = { initial: "torso", path: ["torso"], final: "torso", hitsSpent: 0, hitsRemaining: 4 };
@@ -119,4 +131,14 @@ test("resolved combat surfaces a clickable Injury above the collapsed Combat Rec
   assert.match(html, /Torn Artery/);
   assert.match(html, /Left Forearm · Bleed 3/);
   assert.ok(html.indexOf("wi-combat-injury-result") < html.indexOf("Combat Record"));
+});
+
+test("a Cover terminal result takes precedence over stale avoidance display data", () => {
+  const value = workflow("blockedByCover");
+  value.avoidance = { avoidedBy: "opposition", maneuver: "dodge", netHits: -1 } as any;
+  value.blockedByCover = { finalLocation: "torso" } as any;
+  const html = renderCombatWorkflowCard(value);
+  assert.match(html, /COVER BLOCKED THE INJURY/);
+  assert.match(html, /Cover Blocked the Injury/);
+  assert.doesNotMatch(html, /ATTACK AVOIDED|Attack Avoided/);
 });

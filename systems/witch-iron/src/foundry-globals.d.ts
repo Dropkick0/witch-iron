@@ -14,11 +14,19 @@ declare const game: {
   user: FoundryUser;
   users: Iterable<FoundryUser> & { get(id: string): FoundryUser | undefined };
   messages?: Iterable<FoundryChatMessageDocument>;
-  actors?: Iterable<FoundryActorDocument>;
+  actors?: Iterable<FoundryActorDocument> & { get(id: string): FoundryActorDocument | undefined };
+  scenes?: Iterable<{ tokens: Iterable<{ actor?: FoundryActorDocument | null }> }>;
   socket: { on(channel: string, callback: (payload: any) => void): void; emit(channel: string, payload: any): void };
 };
 
-interface FoundryUser { id: string; isGM: boolean; active: boolean; character?: FoundryActorDocument | null; targets: Set<{ actor?: FoundryActorDocument }> }
+interface FoundryUser {
+  id: string;
+  isGM: boolean;
+  active: boolean;
+  character?: FoundryActorDocument | null;
+  _source?: { character?: string | null };
+  targets: Set<{ actor?: FoundryActorDocument }>;
+}
 
 declare const CONFIG: {
   Actor: {
@@ -36,6 +44,11 @@ declare const foundry: {
     };
   };
   data: {
+    operators?: {
+      ForcedReplacement?: {
+        create<T>(value: T): unknown;
+      };
+    };
     fields: {
       ArrayField: new (...args: unknown[]) => unknown;
       BooleanField: new (...args: unknown[]) => unknown;
@@ -87,6 +100,7 @@ declare const foundry: {
 
 interface FoundryActorDocument {
   documentName: "Actor";
+  id?: string;
   uuid: string;
   name: string;
   img?: string;
@@ -102,6 +116,7 @@ interface FoundryActorDocument {
     luck?: { value: number; max: number };
     conditions?: import("@witch-iron/contracts").RatedCondition[];
     effects?: import("@witch-iron/contracts").ActorEffectState;
+    combatInstincts?: import("@witch-iron/contracts").CombatInstinctProfile;
     [key: string]: unknown;
   };
   update(changes: Record<string, unknown>): Promise<unknown>;

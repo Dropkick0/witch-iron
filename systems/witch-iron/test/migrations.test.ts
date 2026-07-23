@@ -1,7 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { migrateActorFrom060, migrateLegacyInjuryData, migrateLegacyWeaponData } from "../src/migrations.ts";
+import { collectMigratableActors, migrateActorFrom060, migrateLegacyInjuryData, migrateLegacyWeaponData } from "../src/migrations.ts";
 import { emptyActorEffectState } from "../src/effect-state.ts";
+import { defaultCombatInstinctProfile, normalizeCombatInstinctProfile } from "../src/combat-instincts.ts";
+
+test("Combat Instinct profiles fail closed on unknown policy IDs", () => {
+  const valid = defaultCombatInstinctProfile();
+  assert.throws(() => normalizeCombatInstinctProfile({ ...valid, locationPolicy: "parse-the-label" }), /Unknown location policy/);
+  assert.throws(() => normalizeCombatInstinctProfile({ ...valid, battleWearPolicy: { ...valid.battleWearPolicy, defensiveGoal: "guess" } }), /Unknown defensive Battle Wear goal/);
+});
 
 test("Weapon migration never infers ranged mode from Range and marks ambiguous mechanics for review", () => {
   const rangeOnly = migrateLegacyWeaponData({ schemaVersion: 1, range: 1, traitIds: [] }, false);
@@ -117,4 +124,66 @@ test("Actor migration repairs a partial anatomy projection without discarding ex
   assert.equal(actor.system.effects.anatomy.parts["humanoid-008"].integrity, "intact");
   assert.equal(actor.system.effects.instructions.some((value: any) => value.id === "preserved"), true);
   assert.equal(actor.system.effects.revision, 4);
+});
+
+test("Actor migration repairs dotted Injury targets even when the anatomy projection is already complete", async () => {
+  const effects: any = structuredClone(emptyActorEffectState());
+  effects.revision = 3;
+  const injurySystem = migrateLegacyInjuryData({
+    schemaVersion: 1, generalLocation: "head", specificLocationId: "head-left-eye-5", damage: 8,
+    severity: "severe", description: "", effect: "", appliedConditions: [], treatmentType: "surgery",
+    treatmentDifficulty: 6, stabilized: false, treated: false,
+  });
+  injurySystem.resolvedEffects[0]!.targetInstanceIds = ["humanoid.007"];
+  const injury: any = {
+    documentName: "Item", id: "eye", uuid: "Actor.complete.Item.eye", type: "injury", system: injurySystem,
+    async update(changes: Record<string, unknown>) {
+      for (const [key, value] of Object.entries(changes)) if (key.startsWith("system.")) injury.system[key.slice(7)] = value;
+    },
+  };
+  const actor: any = {
+    documentName: "Actor", uuid: "Actor.complete", name: "Complete", system: { conditions: [], effects },
+    items: { get(id: string) { return id === injury.id ? injury : undefined; }, *[Symbol.iterator]() { yield injury; } },
+    async update(changes: Record<string, unknown>) {
+      if (changes["system.effects"]) actor.system.effects = changes["system.effects"];
+      if (changes["system.conditions"]) actor.system.conditions = changes["system.conditions"];
+    },
+  };
+  await migrateActorFrom060(actor);
+  assert.deepEqual(injury.system.resolvedEffects[0].targetInstanceIds, ["humanoid-007"]);
+  assert.equal(actor.system.effects.revision, 4);
+  assert.equal(actor.system.effects.anatomy.parts["humanoid-007"].integrity, "missing");
+});
+
+test("world migration includes unlinked synthetic token Actors and deduplicates linked Actors", () => {
+  const base = { uuid: "Actor.base" } as any;
+  const synthetic = { uuid: "Scene.scene.Token.token.Actor.base" } as any;
+  const actors = collectMigratableActors([base], [
+    { tokens: [{ actor: base }, { actor: synthetic }, { actor: null }] },
+    { tokens: [{ actor: synthetic }] },
+  ]);
+  assert.deepEqual(actors.map((actor) => actor.uuid), [base.uuid, synthetic.uuid]);
+});
+
+test("0.7 NPCs receive safe Propose Combat Instinct defaults exactly once", async () => {
+  const updates: Record<string, unknown>[] = [];
+  const actor: any = {
+    documentName: "Actor", uuid: "Actor.legacy-npc", name: "Legacy NPC",
+    system: { stats: { score: 40 }, conditions: [], effects: emptyActorEffectState() },
+    items: { *[Symbol.iterator]() {} },
+    async update(changes: Record<string, unknown>) {
+      updates.push(structuredClone(changes));
+      if (changes["system.combatInstincts"]) actor.system.combatInstincts = structuredClone(changes["system.combatInstincts"]);
+      if (changes["system.effects"]) actor.system.effects = changes["system.effects"];
+      if (changes["system.conditions"]) actor.system.conditions = changes["system.conditions"];
+    },
+  };
+  await migrateActorFrom060(actor);
+  assert.equal(actor.system.combatInstincts.executionMode, "propose");
+  assert.equal(actor.system.combatInstincts.coverPolicy.mode, "none");
+  assert.equal(actor.system.combatInstincts.battleWearPolicy.maximumWeaponWear, 0);
+  assert.equal(actor.system.combatInstincts.battleWearPolicy.maximumArmorWear, 0);
+  const firstUpdateCount = updates.length;
+  await migrateActorFrom060(actor);
+  assert.equal(updates.length, firstUpdateCount);
 });
