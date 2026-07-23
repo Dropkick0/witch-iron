@@ -65,6 +65,23 @@ test("action-scoped combat maneuvers stack while inapplicable maneuvers stay una
   assert.deepEqual(previewCheck(value, weaponResponse).legalManeuvers.map((option) => option.id), ["brace"]);
 });
 
+test("Mob targets remove Called Shot and required Overwhelm cannot be omitted", () => {
+  const value = actor();
+  const mobContext: CheckContext = {
+    ...context(),
+    combatActionId: "weaponAttack",
+    targetIsMob: true,
+    situationalModifiers: [{ id: "overwhelm", label: "Overwhelm (20:1)", targetDelta: 60, hitsDelta: 0, required: true }],
+  };
+  const preview = previewCheck(value, mobContext);
+  assert.equal(preview.legalManeuvers.some((option) => option.id === "calledShot"), false);
+  assert.ok(preview.defaultModifierIds.includes("situational:overwhelm"));
+  assert.throws(() => assembleCheck(value, mobContext, {
+    sourceRevision: preview.sourceRevision,
+    selectedModifierIds: preview.defaultModifierIds.filter((id) => id !== "situational:overwhelm"),
+  }, { isGM: true }), /required Check effect/);
+});
+
 test("stacked penalties clamp the authoritative target at zero", () => {
   const value = actor();
   value.system.conditions = [{ id: "pain", rating: 8 }, { id: "blind", rating: 4 }];

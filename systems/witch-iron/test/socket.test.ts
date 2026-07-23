@@ -35,6 +35,31 @@ test("the GM socket executes once as the represented active user", async () => {
   assert.equal(executions, 1); assert.equal(representedId, "player"); assert.match(result.error ?? "", /Stale/);
 });
 
+test("the active-GM socket accepts Mob commands without broadening to unrelated mutations", async () => {
+  let receivedType = "";
+  const factory: any = () => async (command: any) => {
+    receivedType = command.type;
+    return { ok: true, commandType: command.type, events: [] };
+  };
+  const request: SocketRequest = {
+    kind: "combatCommandRequest",
+    requestId: "mob-request",
+    commandId: "mob-command",
+    userId: "player",
+    command: {
+      type: "mob.attack.start",
+      commandId: "mob-command",
+      mobActorUuid: "Actor.mob",
+      targetActorUuid: "Actor.target",
+      weaponItemId: "weapon",
+      expectedRevision: 2,
+    },
+  };
+  const result = await executeRepresentedSocketCommand(request, { id: "player", active: true, isGM: false, targets: new Set() }, factory);
+  assert.equal(result.ok, true);
+  assert.equal(receivedType, "mob.attack.start");
+});
+
 test("no active GM fails before emitting or mutating", async () => {
   let emitted = false;
   const users: any = Object.assign([{ id: "player", isGM: false, active: true }], { get() { return undefined; } });

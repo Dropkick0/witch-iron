@@ -6,6 +6,7 @@ import { previewCheck } from "../src/check-builder.ts";
 import { specificInjuryLocations } from "@witch-iron/rules";
 import { HIT_LOCATIONS, type HitLocation } from "@witch-iron/contracts";
 import { defaultCombatInstinctProfile } from "../src/combat-instincts.ts";
+import { defaultMobState } from "../src/mob-state.ts";
 
 class TestForcedReplacement<T> {
   constructor(readonly value: T) {}
@@ -47,6 +48,7 @@ function fixture() {
         if (failures.condition && "system.conditions" in changes) { failures.condition = false; throw new Error("condition update failed"); }
         if ("system.conditions" in changes) value.system.conditions = structuredClone(changes["system.conditions"]);
         if ("system.effects" in changes) value.system.effects = structuredClone(changes["system.effects"]);
+        if ("system.mob" in changes) value.system.mob = structuredClone(changes["system.mob"]);
         if ("system.luck.value" in changes) value.system.luck.value = changes["system.luck.value"];
       },
       async createEmbeddedDocuments(_type: string, data: any[]) {
@@ -926,9 +928,67 @@ test("every successful workflow transition emits a deeply immutable structured e
     "combat.locationAdjusted", "combat.battleWearCommitted", "combat.battleWearCommitted",
   ]);
   for (const event of f.events) {
-    assert.equal(event.contractVersion, "0.8.0");
+    assert.equal(event.contractVersion, "0.9.0");
     assert.equal(Object.isFrozen(event), true);
     assert.equal(Object.isFrozen(event.payload), true);
     assert.ok(event.workflowId); assert.ok(event.workflowMessageUuid); assert.ok(event.revision);
   }
+});
+
+test("attacks against Mobs skip location, Cover, Injury, and anatomical Armor while committing casualties and Rout receipts once", async () => {
+  const f = fixture();
+  f.opposition.items.delete("coat");
+  f.opposition.items.delete("vest");
+  f.opposition.system.mob = { ...defaultMobState(f.opposition.uuid), enabled: true, bodies: 52, maximumBodies: 60 };
+  const started = await start(f, 31);
+  assert.equal(started.workflow.mobParticipants?.opposition?.bodies, 52);
+  f.setUser("opposition-user");
+  const response = await f.execute({ type: "combat.respond", commandId: "mob-response", workflowMessageUuid: started.workflowMessageUuid,
+    expectedRevision: 1, oppositionStatId: "score", responseManeuvers: [], rollRequest: { roll: 91 } });
+  assert.equal(response.ok, true, response.error);
+  let record = response.data as CombatWorkflowRecord;
+  assert.ok(record.mobParticipants?.opposition, JSON.stringify(record));
+  assert.equal(record.status, "awaitingBattleWear");
+  assert.equal(record.location, undefined);
+  assert.deepEqual(record.battleWear?.defender?.armorWearAllocations, []);
+  f.setUser("initiator-user");
+  const wear = await f.execute({ type: "combat.commitBattleWear", commandId: "mob-weapon-wear",
+    workflowMessageUuid: started.workflowMessageUuid, expectedRevision: record.revision, role: "attacker", weaponWear: 0 });
+  assert.equal(wear.ok, true, wear.error);
+  record = wear.data as CombatWorkflowRecord;
+  assert.equal(record.status, "readyToResolve");
+  f.setUser("gm", true);
+  const resolved = await f.execute({ type: "combat.resolve", commandId: "mob-resolve",
+    workflowMessageUuid: started.workflowMessageUuid, expectedRevision: record.revision });
+  assert.equal(resolved.ok, true, resolved.error);
+  const result = resolved.data as NonNullable<CombatWorkflowRecord["resolution"]>;
+  assert.equal(result.finalLocation, undefined);
+  assert.equal(result.injury, undefined);
+  assert.ok(result.mobDamage);
+  assert.equal(result.mobDamage.result.bodiesKilled, Math.floor(result.finalDamage / 5));
+  assert.equal(f.opposition.system.mob.bodies, result.mobDamage.result.remainingBodies);
+  assert.equal([...f.opposition.items].some((item: any) => item.type === "injury"), false);
+  const receiptCount = f.opposition.system.mob.commandReceipts.length;
+  const retry = await f.execute({ type: "combat.resolve", commandId: "mob-resolve",
+    workflowMessageUuid: started.workflowMessageUuid, expectedRevision: record.revision });
+  assert.equal(retry.ok, true);
+  assert.equal(f.opposition.system.mob.commandReceipts.length, receiptCount);
+});
+
+test("routed Mobs suspend Combat Instinct proposal and auto-commit commands", async () => {
+  const f = fixture();
+  const started = await start(f, 31);
+  const record = await respond(f, started, 91);
+  f.opposition.system.mob = { ...defaultMobState(f.opposition.uuid), enabled: true, bodies: 20, routed: true };
+  f.setUser("gm", true);
+  const proposed = await f.execute({
+    type: "combat.instinct.propose",
+    commandId: "routed-instinct",
+    workflowMessageUuid: started.workflowMessageUuid,
+    expectedRevision: record.revision,
+    actorUuid: f.opposition.uuid,
+    decisionType: "coverAndInitialLocation",
+  });
+  assert.equal(proposed.ok, false);
+  assert.match(proposed.error ?? "", /suspended while this Mob is routed/);
 });

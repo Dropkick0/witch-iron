@@ -599,7 +599,7 @@
 .wi-body-marker.is-current:disabled { opacity: 1; cursor: default; }
 
 .witch-iron-location-dialog .window-content { padding: 0; background: var(--wi-parchment); color: var(--wi-black); }
-.witch-iron-location-dialog .wi-location-dialog-content { display: grid; grid-template-rows: repeat(5, auto) minmax(320px, 402px) auto; gap: 0.42rem; align-content: start; min-height: 100%; padding: 0.55rem; overflow-y: auto; }
+.witch-iron-location-dialog .wi-location-dialog-content { display: grid; grid-template-rows: repeat(5, auto) 402px auto; gap: 0.42rem; align-content: start; min-height: 100%; padding: 0.55rem; overflow-y: auto; }
 .witch-iron-location-dialog .wi-body-map { height: 402px; min-height: 402px; }
 .witch-iron-location-dialog .wi-body-silhouette { width: 172px; height: 390px; }
 .witch-iron-location-dialog .wi-body-marker-leftLeg,
@@ -614,7 +614,7 @@
 .witch-iron-location-dialog .wi-location-ledger { display: flex; flex-wrap: wrap; justify-content: space-around; gap: 0.25rem; padding: 0.3rem 0.4rem; border: 1px solid var(--wi-black); background: rgba(255, 255, 255, 0.28); }
 .witch-iron-location-dialog .wi-location-ledger span { display: grid; min-width: 66px; text-align: center; }
 .witch-iron-location-dialog .wi-location-ledger p { flex-basis: 100%; margin: 0; }
-.witch-iron-location-dialog .wi-location-dialog-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.45rem; }
+.witch-iron-location-dialog .wi-location-dialog-actions { position: relative; z-index: 10; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.45rem; }
 .witch-iron-location-dialog .wi-location-dialog-actions.is-two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .witch-iron-location-dialog .wi-location-dialog-actions button { min-height: 42px; }
 .witch-iron-location-dialog .wi-location-dialog-actions .wi-primary-action { color: #fff7e8; background: var(--wi-blood); }
@@ -731,8 +731,9 @@
 .witch-iron-combat-hud .wi-hud-cover { margin: 0.2rem 0; font-size: 0.72rem; }
 
 @media (max-width: 700px), (max-height: 760px) {
-  .witch-iron-location-dialog .wi-location-dialog-content { grid-template-rows: repeat(5, auto) minmax(300px, 1fr) auto; }
+  .witch-iron-location-dialog .wi-location-dialog-content { grid-template-rows: repeat(5, auto) 340px auto; }
   .witch-iron-location-dialog .wi-body-map { height: 340px; min-height: 340px; }
+  .witch-iron-location-dialog .wi-body-silhouette { width: 146px; height: 330px; }
   .witch-iron-location-dialog .wi-body-marker-leftLeg,
   .witch-iron-location-dialog .wi-body-marker-rightLeg { top: 258px; }
   .witch-iron-location-dialog .wi-cover-toggle-leftLeg,
@@ -778,4 +779,17 @@
 
 @media (prefers-reduced-motion: reduce) {
   .witch-iron * { scroll-behavior: auto !important; transition: none !important; animation: none !important; }
+}
+
+.witch-iron .wi-mob-panel { border-color: #7d5b36; }
+.witch-iron .wi-mob-summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.4rem; margin: 0.35rem 0; }
+.witch-iron .wi-mob-summary > strong { border: 1px solid #8b7962; background: #eee2c8; padding: 0.4rem; text-align: center; text-transform: capitalize; }
+.witch-iron .wi-mob-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 0.5rem; margin-top: 0.45rem; }
+.witch-iron .wi-mob-controls label { flex: 1 1 9rem; }
+.witch-iron-combat-hud .wi-hud-mob { padding: 0.35rem; }
+.witch-iron-combat-hud .wi-hud-mob .wi-mob-summary { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.witch-iron-card.wi-mob-attack-card ol { display: grid; gap: 0.25rem; padding-left: 1.5rem; }
+
+@media (max-width: 560px) {
+  .witch-iron .wi-mob-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

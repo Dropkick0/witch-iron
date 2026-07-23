@@ -1,12 +1,15 @@
-export const WITCH_IRON_API_VERSION = "0.8.0" as const;
+export const WITCH_IRON_API_VERSION = "0.9.0" as const;
 export const EQUIPMENT_SCHEMA_VERSION = 3 as const;
 export const INJURY_SCHEMA_VERSION = 2 as const;
 export const ACTOR_EFFECT_SCHEMA_VERSION = 1 as const;
 export const ACTOR_ANATOMY_SCHEMA_VERSION = 1 as const;
-export const WORLD_SCHEMA_VERSION = 6 as const;
+export const WORLD_SCHEMA_VERSION = 7 as const;
 export const COMBAT_WORKFLOW_SCHEMA_VERSION = 2 as const;
 export const COMBAT_INSTINCT_SCHEMA_VERSION = 1 as const;
 export const CHECK_SETUP_SCHEMA_VERSION = 2 as const;
+export const MOB_SCHEMA_VERSION = 1 as const;
+export const MOB_FORMATION_SCHEMA_VERSION = 1 as const;
+export const MOB_ATTACK_SCHEMA_VERSION = 1 as const;
 
 export type CheckOutcome = "critical" | "success" | "failure" | "fumble";
 export type QuarrelOutcome = "victory" | "victory-at-cost" | "failure";
@@ -22,16 +25,17 @@ export const ABILITY_IDS = [
 ] as const;
 export type AbilityId = (typeof ABILITY_IDS)[number];
 export type ActorCheckStatId = AbilityId | "score";
-export type CheckPurpose = "general" | "combat-initiation" | "combat-response" | "initiative" | "medical-aid" | "surgery" | "after-care" | "quarrel";
+export type CheckPurpose = "general" | "combat-initiation" | "combat-response" | "initiative" | "medical-aid" | "surgery" | "after-care" | "quarrel" | "mob-rout-steel" | "mob-rout-leadership";
 export type CheckTag = "physical" | "mental" | "visual" | "auditory" | "movement" | "melee" | "ranged" | "social" | "magick" | "treatment" | "combat-response";
 export type CheckModifierSourceType = "condition" | "equipment" | "maneuver" | "situational";
-export interface CheckSituationalModifier { id: string; label: string; targetDelta: number; hitsDelta: number; }
+export interface CheckSituationalModifier { id: string; label: string; targetDelta: number; hitsDelta: number; required?: boolean; }
 export interface CheckContext {
   actorUuid: string;
   statId: ActorCheckStatId;
   purpose: CheckPurpose;
   tags: CheckTag[];
   targetActorUuid?: string;
+  targetIsMob?: boolean;
   weaponItemId?: string;
   workflowMessageUuid?: string;
   attackMode?: CombatAttackMode;
@@ -490,6 +494,12 @@ export interface CombatOptionPreview {
   maximumDamage: number;
   effectiveProtection: number;
   wouldCreateInjury: boolean;
+  mobCasualties?: {
+    base: number;
+    areaDice: number;
+    areaPending: boolean;
+    maximumWithoutCap?: number;
+  };
   wearSpent: number;
   breaksEquipment: boolean;
 }
@@ -621,9 +631,9 @@ export interface CombatResolutionRecord {
   actingDefender: CombatParticipantRole;
   attackerActorUuid: string;
   defenderActorUuid: string;
-  initialLocation: HitLocation;
-  locationPath: HitLocation[];
-  finalLocation: HitLocation;
+  initialLocation?: HitLocation;
+  locationPath?: HitLocation[];
+  finalLocation?: HitLocation;
   hitsSpent: number;
   hitsRemaining: number;
   actorBaseDamage: number;
@@ -643,6 +653,7 @@ export interface CombatResolutionRecord {
   rawDamage: number;
   finalDamage: number;
   severity: InjurySeverity;
+  mobDamage?: MobDamageResolution;
   injury?: ResolvedInjury;
   injuryItemUuid?: string;
   appliedConditions: RatedCondition[];
@@ -674,7 +685,8 @@ export interface CombatWorkflowRecord {
   updatedAt: string;
   initiator: CombatParticipant;
   opposition: CombatParticipant;
-  attack?: { mode: CombatAttackMode; maneuver: CombatAttackManeuver; maneuvers?: CombatAttackManeuver[]; hitModifier: number; calledShot?: CombatCalledShot; area?: boolean };
+  mobParticipants?: Partial<Record<CombatParticipantRole, { bodies: number; scale: MobScale }>>;
+  attack?: { mode: CombatAttackMode; maneuver: CombatAttackManeuver; maneuvers?: CombatAttackManeuver[]; hitModifier: number; calledShot?: CombatCalledShot; area?: boolean; areaRadiusFeet?: number };
   response?: {
     maneuver: CombatResponseManeuver;
     maneuvers?: CombatResponseManeuver[];
@@ -723,6 +735,7 @@ export interface CombatWorkflowRecord {
     armorWearRolls: number[];
     specificLocationRoll?: number;
     quantityRolls: number[];
+    mobAreaRolls?: number[];
   };
 }
 
@@ -771,10 +784,19 @@ export interface CombatDamageResult {
 export interface MobDamageRequest {
   bodies: number;
   netDamage: number;
+  areaRadiusFeet?: number;
+  areaRolls?: number[];
 }
 
 export interface MobDamageResult {
   previousBodies: number;
+  baseCasualties: number;
+  areaRadiusFeet?: number;
+  areaDiceCount: number;
+  areaPending: boolean;
+  areaRolls: number[];
+  areaCasualties: number;
+  totalCasualties: number;
   bodiesKilled: number;
   remainingBodies: number;
   previousScale: MobScale;
@@ -782,6 +804,175 @@ export interface MobDamageResult {
   scaleDropped: boolean;
   routRequired: boolean;
   attacks: number;
+}
+
+export type MobFormationLayout = "cluster" | "line" | "column" | "wedge" | "ring" | "custom";
+export type MobAttackSlotState =
+  | "pending"
+  | "awaitingCheck"
+  | "awaitingResponse"
+  | "resolving"
+  | "blocked"
+  | "unblocked"
+  | "missed"
+  | "resolved"
+  | "cancelled"
+  | "needsGmRuling";
+export type MobAttackSequenceState = "active" | "completed" | "cancelled" | "needsGmRuling";
+
+export interface MobFormationStateV1 {
+  schemaVersion: typeof MOB_FORMATION_SCHEMA_VERSION;
+  layoutId: MobFormationLayout;
+  spacing: number;
+  facingDegrees: number;
+  seed: string;
+  representativeCap: number;
+  customOffsets?: Array<{ x: number; y: number }>;
+}
+
+export interface MobOrigin {
+  sourceType: "manual" | "crowdSwayer" | "resonatingSensorium" | "legacy" | "other";
+  sourceUuid?: string;
+  creatorActorUuid?: string;
+  initialIntent?: string;
+}
+
+export interface MobAreaCasualtyReceipt {
+  id: string;
+  die: "d6";
+  radiusFeet: number;
+  rolls: number[];
+  total: number;
+  createdByUserId: string;
+  createdAt: number;
+  workflowId?: string;
+  workflowRevision?: number;
+}
+
+export interface MobLeaderAttestation {
+  leaderActorUuid: string;
+  leadershipStatId: ActorCheckStatId;
+  attestedByUserId: string;
+  attestedAt: number;
+  note?: string;
+}
+
+export interface MobRoutCheckpoint {
+  id: string;
+  sourceWorkflowId?: string;
+  previousScale: MobScale;
+  currentScale: MobScale;
+  bodiesBefore: number;
+  bodiesAfter: number;
+  state: "required" | "rolling" | "passed" | "failed" | "gmDeferred";
+  checkSource?: "mobSteel" | "leaderLeadership";
+  checkStatId?: ActorCheckStatId;
+  leaderAttestation?: MobLeaderAttestation;
+  checkSnapshot?: CheckResult;
+  note?: string;
+}
+
+export interface MobCommandReceipt {
+  commandId: string;
+  commandType: string;
+  state: "prepared" | "completed" | "failed";
+  createdAt: number;
+  completedAt?: number;
+  result?: Readonly<Record<string, unknown>>;
+  randomReceipt?: MobAreaCasualtyReceipt;
+}
+
+export interface MobPersistentEvent {
+  id: string;
+  type: string;
+  timestamp: number;
+  commandId: string;
+  revision: number;
+  payload: Readonly<Record<string, unknown>>;
+}
+
+export interface MobStateV1 {
+  schemaVersion: typeof MOB_SCHEMA_VERSION;
+  enabled: boolean;
+  revision: number;
+  bodies: number;
+  maximumBodies?: number;
+  routed: boolean;
+  needsConfiguration?: boolean;
+  steelStatId?: ActorCheckStatId;
+  routCheckpoint?: MobRoutCheckpoint;
+  leaderActorUuid?: string;
+  formation: MobFormationStateV1;
+  origin?: MobOrigin;
+  commandReceipts: MobCommandReceipt[];
+  events: MobPersistentEvent[];
+  legacyUnmapped?: Readonly<Record<string, unknown>>;
+}
+
+export interface MobLegalAction {
+  type: WitchIronCommand["type"];
+  enabled: boolean;
+  reason?: string;
+}
+
+export interface MobProjection {
+  actorUuid: string;
+  enabled: boolean;
+  revision: number;
+  bodies: number;
+  maximumBodies?: number;
+  scale: MobScale;
+  attacks: number;
+  routed: boolean;
+  defeated: boolean;
+  routRequired: boolean;
+  needsConfiguration: boolean;
+  generalSoak: number;
+  leaderCandidate?: { actorUuid: string };
+  formation: MobFormationStateV1;
+  legalActions: MobLegalAction[];
+}
+
+export interface MobAttackSlot {
+  index: number;
+  mode: "contested" | "uncontested";
+  state: MobAttackSlotState;
+  attackCheck?: CheckResult;
+  responseCheck?: CheckResult;
+  attackSetup?: CheckSetupSnapshot;
+  responseSetup?: CheckSetupSnapshot;
+  combatWorkflowId?: string;
+  receipts: string[];
+}
+
+export interface MobAttackSequence {
+  schemaVersion: typeof MOB_ATTACK_SCHEMA_VERSION;
+  sequenceId: string;
+  revision: number;
+  state: MobAttackSequenceState;
+  mobActorUuid: string;
+  targetActorUuid: string;
+  weaponItemId: string;
+  declaredBodies: number;
+  declaredScale: MobScale;
+  declaredAttackCount: number;
+  breachIndex?: number;
+  currentIndex: number;
+  slots: MobAttackSlot[];
+  createdByUserId: string;
+  createdAt: number;
+  updatedAt: number;
+  terminalReceipt?: { commandId: string; resultRevision: number };
+}
+
+export interface MobDamageResolution {
+  actorUuid: string;
+  priorRevision: number;
+  revision: number;
+  finalDamage: number;
+  result: MobDamageResult;
+  areaReceipt?: MobAreaCasualtyReceipt;
+  routCheckpoint?: MobRoutCheckpoint;
 }
 
 export interface RatedCondition {
@@ -1009,6 +1200,108 @@ export interface CombatCancelCommand extends CombatWorkflowCommandBase {
   reason?: string;
 }
 
+export interface MobConfigureCommand {
+  type: "mob.configure";
+  commandId: string;
+  actorUuid: string;
+  expectedRevision: number;
+  enabled: boolean;
+  bodies: number;
+  maximumBodies?: number;
+  steelStatId?: ActorCheckStatId;
+  leaderActorUuid?: string;
+  origin?: MobOrigin;
+}
+
+export interface MobBodiesCorrectCommand {
+  type: "mob.bodies.correct";
+  commandId: string;
+  actorUuid: string;
+  expectedRevision: number;
+  bodies: number;
+  maximumBodies?: number;
+  reason: string;
+}
+
+export interface MobDamageResolveCommand {
+  type: "mob.damage.resolve";
+  commandId: string;
+  actorUuid: string;
+  expectedRevision: number;
+  sourceWorkflowMessageUuid: string;
+}
+
+export interface MobAttackStartCommand {
+  type: "mob.attack.start";
+  commandId: string;
+  mobActorUuid: string;
+  targetActorUuid: string;
+  weaponItemId: string;
+  expectedRevision: number;
+}
+
+export interface MobAttackAdvanceCommand {
+  type: "mob.attack.advance";
+  commandId: string;
+  workflowMessageUuid: string;
+  expectedRevision: number;
+  attackRollRequest?: CheckRollRequest;
+  responseRollRequest?: CheckRollRequest;
+  attackSetup?: CheckSetupSelection;
+  responseSetup?: CheckSetupSelection;
+  responseWeaponItemId?: string;
+  responseManeuvers?: CombatResponseManeuver[];
+}
+
+export interface MobAttackRuleCommand {
+  type: "mob.attack.rule";
+  commandId: string;
+  workflowMessageUuid: string;
+  expectedRevision: number;
+  slotIndex: number;
+  ruling: "blocked" | "unblocked";
+  reason: string;
+}
+
+export interface MobRoutChooseCommand {
+  type: "mob.rout.choose";
+  commandId: string;
+  actorUuid: string;
+  expectedRevision: number;
+  source: "mobSteel" | "leaderLeadership";
+  rollRequest: CheckRollRequest;
+  checkSetup?: CheckSetupSelection;
+  leaderAttestation?: {
+    leaderActorUuid: string;
+    leadershipStatId: ActorCheckStatId;
+    note?: string;
+  };
+}
+
+export interface MobRoutDeferCommand {
+  type: "mob.rout.defer";
+  commandId: string;
+  actorUuid: string;
+  expectedRevision: number;
+  reason: string;
+}
+
+export interface MobFormationUpdateCommand {
+  type: "mob.formation.update";
+  commandId: string;
+  actorUuid: string;
+  expectedRevision: number;
+  formation: MobFormationStateV1;
+}
+
+export interface MobReconcileCommand {
+  type: "mob.reconcile";
+  commandId: string;
+  actorUuid: string;
+  expectedRevision: number;
+  reason: string;
+}
+
 export type WitchIronCommand =
   | CheckRollCommand
   | QuarrelRollCommand
@@ -1033,7 +1326,17 @@ export type WitchIronCommand =
   | CombatAdjustLocationCommand
   | CombatCommitBattleWearCommand
   | CombatResolveCommand
-  | CombatCancelCommand;
+  | CombatCancelCommand
+  | MobConfigureCommand
+  | MobBodiesCorrectCommand
+  | MobDamageResolveCommand
+  | MobAttackStartCommand
+  | MobAttackAdvanceCommand
+  | MobAttackRuleCommand
+  | MobRoutChooseCommand
+  | MobRoutDeferCommand
+  | MobFormationUpdateCommand
+  | MobReconcileCommand;
 
 export interface WitchIronEvent {
   id: string;
@@ -1095,6 +1398,14 @@ export interface WitchIronSystemApi {
   anatomy: {
     profileForActor(actorUuid: string): Promise<ActorAnatomyProfile>;
     legalActionsForActor(actorUuid: string, userId?: string): Promise<readonly LegalActionDescriptor[]>;
+  };
+  mobs: {
+    getProfile(actorUuid: string, userId?: string): Promise<Readonly<MobProjection>>;
+    getLegalActions(actorUuid: string, userId?: string): Promise<readonly MobLegalAction[]>;
+    previewDamage(actorUuid: string, finalDamage: number, areaRadiusFeet?: number): Promise<Readonly<MobDamageResult>>;
+    getAttackSequence(workflowMessageUuid: string): Promise<Readonly<MobAttackSequence> | undefined>;
+    getRoutCheckpoint(actorUuid: string): Promise<Readonly<MobRoutCheckpoint> | undefined>;
+    getFormation(actorUuid: string): Promise<Readonly<MobFormationStateV1>>;
   };
   commands: {
     execute(command: WitchIronCommand): Promise<CommandResult>;

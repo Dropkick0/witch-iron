@@ -114,7 +114,7 @@ function discoverOptions(actor: FoundryActorDocument, context: CheckContext): Ch
   }
   for (const modifier of context.situationalModifiers ?? []) options.push({
     id: `situational:${modifier.id}`, sourceType: "situational", label: modifier.label,
-    targetDelta: modifier.targetDelta, hitsDelta: modifier.hitsDelta, selection: "optional",
+    targetDelta: modifier.targetDelta, hitsDelta: modifier.hitsDelta, selection: modifier.required ? "required" : "optional",
   });
   return options;
 }
@@ -145,7 +145,7 @@ function maneuverOptions(actor: FoundryActorDocument, context: CheckContext) {
   return definitions.filter((entry) => !baseIds.includes(entry.id) && entry.modes.includes(mode)
     && (!context.combatActionId || entry.actionIds.includes(context.combatActionId))
     && (entry.id !== "charge" || Boolean(weapon && weapon.system.equipped === true && weapon.system.configurationStatus === "configured" && mode === "melee"))
-    && (entry.id !== "calledShot" || Boolean(weapon && weapon.system.equipped === true && weapon.system.configurationStatus === "configured" && !qualities?.area))
+    && (entry.id !== "calledShot" || Boolean(weapon && weapon.system.equipped === true && weapon.system.configurationStatus === "configured" && !qualities?.area && !context.targetIsMob))
     && (entry.id !== "brace" || braceReady(actor))).map((entry) => ({
     id: entry.id, label: entry.label, targetDelta: 0, hitsDelta: entry.hitModifier,
     ...( "canCounterInjure" in entry ? { description: entry.canCounterInjure ? "May counter-injure on victory." : "Avoids the attack without counter-injury." } : {}),
@@ -177,7 +177,7 @@ function sourceRevision(actor: FoundryActorDocument, context: CheckContext): str
   // a player socket is resolved by the GM, but do not affect Check options.
   const ruleContext = {
     statId: context.statId, purpose: context.purpose, tags: [...context.tags],
-    attackMode: context.attackMode, combatActionId: context.combatActionId, weaponItemId: context.weaponItemId,
+    attackMode: context.attackMode, combatActionId: context.combatActionId, weaponItemId: context.weaponItemId, targetIsMob: context.targetIsMob,
     locations: context.locations ? [...context.locations] : undefined,
     situationalModifiers: context.situationalModifiers ? structuredClone(context.situationalModifiers) : undefined,
   };

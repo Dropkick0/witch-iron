@@ -1,6 +1,7 @@
 export { resolveCheck, reverseD100, rollD100, type RandomSource } from "./checks.ts";
 export { resolveQuarrel } from "./quarrels.ts";
 export {
+  areaDiceForRadius,
   HIT_LOCATION_MOVE_COST,
   MOB_DAMAGE_PER_BODY,
   hitLocationsAdjacent,

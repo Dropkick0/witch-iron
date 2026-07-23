@@ -1,11 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { collectMigratableActors, migrateActorFrom060, migrateLegacyInjuryData, migrateLegacyWeaponData } from "../src/migrations.ts";
+import { collectMigratableActors, migrateActorFrom060, migrateLegacyInjuryData, migrateLegacyMobState, migrateLegacyWeaponData } from "../src/migrations.ts";
 import { emptyActorEffectState } from "../src/effect-state.ts";
 import { defaultCombatInstinctProfile, normalizeCombatInstinctProfile } from "../src/combat-instincts.ts";
 
 test("Combat Instinct profiles fail closed on unknown policy IDs", () => {
   const valid = defaultCombatInstinctProfile();
+  assert.deepEqual(normalizeCombatInstinctProfile({}), valid);
+  assert.deepEqual(
+    normalizeCombatInstinctProfile({ coverPolicy: {}, battleWearPolicy: {} }),
+    valid,
+  );
   assert.throws(() => normalizeCombatInstinctProfile({ ...valid, locationPolicy: "parse-the-label" }), /Unknown location policy/);
   assert.throws(() => normalizeCombatInstinctProfile({ ...valid, battleWearPolicy: { ...valid.battleWearPolicy, defensiveGoal: "guess" } }), /Unknown defensive Battle Wear goal/);
 });
@@ -163,6 +168,56 @@ test("world migration includes unlinked synthetic token Actors and deduplicates 
     { tokens: [{ actor: synthetic }] },
   ]);
   assert.deepEqual(actors.map((actor) => actor.uuid), [base.uuid, synthetic.uuid]);
+});
+
+test("0.8 NPC Mob migration is idempotent, maps only explicit structured Bodies, and never parses prose", () => {
+  const ordinary = migrateLegacyMobState({ name: "Large Mob", notes: "52 soldiers routed in a wedge" }, "Actor.ordinary");
+  assert.equal(ordinary.enabled, false);
+  assert.equal(ordinary.bodies, 0);
+  assert.equal(ordinary.needsConfiguration, false);
+
+  const known = migrateLegacyMobState({
+    mobEnabled: true,
+    mobBodies: 52,
+    mobScale: "small",
+    mobAttacks: 99,
+    formation: "wedge",
+    routed: true,
+  }, "Actor.known");
+  assert.equal(known.enabled, true);
+  assert.equal(known.bodies, 52);
+  assert.equal(known.origin?.sourceType, "legacy");
+  assert.deepEqual(known.legacyUnmapped, { mobScale: "small", mobAttacks: 99, formation: "wedge", routed: true });
+
+  const ambiguous = migrateLegacyMobState({ mobEnabled: true, mobBodies: "fifty", mobScale: "large" }, "Actor.ambiguous");
+  assert.equal(ambiguous.enabled, false);
+  assert.equal(ambiguous.needsConfiguration, true);
+  assert.equal(ambiguous.legacyUnmapped?.mobBodies, "fifty");
+});
+
+test("malformed structured Mob migration fails closed without blocking the world migration", async () => {
+  const actor: any = {
+    documentName: "Actor",
+    uuid: "Actor.malformed-mob",
+    name: "Malformed Mob",
+    system: {
+      stats: { score: 40 },
+      conditions: [],
+      effects: emptyActorEffectState(),
+      mob: { enabled: true, bodies: "many", formation: { layoutId: "phalanx" } },
+    },
+    items: { *[Symbol.iterator]() {} },
+    async update(changes: Record<string, unknown>) {
+      if (changes["system.mob"]) actor.system.mob = structuredClone(changes["system.mob"]);
+      if (changes["system.combatInstincts"]) actor.system.combatInstincts = structuredClone(changes["system.combatInstincts"]);
+      if (changes["system.effects"]) actor.system.effects = structuredClone(changes["system.effects"]);
+      if (changes["system.conditions"]) actor.system.conditions = structuredClone(changes["system.conditions"]);
+    },
+  };
+  await migrateActorFrom060(actor);
+  assert.equal(actor.system.mob.enabled, false);
+  assert.equal(actor.system.mob.needsConfiguration, true);
+  assert.equal(actor.system.mob.legacyUnmapped.mob.formation.layoutId, "phalanx");
 });
 
 test("0.7 NPCs receive safe Propose Combat Instinct defaults exactly once", async () => {

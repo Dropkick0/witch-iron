@@ -7,6 +7,7 @@ import { registerCombatCardActions } from "./chat/combat-actions.ts";
 import { registerCombatHud, scheduleCombatHudRefresh } from "./hud/combat-hud.ts";
 import { registerMigrations } from "./migrations.ts";
 import { registerEffectStateGuards } from "./effect-state.ts";
+import { registerMobFormationRenderer } from "./formation-renderer.ts";
 
 Hooks.once("init", () => {
   game.settings.register("witch-iron", "encumbranceMultiplier", {
@@ -47,6 +48,7 @@ Hooks.once("init", () => {
   registerCombatHud();
   registerMigrations();
   registerEffectStateGuards();
+  registerMobFormationRenderer();
   const api = createSystemApi();
 
   game.witchIron = Object.freeze({ api });

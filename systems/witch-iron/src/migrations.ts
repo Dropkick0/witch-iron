@@ -3,12 +3,14 @@ import {
   WORLD_SCHEMA_VERSION,
   type InjuryData,
   type ResolvedInjuryEffect,
+  type MobStateV1,
 } from "@witch-iron/contracts";
 import { CANONICAL_INJURY_REGISTRY, HUMANOID_ANATOMY_PROFILE, injurySeverity, resolveAnatomySelector } from "@witch-iron/rules";
 import { deterministicActiveGm } from "./socket.ts";
 import { emptyActorEffectState, hasCompleteAnatomyProjection, manualConditionContribution, persistReconciledEffectState, reconcileActorEffectState } from "./effect-state.ts";
 import { catalogWeaponMechanics } from "./weapon-catalog.ts";
 import { defaultCombatInstinctProfile, normalizeCombatInstinctProfile } from "./combat-instincts.ts";
+import { defaultMobState, normalizeMobState } from "./mob-state.ts";
 
 const SETTING = "worldSchemaVersion";
 
@@ -44,6 +46,23 @@ export async function migrateActorFrom060(actor: FoundryActorDocument): Promise<
     if (JSON.stringify(current ?? null) !== JSON.stringify(migrated)) {
       await actor.update({ "system.combatInstincts": structuredClone(migrated) });
       actor.system.combatInstincts = structuredClone(migrated);
+    }
+    const currentMob = actor.system.mob;
+    let migratedMob: MobStateV1;
+    if (currentMob) {
+      try {
+        migratedMob = normalizeMobState(currentMob, actor.uuid);
+      } catch {
+        migratedMob = {
+          ...defaultMobState(actor.uuid),
+          needsConfiguration: true,
+          legacyUnmapped: { mob: structuredClone(currentMob) },
+        };
+      }
+    } else migratedMob = migrateLegacyMobState(actor.system as Record<string, unknown>, actor.uuid);
+    if (JSON.stringify(currentMob ?? null) !== JSON.stringify(migratedMob)) {
+      await actor.update({ "system.mob": structuredClone(migratedMob) });
+      actor.system.mob = structuredClone(migratedMob);
     }
   }
   for (const item of actor.items) {
@@ -88,6 +107,34 @@ export async function migrateActorFrom060(actor: FoundryActorDocument): Promise<
   if (!effectMigrationRequired && hasCurrentState && existing.revision > 0) return;
   const reconciled = reconcileActorEffectState(actor, state, true);
   await persistReconciledEffectState(actor, reconciled);
+}
+
+export function migrateLegacyMobState(system: Record<string, unknown>, actorUuid: string): MobStateV1 {
+  const migrated = defaultMobState(actorUuid);
+  const explicitMob = system.mobEnabled === true || system.isMob === true;
+  const rawBodies = system.mobBodies;
+  const hasLegacySignals = ["mobEnabled", "isMob", "mobBodies", "mobScale", "mobAttacks", "formation", "routed"]
+    .some((key) => system[key] !== undefined);
+  if (explicitMob && Number.isInteger(rawBodies) && Number(rawBodies) >= 0) {
+    return {
+      ...migrated,
+      enabled: true,
+      bodies: Number(rawBodies),
+      origin: { sourceType: "legacy", sourceUuid: actorUuid },
+      ...(hasLegacySignals ? { legacyUnmapped: collectLegacyMobFields(system, ["mobScale", "mobAttacks", "formation", "routed"]) } : {}),
+    };
+  }
+  if (!hasLegacySignals) return migrated;
+  return {
+    ...migrated,
+    enabled: false,
+    needsConfiguration: true,
+    legacyUnmapped: collectLegacyMobFields(system, ["mobEnabled", "isMob", "mobBodies", "mobScale", "mobAttacks", "formation", "routed"]),
+  };
+}
+
+function collectLegacyMobFields(system: Record<string, unknown>, keys: readonly string[]): Readonly<Record<string, unknown>> {
+  return Object.fromEntries(keys.filter((key) => system[key] !== undefined).map((key) => [key, structuredClone(system[key])]));
 }
 
 export function migrateLegacyWeaponData(source: Record<string, unknown>, npc: boolean): Record<string, unknown> {

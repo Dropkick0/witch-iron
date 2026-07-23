@@ -1,6 +1,8 @@
 import { HIT_LOCATIONS, type ActorCombatProfile, type CombatCoverSnapshot, type HitLocation, type RatedCondition } from "@witch-iron/contracts";
 import { buildActorCombatProfile } from "../combat-profile.ts";
 import { buildActorAnatomyProfile } from "../anatomy-profile.ts";
+import { buildMobProjection, normalizeMobState } from "../mob-state.ts";
+import { createCommandId } from "../ids.ts";
 
 const ApplicationBase = foundry.applications.api.HandlebarsApplicationMixin(foundry.applications.api.ApplicationV2);
 const CONDITION_DETAILS: Record<string, { icon: string; tooltip: string }> = {
@@ -52,6 +54,14 @@ export function buildCombatHudView(actor: FoundryActorDocument, selectedWeaponIt
   let profile = buildActorCombatProfile(actor, selectedWeaponItemId);
   if (!profile.selectedWeapon && profile.equippedWeapons.length) profile = buildActorCombatProfile(actor, profile.equippedWeapons[0]!.itemId);
   const weapon = profile.selectedWeapon;
+  const mob = buildMobProjection(actor, { id: game.user.id, isGM: game.user.isGM });
+  if (mob.enabled) return freezeDeep({
+    actorUuid: actor.uuid, actorName: actor.name, actorImg: actor.img ?? "icons/svg/mystery-man.svg",
+    isMob: true,
+    mob,
+    weapon: weapon ? { itemId: weapon.itemId, name: weapon.name, effectiveDamage: weapon.effectiveDamage, wear: weapon.wearState.current, wearMaximum: weapon.wearState.maximum } : { name: "Unarmed", effectiveDamage: 0, wear: 0, wearMaximum: 0 },
+    weaponAmbiguous: profile.equippedWeapons.length > 1,
+  });
   const anatomyProfile = buildActorAnatomyProfile(actor);
   return freezeDeep({
     actorUuid: actor.uuid, actorName: actor.name, actorImg: actor.img ?? "icons/svg/mystery-man.svg",
@@ -80,6 +90,40 @@ export class CombatHud extends ApplicationBase {
       toggleMinimize(this: CombatHud) { void game.settings.set("witch-iron", "combatHudMinimized", !game.settings.get("witch-iron", "combatHudMinimized")); },
       pinActor(this: CombatHud) { void game.settings.set("witch-iron", "combatHudPinnedActor", game.settings.get("witch-iron", "combatHudPinnedActor") === this.selectedActor?.uuid ? "" : this.selectedActor?.uuid ?? ""); },
       resetHud(this: CombatHud) { void Promise.all([game.settings.set("witch-iron", "combatHudPosition", ""), game.settings.set("witch-iron", "combatHudSize", "")]); },
+      async startMobAttack(this: CombatHud) {
+        const actor = this.selectedActor;
+        if (!actor) return;
+        const profile = buildActorCombatProfile(actor);
+        const weapon = profile.equippedWeapons.length === 1 ? profile.equippedWeapons[0] : undefined;
+        const targets = [...game.user.targets].map((token) => token.actor).filter(Boolean) as FoundryActorDocument[];
+        if (!weapon) return ui.notifications.error("Equip exactly one configured Weapon before beginning a Mob Attack.");
+        if (targets.length !== 1) return ui.notifications.error("Target exactly one Actor before beginning a Mob Attack.");
+        const result = await game.witchIron!.api.commands.execute({
+          type: "mob.attack.start",
+          commandId: createCommandId(),
+          mobActorUuid: actor.uuid,
+          targetActorUuid: targets[0]!.uuid,
+          weaponItemId: weapon.itemId,
+          expectedRevision: normalizeMobState(actor.system.mob, actor.uuid).revision,
+        });
+        if (!result.ok) ui.notifications.error(result.error ?? "The Mob Attack could not begin.");
+      },
+      async cycleMobFormation(this: CombatHud) {
+        const actor = this.selectedActor;
+        if (!actor) return;
+        const state = normalizeMobState(actor.system.mob, actor.uuid);
+        const layouts = ["cluster", "line", "column", "wedge", "ring"] as const;
+        const index = layouts.indexOf(state.formation.layoutId as (typeof layouts)[number]);
+        const layoutId = layouts[(index + 1) % layouts.length]!;
+        const result = await game.witchIron!.api.commands.execute({
+          type: "mob.formation.update",
+          commandId: createCommandId(),
+          actorUuid: actor.uuid,
+          expectedRevision: state.revision,
+          formation: { ...state.formation, layoutId },
+        });
+        if (!result.ok) ui.notifications.error(result.error ?? "The Mob formation could not be changed.");
+      },
     },
   };
   static PARTS = { main: { template: "systems/witch-iron/templates/hud/combat-hud.hbs", templates: ["systems/witch-iron/templates/shared/anatomy-body.hbs"], scrollable: [""] } };

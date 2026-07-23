@@ -38,11 +38,11 @@ export function normalizeCombatInstinctProfile(value: unknown): CombatInstinctPr
   const fallback = defaultCombatInstinctProfile();
   if (!value || typeof value !== "object" || Array.isArray(value)) return fallback;
   const source = value as Record<string, any>;
-  const executionMode = member(source.executionMode, EXECUTION_MODES, "execution mode");
-  const locationPolicy = member(source.locationPolicy, LOCATION_POLICIES, "location policy");
+  const executionMode = member(source.executionMode ?? fallback.executionMode, EXECUTION_MODES, "execution mode");
+  const locationPolicy = member(source.locationPolicy ?? fallback.locationPolicy, LOCATION_POLICIES, "location policy");
   const ties = Array.isArray(source.locationTieBreakers) ? source.locationTieBreakers.map((entry) => member(entry, TIE_BREAKERS, "location tie-breaker")) : fallback.locationTieBreakers;
   const cover = source.coverPolicy && typeof source.coverPolicy === "object" ? source.coverPolicy : fallback.coverPolicy;
-  const coverMode = member(cover.mode, COVER_MODES, "Cover policy");
+  const coverMode = member(cover.mode ?? fallback.coverPolicy.mode, COVER_MODES, "Cover policy");
   const sourceLabel = typeof cover.sourceLabel === "string" ? bounded(cover.sourceLabel, 80) : undefined;
   const wear = source.battleWearPolicy && typeof source.battleWearPolicy === "object" ? source.battleWearPolicy : fallback.battleWearPolicy;
   return {
@@ -52,10 +52,10 @@ export function normalizeCombatInstinctProfile(value: unknown): CombatInstinctPr
     locationTieBreakers: [...new Set(ties)],
     coverPolicy: { mode: coverMode, locations: normalizeCoverLocations(cover.locations ?? fallback.coverPolicy.locations), ...(sourceLabel ? { sourceLabel } : {}) },
     battleWearPolicy: {
-      offensiveGoal: member(wear.offensiveGoal, WEAR_GOALS, "offensive Battle Wear goal"),
-      defensiveGoal: member(wear.defensiveGoal, WEAR_GOALS, "defensive Battle Wear goal"),
-      maximumWeaponWear: nonNegativeInteger(wear.maximumWeaponWear, "maximum Weapon Wear"),
-      maximumArmorWear: nonNegativeInteger(wear.maximumArmorWear, "maximum Armor Wear"),
+      offensiveGoal: member(wear.offensiveGoal ?? fallback.battleWearPolicy.offensiveGoal, WEAR_GOALS, "offensive Battle Wear goal"),
+      defensiveGoal: member(wear.defensiveGoal ?? fallback.battleWearPolicy.defensiveGoal, WEAR_GOALS, "defensive Battle Wear goal"),
+      maximumWeaponWear: nonNegativeInteger(wear.maximumWeaponWear ?? fallback.battleWearPolicy.maximumWeaponWear, "maximum Weapon Wear"),
+      maximumArmorWear: nonNegativeInteger(wear.maximumArmorWear ?? fallback.battleWearPolicy.maximumArmorWear, "maximum Armor Wear"),
       neverBreakEquipment: wear.neverBreakEquipment !== false,
       allowZeroDamagePrevention: wear.allowZeroDamagePrevention !== false,
     },

@@ -56,6 +56,8 @@ test("equipped Weapon rows own combat initiation and the identity header has no 
 test("combat anatomy and HUD templates use accessible native controls and one root", async () => {
   const card = await readFile(new URL("../src/chat/combat-card.ts", import.meta.url), "utf8");
   const actions = await readFile(new URL("../src/chat/combat-actions.ts", import.meta.url), "utf8");
+  const checkBuilderSource = await readFile(new URL("../src/check-builder-dialog.ts", import.meta.url), "utf8");
+  const dialogSource = await readFile(new URL("../src/chat/combat-location-dialog.ts", import.meta.url), "utf8");
   const dialog = (await readFile(new URL("../templates/dialogs/combat-location.hbs", import.meta.url), "utf8")).trim();
   const body = (await readFile(new URL("../templates/shared/anatomy-body.hbs", import.meta.url), "utf8")).trim();
   const hud = (await readFile(new URL("../templates/hud/combat-hud.hbs", import.meta.url), "utf8")).trim();
@@ -77,6 +79,8 @@ test("combat anatomy and HUD templates use accessible native controls and one ro
   assert.match(dialog, /aria-live=\"polite\"/);
   assert.match(dialog, /Select a Hit Location before confirming\./);
   assert.match(dialog, /^<section class=\"wi-location-dialog-content/);
+  assert.match(dialogSource, /position:\s*\{\s*width:\s*540,\s*height:\s*680,\s*top:\s*40\s*\}/);
+  assert.match(checkBuilderSource, /position:\s*\{\s*width:\s*470,\s*height:\s*"auto",\s*top:\s*40\s*\}/);
   assert.doesNotMatch(card, /style=/);
   assert.doesNotMatch(dialog + body, /style=/);
   assert.match(hud, /^<div class="wi-hud-shell/);
@@ -106,7 +110,9 @@ test("combat UI CSS is scoped, bundles local fonts, and has responsive HUD safeg
   assert.match(css, /\.wi-body-marker-torso\s*\{[^}]*right:\s*1%/);
   assert.match(css, /\.wi-body-marker-leftLeg\s*\{[^}]*top:\s*252px/);
   assert.match(css, /\.witch-iron-location-dialog \.wi-body-silhouette\s*\{[^}]*width:\s*172px;[^}]*height:\s*390px/);
-  assert.match(css, /grid-template-rows:\s*repeat\(5,\s*auto\)\s*minmax\(320px,\s*402px\)\s*auto/);
+  assert.match(css, /grid-template-rows:\s*repeat\(5,\s*auto\)\s*402px\s*auto/);
+  assert.match(css, /\.wi-location-dialog-actions\s*\{[^}]*position:\s*relative;[^}]*z-index:\s*10/);
+  assert.match(css, /@media \(max-width: 700px\), \(max-height: 760px\)[\s\S]*grid-template-rows:\s*repeat\(5,\s*auto\)\s*340px\s*auto/);
   assert.match(css, /\.wi-body-marker\.is-covered/);
   assert.match(css, /\.wi-cover-toggle\.is-covered/);
   assert.match(css, /\.wi-wear-slider input\[type="range"\]/);
@@ -118,4 +124,27 @@ test("combat UI CSS is scoped, bundles local fonts, and has responsive HUD safeg
   assert.match(css, /overflow-wrap:\s*anywhere/);
   assert.doesNotMatch(css, /background:\s*linear-gradient/);
   assert.doesNotMatch(css, /(^|\n)\s*(button|input|select|table|article|aside)\b/);
+});
+
+test("Mob UI exposes derived state, validated controls, linked workflows, and visual-only formations", async () => {
+  const npc = await readFile(new URL("../templates/actor/npc.hbs", import.meta.url), "utf8");
+  const hud = await readFile(new URL("../templates/hud/combat-hud.hbs", import.meta.url), "utf8");
+  const actions = await readFile(new URL("../src/chat/combat-actions.ts", import.meta.url), "utf8");
+  const actorSheets = await readFile(new URL("../src/sheets/actor-sheets.ts", import.meta.url), "utf8");
+  const renderer = await readFile(new URL("../src/formation-renderer.ts", import.meta.url), "utf8");
+  assert.match(npc, /Bodies[\s\S]*Scale and Mob Attacks are derived/);
+  assert.match(npc, /data-action="correctMobBodies"/);
+  assert.match(npc, /data-action="resolveMobRoutSteel"/);
+  assert.match(npc, /GM Attest &amp; Roll Leader/);
+  assert.doesNotMatch(npc, /name="system\.mob\.(?:bodies|routed|formation)"/);
+  assert.match(hud, /data-action="startMobAttack"/);
+  assert.match(actions, /data-wi-mob-action/);
+  assert.match(actions, /openMobResponseBuilder/);
+  assert.match(actions, /else if \(action === "respond"\)[\s\S]*responseOverwhelm[\s\S]*label: `Overwhelm \(\$\{respondingCount\}:\$\{initiatingCount\}\)`/);
+  assert.match(actorSheets, /const isInitialSetup = !current\.enabled/);
+  assert.match(actorSheets, /const bodies = isInitialSetup[\s\S]*: current\.bodies/);
+  assert.match(actorSheets, /const maximum = isInitialSetup[\s\S]*: current\.maximumBodies \?\? current\.bodies/);
+  assert.match(actorSheets, /action: "cancel", label: "Cancel", callback: \(\) => \(\{ cancelled: true \}\)/);
+  assert.match(renderer, /formationOffsets/);
+  assert.doesNotMatch(renderer, /Token\.create|Tile\.create|createEmbeddedDocuments/);
 });

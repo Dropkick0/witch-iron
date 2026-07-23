@@ -14,11 +14,12 @@ import { executeCombatThroughSocket } from "./socket.ts";
 import { previewCheck } from "./check-builder.ts";
 import { buildActorAnatomyProfile, legalAnatomyActionsForActor } from "./anatomy-profile.ts";
 import { normalizeCombatInstinctProfile } from "./combat-instincts.ts";
+import { buildMobProjection, normalizeMobState } from "./mob-state.ts";
 
 export function createSystemApi(): WitchIronSystemApi {
   const executeLocal = createCommandExecutor();
   const execute: WitchIronSystemApi["commands"]["execute"] = (command) =>
-    command.type.startsWith("combat.") && !game.user.isGM
+    (command.type.startsWith("combat.") || command.type.startsWith("mob.")) && !game.user.isGM
       ? executeCombatThroughSocket(command)
       : executeLocal(command);
   const lookupEnvironment = {
@@ -81,6 +82,40 @@ export function createSystemApi(): WitchIronSystemApi {
         const document = await fromUuid(actorUuid);
         if (!document || document.documentName !== "Actor") throw new Error(`Actor not found: ${actorUuid}`);
         return legalAnatomyActionsForActor(document, userId);
+      },
+    }),
+    mobs: Object.freeze({
+      async getProfile(actorUuid: string, userId?: string) {
+        const document = await fromUuid(actorUuid);
+        if (!document || document.documentName !== "Actor") throw new Error(`Actor not found: ${actorUuid}`);
+        const user = userId ? game.users.get(userId) : game.user;
+        return buildMobProjection(document, { id: user?.id ?? "", isGM: user?.isGM === true });
+      },
+      async getLegalActions(actorUuid: string, userId?: string) {
+        return (await this.getProfile(actorUuid, userId)).legalActions;
+      },
+      async previewDamage(actorUuid: string, finalDamage: number, areaRadiusFeet?: number) {
+        const document = await fromUuid(actorUuid);
+        if (!document || document.documentName !== "Actor") throw new Error(`Actor not found: ${actorUuid}`);
+        const state = normalizeMobState(document.system.mob, document.uuid);
+        if (!state.enabled) throw new Error("This NPC is not configured as a Mob.");
+        return freezeDeep(resolveMobDamage({ bodies: state.bodies, netDamage: finalDamage, ...(areaRadiusFeet === undefined ? {} : { areaRadiusFeet }) }));
+      },
+      async getAttackSequence(workflowMessageUuid: string) {
+        const document = await fromUuid(workflowMessageUuid);
+        const sequence = document?.documentName === "ChatMessage" ? document.flags.witchIron?.mobAttackSequence : undefined;
+        return sequence ? freezeDeep(structuredClone(sequence)) : undefined;
+      },
+      async getRoutCheckpoint(actorUuid: string) {
+        const document = await fromUuid(actorUuid);
+        if (!document || document.documentName !== "Actor") throw new Error(`Actor not found: ${actorUuid}`);
+        const checkpoint = normalizeMobState(document.system.mob, document.uuid).routCheckpoint;
+        return checkpoint ? freezeDeep(structuredClone(checkpoint)) : undefined;
+      },
+      async getFormation(actorUuid: string) {
+        const document = await fromUuid(actorUuid);
+        if (!document || document.documentName !== "Actor") throw new Error(`Actor not found: ${actorUuid}`);
+        return freezeDeep(structuredClone(normalizeMobState(document.system.mob, document.uuid).formation));
       },
     }),
     commands: Object.freeze({ execute }),

@@ -192,10 +192,15 @@ function primaryOutcome(record: CombatWorkflowRecord): string {
   if (record.avoidance) return `<section class="wi-combat-outcome" aria-label="Final combat result"><span>${label(record.avoidance.maneuver)}</span><strong>Attack Avoided</strong><span>${signed(record.avoidance.netHits)} Net Hits</span></section>${record.avoidance.movementInstruction ? `<p class="wi-maneuver-consequence">${escape(record.avoidance.movementInstruction)}</p>` : ""}`;
   if (!record.resolution) return "";
   const value = record.resolution;
+  if (value.mobDamage) {
+    const mob = value.mobDamage.result;
+    const area = mob.areaRolls.length ? ` · Area ${mob.areaRolls.join(" + ")} = ${mob.areaCasualties}` : "";
+    return `<section class="wi-combat-outcome wi-mob-casualty-result" aria-label="Mob casualty result"><span>${mob.previousBodies} → ${mob.remainingBodies} Bodies</span><strong class="wi-number">${mob.bodiesKilled} Casualties</strong><span>${label(mob.previousScale)} → ${label(mob.scale)}${area}</span></section>`;
+  }
   const injury = value.injury
     ? `<section class="wi-combat-injury-result" aria-label="Resolved Injury"><span>Injury</span><button type="button" class="wi-injury-link" data-wi-injury-uuid="${escape(value.injuryItemUuid ?? "")}"><i class="fa-solid fa-bone" aria-hidden="true"></i> ${escape(value.injury.name)}</button><small>${escape(value.injury.specificLocationLabel)} · ${escape(value.injury.effect)}</small></section>`
     : "";
-  return `<section class="wi-combat-outcome" aria-label="Final combat result"><span>${label(value.finalLocation)}</span><strong class="wi-number">${value.finalDamage} Damage</strong><span>${label(value.severity)}</span></section>${injury}`;
+  return `<section class="wi-combat-outcome" aria-label="Final combat result"><span>${label(value.finalLocation!)}</span><strong class="wi-number">${value.finalDamage} Damage</strong><span>${label(value.severity)}</span></section>${injury}`;
 }
 
 function coverSummary(record: CombatWorkflowRecord): string {
@@ -220,8 +225,17 @@ function proposalCard(record: CombatWorkflowRecord): string {
 }
 
 function resolutionRows(value: NonNullable<CombatWorkflowRecord["resolution"]>, record: CombatWorkflowRecord): string {
+  if (value.mobDamage) {
+    const mob = value.mobDamage.result;
+    return `<dt>Damage Sources</dt><dd>${value.actorBaseDamage} base + ${value.weaponEffectiveDamage} weapon + ${value.weaponWearSpent} Wear + ${value.hitsRemaining} Hits</dd>
+      <dt>General Protection</dt><dd>${value.actorBaseSoak} monster Soak + ${value.weaponShieldArmor ?? 0} Shield = ${value.defenderSoak}</dd>
+      <dt>Damage Result</dt><dd>${value.rawDamage} raw; ${value.finalDamage} final</dd>
+      <dt>Casualties</dt><dd>${mob.baseCasualties} base${mob.areaDiceCount ? ` + ${mob.areaDiceCount}d6 Area (${mob.areaRolls.join(", ")})` : ""} = ${mob.bodiesKilled}; Bodies ${mob.previousBodies} → ${mob.remainingBodies}</dd>
+      <dt>Scale</dt><dd>${label(mob.previousScale)} → ${label(mob.scale)}${mob.routRequired ? "; Rout required" : ""}</dd>
+      <dt>Injury</dt><dd>Mob casualties replace Injury; no anatomy was selected.</dd>`;
+  }
   return `<dt>Damage Sources</dt><dd>${value.actorBaseDamage} base + ${value.weaponEffectiveDamage} weapon + ${value.weaponWearSpent} Wear + ${value.hitsRemaining} Hits</dd>
-    <dt>Armor at ${label(value.finalLocation)}</dt><dd>${value.armorAtFinalLocation.map((item) => `${escape(item.armorName)} ${item.effectiveArmor}`).join(", ") || "None"}</dd>
+    <dt>Armor at ${label(value.finalLocation!)}</dt><dd>${value.armorAtFinalLocation.map((item) => `${escape(item.armorName)} ${item.effectiveArmor}`).join(", ") || "None"}</dd>
     <dt>Soak</dt><dd>${value.actorBaseSoak} base + ${value.armorEffectiveSoak} armor + ${value.armorWearSoak} Wear = ${value.defenderSoak}</dd>
     <dt>Damage Result</dt><dd>${value.rawDamage} raw; ${value.finalDamage} final (${label(value.severity)})</dd>
     <dt>Armor Rolls</dt><dd>${value.armorWearRolls.join(", ") || "None"}</dd>

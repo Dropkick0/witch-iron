@@ -8,7 +8,7 @@ function connect(api: WitchIronSystemApi): void {
     const compatibilityError = `Witch Iron AI GM requires API ${WITCH_IRON_API_VERSION}; system provides ${api.version}. Mutation tools are disabled.`;
     console.error(compatibilityError);
     game.witchIronAiGm = Object.freeze({
-      version: "0.8.0",
+      version: WITCH_IRON_API_VERSION,
       compatible: false,
       mutationToolsEnabled: false,
       compatibilityError,
@@ -19,7 +19,7 @@ function connect(api: WitchIronSystemApi): void {
 
   const groq = new GroqProvider({ getApiKey: () => sessionApiKey });
   game.witchIronAiGm = Object.freeze({
-    version: "0.8.0",
+    version: WITCH_IRON_API_VERSION,
     compatible: true,
     mutationToolsEnabled: true,
     provider: groq,
@@ -36,6 +36,20 @@ function connect(api: WitchIronSystemApi): void {
       async combatProposal(messageUuid: string, proposalId?: string) {
         const proposal = await api.combatInstincts.proposalForWorkflow(messageUuid, proposalId);
         return proposal ? readOnlyCopy(proposal) : undefined;
+      },
+      async mobProfile(actorUuid: string, userId?: string) {
+        return readOnlyCopy(await api.mobs.getProfile(actorUuid, userId));
+      },
+      async mobAttackSequence(workflowMessageUuid: string) {
+        const sequence = await api.mobs.getAttackSequence(workflowMessageUuid);
+        return sequence ? readOnlyCopy(sequence) : undefined;
+      },
+      async mobRoutCheckpoint(actorUuid: string) {
+        const checkpoint = await api.mobs.getRoutCheckpoint(actorUuid);
+        return checkpoint ? readOnlyCopy(checkpoint) : undefined;
+      },
+      async mobFormation(actorUuid: string) {
+        return readOnlyCopy(await api.mobs.getFormation(actorUuid));
       },
     }),
     system: api,

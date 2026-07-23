@@ -1,6 +1,6 @@
-import { type ActorCheckStatId, type CheckContext, type CombatParticipantRole, type CombatResponseManeuver, type CombatWorkflowRecord, type WitchIronCommand, type WitchIronSystemApi } from "@witch-iron/contracts";
+import { type ActorCheckStatId, type CheckContext, type CombatParticipantRole, type CombatResponseManeuver, type CombatWorkflowRecord, type MobAttackSequence, type WitchIronCommand, type WitchIronSystemApi } from "@witch-iron/contracts";
 import { renderCombatWorkflowCard } from "./combat-card.ts";
-import { resolveWeaponQualities } from "@witch-iron/rules";
+import { overwhelmModifier, resolveWeaponQualities } from "@witch-iron/rules";
 import { createCommandId } from "../ids.ts";
 import { deterministicActiveGm } from "../socket.ts";
 
@@ -12,6 +12,11 @@ let cardRefreshTimer: ReturnType<typeof setTimeout> | undefined;
 export function registerCombatCardActions(): void {
   Hooks.on("renderChatMessageHTML", async (message: FoundryChatMessageDocument, html: HTMLElement) => {
     const record = message.flags.witchIron?.combatWorkflow;
+    const mobSequence = message.flags.witchIron?.mobAttackSequence;
+    if (mobSequence) {
+      await setupMobSequenceActions(message.uuid, html, mobSequence);
+      return;
+    }
     if (!record) return;
     const root = html;
     const existingCard = root.querySelector<HTMLElement>(".combat-workflow-card");
@@ -41,6 +46,187 @@ export function registerCombatCardActions(): void {
       if (item.parent?.uuid) scheduleCombatCardRefresh(item.parent.uuid);
     });
   }
+}
+
+async function setupMobSequenceActions(
+  messageUuid: string,
+  root: HTMLElement,
+  sequence: MobAttackSequence,
+): Promise<void> {
+  for (const button of root.querySelectorAll<HTMLButtonElement>("[data-wi-mob-linked]")) {
+    button.addEventListener("click", async () => {
+      const linked = button.dataset.wiMobLinked ? await fromUuid(button.dataset.wiMobLinked).catch(() => null) : null;
+      if (linked?.documentName === "ChatMessage") {
+        const messageId = linked.uuid.split(".").at(-1);
+        document.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(messageId ?? "")}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+      else ui.notifications.error("The linked combat resolution card could not be found.");
+    });
+  }
+  for (const button of root.querySelectorAll<HTMLButtonElement>("[data-wi-mob-action]")) {
+    button.addEventListener("click", () => void actOnMobSequence(messageUuid, structuredClone(sequence), button));
+  }
+}
+
+async function actOnMobSequence(
+  messageUuid: string,
+  sequence: MobAttackSequence,
+  button: HTMLButtonElement,
+): Promise<void> {
+  const action = button.dataset.wiMobAction;
+  if (action === "ruleBlocked" || action === "ruleUnblocked") {
+    if (!game.user.isGM) return ui.notifications.error("Only a GM may record a Mob Attack ruling.");
+    const slot = sequence.slots.find((entry) => entry.state === "needsGmRuling");
+    if (!slot) return ui.notifications.error("No Mob Attack slot is awaiting a ruling.");
+    const reason = await requestAuditReason("Mob Attack Ruling", "Audit reason");
+    if (!reason?.trim()) return;
+    const result = await api().commands.execute({
+      type: "mob.attack.rule",
+      commandId: createCommandId(),
+      workflowMessageUuid: messageUuid,
+      expectedRevision: sequence.revision,
+      slotIndex: slot.index,
+      ruling: action === "ruleBlocked" ? "blocked" : "unblocked",
+      reason: reason.trim(),
+    });
+    if (!result.ok) ui.notifications.error(result.error ?? "The Mob Attack ruling failed.");
+    return;
+  }
+  if (action !== "advance") return;
+  const [mob, target] = await Promise.all([
+    fromUuid(sequence.mobActorUuid).catch(() => null),
+    fromUuid(sequence.targetActorUuid).catch(() => null),
+  ]);
+  if (mob?.documentName !== "Actor" || target?.documentName !== "Actor") return ui.notifications.error("The Mob Attack participants could not be found.");
+  const weapon = mob.items.get(sequence.weaponItemId);
+  if (!weapon || weapon.type !== "weapon") return ui.notifications.error("The Mob's selected Weapon could not be found.");
+  const slot = sequence.slots[sequence.currentIndex];
+  if (!slot) return ui.notifications.error("The Mob Attack has no unresolved slot.");
+  if (!game.user.isGM && !(slot.state === "awaitingResponse" ? target.isOwner : mob.isOwner)) {
+    return ui.notifications.error(slot.state === "awaitingResponse" ? "You do not own the defending Actor." : "You do not own this Mob.");
+  }
+  if (slot.state === "awaitingResponse") {
+    if (!slot.attackSetup) return ui.notifications.error("The Mob Attack is missing its persisted Check setup.");
+    await openMobResponseBuilder(messageUuid, sequence, target, mob, weapon.system.attackMode as "melee" | "ranged", slot.attackSetup);
+    return;
+  }
+  const mobProfile = await api().mobs.getProfile(mob.uuid);
+  const targetProfile = await api().mobs.getProfile(target.uuid);
+  const attackMode = weapon.system.attackMode as "melee" | "ranged";
+  const attackOverwhelm = mobProfile.bodies > (targetProfile.enabled ? targetProfile.bodies : 1)
+    ? overwhelmModifier(mobProfile.bodies, targetProfile.enabled ? targetProfile.bodies : 1)
+    : 0;
+  const attackContext: CheckContext = {
+    actorUuid: mob.uuid,
+    statId: weapon.system.checkStatId as ActorCheckStatId,
+    purpose: "combat-initiation",
+    tags: ["physical", "visual", attackMode],
+    targetActorUuid: target.uuid,
+    ...(targetProfile.enabled ? { targetIsMob: true } : {}),
+    weaponItemId: weapon.id,
+    attackMode,
+    combatActionId: "weaponAttack",
+    ...(attackOverwhelm ? { situationalModifiers: [{
+      id: "overwhelm",
+      label: `Overwhelm (${mobProfile.bodies}:${targetProfile.enabled ? targetProfile.bodies : 1})`,
+      targetDelta: attackOverwhelm,
+      hitsDelta: 0,
+      required: true,
+    }] } : {}),
+  };
+  const { openCheckBuilder } = await import("../check-builder-dialog.ts");
+  openCheckBuilder(attackContext, `${weapon.name} · Mob Attack ${slot.index + 1}`, undefined, async (_context, attackSetup) => {
+    const result = await api().commands.execute({
+      type: "mob.attack.advance",
+      commandId: createCommandId(),
+      workflowMessageUuid: messageUuid,
+      expectedRevision: sequence.revision,
+      attackRollRequest: {},
+      attackSetup,
+    });
+    if (!result.ok) throw new Error(result.error ?? "The Mob Attack failed.");
+  });
+}
+
+async function requestAuditReason(title: string, labelText: string): Promise<string | undefined> {
+  const DialogV2 = (foundry.applications.api as unknown as {
+    DialogV2: { wait(options: Record<string, unknown>): Promise<unknown> };
+  }).DialogV2;
+  const value = await DialogV2.wait({
+    window: { title },
+    content: `<label>${foundry.utils.escapeHTML(labelText)} <input name="reason" type="text" maxlength="240" required></label>`,
+    buttons: [
+      { action: "continue", label: "Continue", default: true, callback: (_event: Event, button: HTMLButtonElement) =>
+        button.closest("form")?.querySelector<HTMLInputElement>('input[name="reason"]')?.value.trim() ?? "" },
+      { action: "cancel", label: "Cancel" },
+    ],
+  });
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+async function openMobResponseBuilder(
+  messageUuid: string,
+  sequence: MobAttackSequence,
+  target: FoundryActorDocument,
+  mob: FoundryActorDocument,
+  attackMode: "melee" | "ranged",
+  attackSetup: Extract<WitchIronCommand, { type: "mob.attack.advance" }>["attackSetup"] & {},
+): Promise<void> {
+  const choices = [...target.items].filter((item) => item.type === "weapon" && item.system.equipped === true
+    && item.system.configurationStatus === "configured" && item.system.attackMode === "melee");
+  const DialogV2 = (foundry.applications.api as unknown as {
+    DialogV2: { wait(options: Record<string, unknown>): Promise<unknown> };
+  }).DialogV2;
+  const choice = await DialogV2.wait({
+    window: { title: "Respond to Mob Attack" },
+    content: `<label>Response <select name="response"><option value="">Dodge</option>${choices.map((item) =>
+      `<option value="${foundry.utils.escapeHTML(item.id)}">${foundry.utils.escapeHTML(item.name)}</option>`).join("")}</select></label>`,
+    buttons: [
+      { action: "continue", label: "Continue", default: true, callback: (_event: Event, button: HTMLButtonElement) =>
+        button.closest("form")?.querySelector<HTMLSelectElement>('select[name="response"]')?.value ?? "" },
+      { action: "cancel", label: "Cancel" },
+    ],
+  }) as string | undefined;
+  if (choice === undefined) return;
+  const responseWeapon = choice ? target.items.get(choice) : undefined;
+  const statId = (responseWeapon?.system.checkStatId ?? (target.system.stats?.score === undefined ? "quickness" : "score")) as ActorCheckStatId;
+  const targetMob = await api().mobs.getProfile(target.uuid);
+  const mobProfile = await api().mobs.getProfile(mob.uuid);
+  const responseOverwhelm = responseWeapon && targetMob.enabled && targetMob.bodies > mobProfile.bodies
+    ? overwhelmModifier(targetMob.bodies, mobProfile.bodies)
+    : 0;
+  const context: CheckContext = {
+    actorUuid: target.uuid,
+    statId,
+    purpose: "combat-response",
+    tags: ["physical", "visual", "combat-response", attackMode],
+    targetActorUuid: mob.uuid,
+    attackMode,
+    combatActionId: responseWeapon ? "weaponResponse" : "dodge",
+    ...(responseWeapon ? { weaponItemId: responseWeapon.id } : {}),
+    ...(responseOverwhelm ? { situationalModifiers: [{
+      id: "overwhelm",
+      label: `Overwhelm (${targetMob.bodies}:${mobProfile.bodies})`,
+      targetDelta: responseOverwhelm,
+      hitsDelta: 0,
+      required: true,
+    }] } : {}),
+  };
+  const { openCheckBuilder } = await import("../check-builder-dialog.ts");
+  openCheckBuilder(context, responseWeapon ? `${responseWeapon.name} Response` : "Dodge", undefined, async (_context, responseSetup) => {
+    const result = await api().commands.execute({
+      type: "mob.attack.advance",
+      commandId: createCommandId(),
+      workflowMessageUuid: messageUuid,
+      expectedRevision: sequence.revision,
+      responseRollRequest: {},
+      attackSetup,
+      responseSetup,
+      ...(responseWeapon ? { responseWeaponItemId: responseWeapon.id } : {}),
+      responseManeuvers: (responseSetup.selectedManeuverIds ?? []) as CombatResponseManeuver[],
+    });
+    if (!result.ok) throw new Error(result.error ?? "The Mob Attack failed.");
+  });
 }
 
 export function workflowReferencesActor(record: CombatWorkflowRecord, actorUuid: string): boolean {
@@ -103,9 +289,25 @@ async function act(messageUuid: string, record: CombatWorkflowRecord, button: HT
     if (weaponDocument?.system.configurationStatus !== undefined && weaponDocument.system.configurationStatus !== "configured") return ui.notifications.error("That response Weapon still needs its mechanics configured.");
     const responseManeuver: CombatResponseManeuver = weapon ? "melee" : "dodge";
     const statId = (weaponDocument?.system.checkStatId ?? (actorDocument.system.stats?.score === undefined ? "quickness" : "score")) as ActorCheckStatId;
+    const initiatorDocument = await fromUuid(record.initiator.actorUuid);
+    if (initiatorDocument?.documentName !== "Actor") return ui.notifications.error("The initiating Actor could not be found.");
+    const respondingMob = await api().mobs.getProfile(actorDocument.uuid);
+    const initiatingMob = await api().mobs.getProfile(initiatorDocument.uuid);
+    const respondingCount = respondingMob.enabled ? respondingMob.bodies : 1;
+    const initiatingCount = initiatingMob.enabled ? initiatingMob.bodies : 1;
+    const responseOverwhelm = weapon && record.attack?.mode === "melee" && respondingCount > initiatingCount
+      ? overwhelmModifier(respondingCount, initiatingCount)
+      : 0;
     const context: CheckContext = { actorUuid: actor.actorUuid, statId, purpose: "combat-response",
       tags: ["physical", "visual", "combat-response", record.attack?.mode ?? "melee"], targetActorUuid: record.initiator.actorUuid,
-      workflowMessageUuid: messageUuid, attackMode: record.attack?.mode ?? "melee", combatActionId: weapon ? "weaponResponse" : "dodge", ...(weapon ? { weaponItemId: weapon } : {}) };
+      workflowMessageUuid: messageUuid, attackMode: record.attack?.mode ?? "melee", combatActionId: weapon ? "weaponResponse" : "dodge", ...(weapon ? { weaponItemId: weapon } : {}),
+      ...(responseOverwhelm ? { situationalModifiers: [{
+        id: "overwhelm",
+        label: `Overwhelm (${respondingCount}:${initiatingCount})`,
+        targetDelta: responseOverwhelm,
+        hitsDelta: 0,
+        required: true,
+      }] } : {}) };
     const { openCheckBuilder } = await import("../check-builder-dialog.ts");
     openCheckBuilder(context, weaponDocument ? `${weaponDocument.name} Response` : "Dodge", undefined, async (_assembledContext, checkSetup) => {
       const result = await api().commands.execute({ type: "combat.respond", ...base, oppositionStatId: statId,

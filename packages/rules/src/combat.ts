@@ -95,7 +95,17 @@ export function resolveMobDamage(request: MobDamageRequest): MobDamageResult {
   assertNonNegativeInteger(request.bodies, "Mob bodies");
   assertNonNegative(request.netDamage, "Net Damage");
 
-  const bodiesKilled = Math.min(request.bodies, Math.floor(request.netDamage / MOB_DAMAGE_PER_BODY));
+  const baseCasualties = Math.floor(request.netDamage / MOB_DAMAGE_PER_BODY);
+  const areaDiceCount = request.areaRadiusFeet === undefined ? 0 : areaDiceForRadius(request.areaRadiusFeet);
+  const areaRolls = [...(request.areaRolls ?? [])];
+  if (areaDiceCount === 0 && areaRolls.length) throw new Error("Area casualty rolls require a supported Area radius.");
+  if (baseCasualties === 0 && areaRolls.length) throw new Error("Area casualty dice cannot be rolled unless the attack causes at least one base casualty.");
+  if (areaRolls.length && areaRolls.length !== areaDiceCount) throw new Error("Area casualty roll count must equal Area radius divided by five feet.");
+  for (const roll of areaRolls) assertD6(roll, "Area casualty");
+  const areaPending = baseCasualties > 0 && areaDiceCount > 0 && areaRolls.length === 0;
+  const areaCasualties = areaRolls.reduce((total, roll) => total + roll, 0);
+  const totalCasualties = baseCasualties + areaCasualties;
+  const bodiesKilled = Math.min(request.bodies, totalCasualties);
   const remainingBodies = request.bodies - bodiesKilled;
   const previousScale = mobScale(request.bodies);
   const scale = mobScale(remainingBodies);
@@ -103,6 +113,13 @@ export function resolveMobDamage(request: MobDamageRequest): MobDamageResult {
 
   return {
     previousBodies: request.bodies,
+    baseCasualties,
+    ...(request.areaRadiusFeet === undefined ? {} : { areaRadiusFeet: request.areaRadiusFeet }),
+    areaDiceCount,
+    areaPending,
+    areaRolls,
+    areaCasualties,
+    totalCasualties,
     bodiesKilled,
     remainingBodies,
     previousScale,
@@ -111,6 +128,13 @@ export function resolveMobDamage(request: MobDamageRequest): MobDamageResult {
     routRequired: scaleDropped && remainingBodies > 0,
     attacks: mobAttacks(remainingBodies),
   };
+}
+
+export function areaDiceForRadius(radiusFeet: number): number {
+  if (!Number.isFinite(radiusFeet) || radiusFeet <= 0 || !Number.isInteger(radiusFeet) || radiusFeet % 5 !== 0) {
+    throw new RangeError(`Area radius must be a positive whole multiple of five feet; received ${radiusFeet}`);
+  }
+  return radiusFeet / 5;
 }
 
 export function mobScale(bodies: number): MobScale {
@@ -170,9 +194,9 @@ function assertLocation(location: string): asserts location is HitLocation {
   if (!(HIT_LOCATIONS as readonly string[]).includes(location)) throw new Error(`Unknown Hit Location: ${location}`);
 }
 
-function assertD6(roll: number): void {
+function assertD6(roll: number, label = "Armor Battle Wear"): void {
   if (!Number.isInteger(roll) || roll < 1 || roll > 6) {
-    throw new RangeError(`Armor Battle Wear roll must be an integer from 1 to 6; received ${roll}`);
+    throw new RangeError(`${label} roll must be an integer from 1 to 6; received ${roll}`);
   }
 }
 

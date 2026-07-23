@@ -7,7 +7,7 @@ type Confirm = (context: CheckContext, selection: CheckSetupSelection) => Promis
 export class CheckBuilderDialog extends ApplicationBase {
   static DEFAULT_OPTIONS = {
     id: "witch-iron-check-builder", classes: ["witch-iron", "witch-iron-check-builder"],
-    position: { width: 470, height: "auto" }, window: { title: "Build Check", resizable: true },
+    position: { width: 470, height: "auto", top: 40 }, window: { title: "Build Check", resizable: true },
     actions: {
       rollCheck(this: CheckBuilderDialog) { void this.confirm(); },
       closeDialog(this: CheckBuilderDialog) { void this.close(); },

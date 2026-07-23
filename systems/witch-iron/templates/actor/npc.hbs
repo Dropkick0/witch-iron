@@ -10,9 +10,62 @@
     <label>Weapon Damage <input name="system.stats.weaponDamage" type="number" min="0" value="{{system.stats.weaponDamage}}" {{#unless editable}}disabled{{/unless}}></label>
     <label>Soak <input name="system.stats.soak" type="number" min="0" value="{{system.stats.soak}}" {{#unless editable}}disabled{{/unless}}></label>
     <label>Armor Value <input name="system.stats.armorValue" type="number" min="0" value="{{system.stats.armorValue}}" {{#unless editable}}disabled{{/unless}}></label>
-    <label>Attacks <input name="system.stats.attacks" type="number" min="0" value="{{system.stats.attacks}}" {{#unless editable}}disabled{{/unless}}></label>
+    {{#unless mob.enabled}}<label>Attacks <input name="system.stats.attacks" type="number" min="0" value="{{system.stats.attacks}}" {{#unless editable}}disabled{{/unless}}></label>{{/unless}}
     <label>Speed <input name="system.stats.speed" type="number" min="0" value="{{system.stats.speed}}" {{#unless editable}}disabled{{/unless}}></label>
   </div>
+</section>
+
+<section class="wi-panel wi-mob-panel" data-mob-controls>
+  <h2>Persistent Mob</h2>
+  {{#if mob.enabled}}
+    <div class="wi-mob-summary" aria-label="Mob combat summary">
+      <strong><span class="wi-number">{{mob.bodies}}</span> Bodies</strong>
+      <strong>{{mob.scale}}</strong>
+      <strong><span class="wi-number">{{mob.attacks}}</span> Attacks</strong>
+      <strong class="{{#if mob.routed}}wi-warning{{/if}}">{{#if mob.routed}}Routed{{else}}{{#if mob.routRequired}}Rout Required{{else}}Steady{{/if}}{{/if}}</strong>
+    </div>
+    <p class="wi-help">Scale and Mob Attacks are derived from authoritative Bodies. Formation is visual only.</p>
+    <div class="wi-mob-controls">
+      <label>Bodies <input data-mob-bodies type="number" min="0" step="1" value="{{mob.bodies}}" {{#unless canConfigureCombatInstincts}}disabled{{/unless}}></label>
+      <label>Maximum <input data-mob-maximum type="number" min="{{mob.bodies}}" step="1" value="{{mob.maximumBodies}}" {{#unless canConfigureCombatInstincts}}disabled{{/unless}}></label>
+      {{#if canConfigureCombatInstincts}}<button type="button" data-action="correctMobBodies">Apply audited correction</button>{{/if}}
+      {{#if canConfigureCombatInstincts}}<label>Steel Check <select data-mob-steel><option value="score">NPC Score</option></select></label><button type="button" data-action="configureMob">Save Mob configuration</button>{{/if}}
+    </div>
+    <div class="wi-mob-controls">
+      <label>Formation <select data-mob-formation>{{#each mobFormationOptions}}<option value="{{value}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}</select></label>
+      <label>Representatives <input data-mob-representatives type="number" min="0" max="50" step="1" value="{{mob.formation.representativeCap}}"></label>
+      <button type="button" data-action="updateMobFormation">Update visual formation</button>
+    </div>
+    {{#if mob.routRequired}}
+      <div class="wi-rout-controls">
+        <p class="wi-warning"><strong>Rout checkpoint required.</strong> Resolve Mob Steel or a GM-attested nearby Leader before automation can continue.</p>
+        <button type="button" data-action="resolveMobRoutSteel" {{#unless mobSteelConfigured}}disabled title="Configure a Steel stat first"{{/unless}}>Roll Mob Steel</button>
+        {{#if canConfigureCombatInstincts}}
+          <label>Nearby Leader UUID <input data-mob-leader-uuid type="text" placeholder="Actor.…"></label>
+          <label>Leadership Check
+            <select data-mob-leader-stat>
+              <option value="personality">Personality</option>
+              <option value="willpower">Willpower</option>
+              <option value="score">NPC Score</option>
+            </select>
+          </label>
+          <button type="button" data-action="resolveMobRoutLeader">GM Attest &amp; Roll Leader</button>
+          <button type="button" class="wi-secondary-action" data-action="deferMobRout">GM Resolve Later</button>
+        {{/if}}
+      </div>
+    {{/if}}
+    {{#if mob.routed}}<p class="wi-warning"><strong>Routed.</strong> New combat actions and auto-commit are suspended; movement, recovery, and removal are not automated.</p>{{/if}}
+  {{else}}
+    <p class="wi-help">Ordinary NPC. Enabling Mob mode creates persistent Bodies, derived Scale, Rout state, and visual-only formation data.</p>
+    {{#if canConfigureCombatInstincts}}
+      <div class="wi-mob-controls">
+        <label>Starting Bodies <input data-mob-bodies type="number" min="0" step="1" value="5"></label>
+        <label>Maximum Bodies <input data-mob-maximum type="number" min="0" step="1" value="5"></label>
+        <label>Steel Check <select data-mob-steel><option value="score">NPC Score</option></select></label>
+        <button type="button" data-action="configureMob">Enable Mob</button>
+      </div>
+    {{/if}}
+  {{/if}}
 </section>
 
 <section class="wi-panel wi-combat-instinct-editor">

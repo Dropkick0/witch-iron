@@ -117,6 +117,7 @@ interface FoundryActorDocument {
     conditions?: import("@witch-iron/contracts").RatedCondition[];
     effects?: import("@witch-iron/contracts").ActorEffectState;
     combatInstincts?: import("@witch-iron/contracts").CombatInstinctProfile;
+    mob?: import("@witch-iron/contracts").MobStateV1;
     [key: string]: unknown;
   };
   update(changes: Record<string, unknown>): Promise<unknown>;
@@ -142,7 +143,10 @@ interface FoundryItemDocument {
 interface FoundryChatMessageDocument {
   documentName: "ChatMessage";
   uuid: string;
-  flags: { witchIron?: { combatWorkflow?: import("@witch-iron/contracts").CombatWorkflowRecord } };
+  flags: { witchIron?: {
+    combatWorkflow?: import("@witch-iron/contracts").CombatWorkflowRecord;
+    mobAttackSequence?: import("@witch-iron/contracts").MobAttackSequence;
+  } };
   update(changes: Record<string, unknown>): Promise<unknown>;
 }
 
@@ -158,8 +162,11 @@ declare const ChatMessage: {
 };
 
 declare const canvas: {
-  tokens: { controlled: Array<{ actor?: FoundryActorDocument }>; placeables: Array<{ actor?: FoundryActorDocument; isTargeted?: boolean }> };
+  tokens: { controlled: Array<{ actor?: FoundryActorDocument }>; placeables: Array<{ actor?: FoundryActorDocument; isTargeted?: boolean; [key: string]: any }> };
+  grid?: { size?: number };
 };
+
+declare const PIXI: any;
 
 declare const ui: {
   chat?: { render(options?: { force?: boolean }): Promise<unknown> | unknown };

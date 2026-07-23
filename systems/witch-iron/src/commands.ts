@@ -42,6 +42,7 @@ import {
   reconcileActorEffectState,
   withPreparedReceipt,
 } from "./effect-state.ts";
+import { executeMobCommand } from "./mob-commands.ts";
 
 export interface CommandEnvironment {
   resolveActor(uuid: string): Promise<FoundryActorDocument | null>;
@@ -85,6 +86,18 @@ export function createCommandExecutor(
     try {
       if (command.type.startsWith("combat.")) {
         return executeCombatCommand(command as Extract<WitchIronCommand, { type: `combat.${string}` }>, {
+          user: environment.user!,
+          resolveActor: environment.resolveActor,
+          resolveMessage: environment.resolveMessage!,
+          createMessage: environment.createMessage!,
+          emit: environment.emit,
+          createId: environment.createId,
+          now: environment.now,
+          random: environment.random!,
+        });
+      }
+      if (command.type.startsWith("mob.")) {
+        return executeMobCommand(command as Extract<WitchIronCommand, { type: `mob.${string}` }>, {
           user: environment.user!,
           resolveActor: environment.resolveActor,
           resolveMessage: environment.resolveMessage!,
