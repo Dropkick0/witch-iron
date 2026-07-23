@@ -75,8 +75,8 @@ export async function executeRepresentedSocketCommand(
   represented: FoundryUser | undefined,
   factory: typeof createCommandExecutor = createCommandExecutor,
 ): Promise<CommandResult> {
-  if (!payload.command?.type || (!payload.command.type.startsWith("combat.") && !payload.command.type.startsWith("mob."))) {
-    return { ok: false, commandType: "combat.cancel", error: "The Witch Iron action socket accepts only combat or Mob commands.", events: [] };
+  if (!payload.command?.type || !["combat.", "mob.", "campaign.", "line."].some((prefix) => payload.command.type.startsWith(prefix))) {
+    return { ok: false, commandType: "combat.cancel", error: "The Witch Iron action socket accepts only combat, Mob, Campaign, or Line validated system commands.", events: [] };
   }
   if (!represented?.active || represented.id !== payload.userId) return failure(payload.command, "The represented user is not active.");
   if (!("commandId" in payload.command) || payload.command.commandId !== payload.commandId) return failure(payload.command, "Socket command ID mismatch.");

@@ -15,11 +15,14 @@ import { previewCheck } from "./check-builder.ts";
 import { buildActorAnatomyProfile, legalAnatomyActionsForActor } from "./anatomy-profile.ts";
 import { normalizeCombatInstinctProfile } from "./combat-instincts.ts";
 import { buildMobProjection, normalizeMobState } from "./mob-state.ts";
+import { CAMPAIGN_SETTING, campaignClock, normalizeCampaignState, publicCampaignState } from "./campaign-state.ts";
+import { buildLineDashboard, elderEntitlement, legacySpendPreviews, lineLegalActions, normalizeLineState, previewBackfill, publicLineEvents } from "./line-state.ts";
+import { LEGACY_SPENDS, LINEAGES, PROJECTS, getLineage, getProject, projectSilverCost, replacementPreview } from "@witch-iron/rules";
 
 export function createSystemApi(): WitchIronSystemApi {
   const executeLocal = createCommandExecutor();
   const execute: WitchIronSystemApi["commands"]["execute"] = (command) =>
-    (command.type.startsWith("combat.") || command.type.startsWith("mob.")) && !game.user.isGM
+    (command.type.startsWith("combat.") || command.type.startsWith("mob.") || command.type.startsWith("line.") || command.type.startsWith("campaign.")) && !game.user.isGM
       ? executeCombatThroughSocket(command)
       : executeLocal(command);
   const lookupEnvironment = {
@@ -118,8 +121,56 @@ export function createSystemApi(): WitchIronSystemApi {
         return freezeDeep(structuredClone(normalizeMobState(document.system.mob, document.uuid).formation));
       },
     }),
+    campaign: Object.freeze({
+      getState() { return publicCampaignState(normalizeCampaignState(game.settings.get("witch-iron", CAMPAIGN_SETTING))); },
+      getClock() { return campaignClock(normalizeCampaignState(game.settings.get("witch-iron", CAMPAIGN_SETTING))); },
+      getLegalActions(userId?: string) {
+        const user = userId ? game.users.get(userId) : game.user;
+        const active = [...game.users].filter((entry) => entry.active && entry.isGM).sort((a, b) => a.id.localeCompare(b.id))[0];
+        const enabled = user?.isGM === true && user.id === active?.id;
+        return freezeDeep([
+          { type: "campaign.configure", enabled, ...(enabled ? {} : { reason: "Deterministic active GM required." }) },
+          { type: "campaign.correctClock", enabled, ...(enabled ? {} : { reason: "Deterministic active GM required." }) },
+        ]);
+      },
+    }),
+    lines: Object.freeze({
+      async listVisible(userId?: string) {
+        const user = userId ? game.users.get(userId) : game.user;
+        if (!user) return [];
+        const campaign = normalizeCampaignState(game.settings.get("witch-iron", CAMPAIGN_SETTING));
+        const publicSummaries = game.settings.get("witch-iron", "linePublicSummaries") === true;
+        const lines = [...(game.actors ?? [])].filter((actor) => actor.type === "line" && (publicSummaries || user.isGM || actor.testUserPermission?.(user, "OWNER") === true || normalizeLineState(actor.system.state, actor.uuid).ownerUserIds.includes(user.id)));
+        return freezeDeep(lines.map((actor) => buildLineDashboard(actor, campaign, user)));
+      },
+      async get(lineUuid: string, userId?: string) {
+        const { actor, state, user } = await lineAccess(lineUuid, userId);
+        return buildLineDashboard(actor, normalizeCampaignState(game.settings.get("witch-iron", CAMPAIGN_SETTING)), user).state;
+      },
+      async getDashboard(lineUuid: string, userId?: string) {
+        const { actor, user } = await lineAccess(lineUuid, userId);
+        return buildLineDashboard(actor, normalizeCampaignState(game.settings.get("witch-iron", CAMPAIGN_SETTING)), user);
+      },
+      async getHistory(lineUuid: string, userId?: string) { const { state, user } = await lineAccess(lineUuid, userId); return publicLineEvents(state, user.isGM); },
+      async getLegalActions(lineUuid: string, userId?: string) { const { actor, state, user } = await lineAccess(lineUuid, userId); return lineLegalActions(actor, state, user); },
+      async previewReplacement(lineUuid: string, userId?: string) { const { state } = await lineAccess(lineUuid, userId); return freezeDeep(replacementPreview(state.heirs)); },
+      async previewBackfill(lineUuid: string, lineageIds: readonly [import("@witch-iron/contracts").LineageId, import("@witch-iron/contracts").LineageId], userId?: string) { const { state } = await lineAccess(lineUuid, userId); return previewBackfill(state, lineageIds); },
+      async previewLegacySpends(lineUuid: string, userId?: string) { const { state } = await lineAccess(lineUuid, userId); return legacySpendPreviews(state); },
+      async getElderEntitlement(lineUuid: string, userId?: string) { const { state } = await lineAccess(lineUuid, userId); return elderEntitlement(state, normalizeCampaignState(game.settings.get("witch-iron", CAMPAIGN_SETTING))); },
+    }),
+    lineages: Object.freeze({ list: () => freezeDeep(structuredClone(LINEAGES)), get: (id: string) => { const value = getLineage(id); return value ? freezeDeep(structuredClone(value)) : undefined; } }),
+    projects: Object.freeze({ list: () => freezeDeep(structuredClone(PROJECTS)), get: (id: string) => { const value = getProject(id); return value ? freezeDeep(structuredClone(value)) : undefined; }, getNextRatingCost: (id: string, rating: number) => { if (!getProject(id)) throw new Error("UNKNOWN_PROJECT"); return projectSilverCost(rating); } }),
     commands: Object.freeze({ execute }),
   });
 }
 
+async function lineAccess(lineUuid: string, userId?: string): Promise<{ actor: FoundryActorDocument; state: import("@witch-iron/contracts").LineStateV1; user: FoundryUser }> {
+  const document = await fromUuid(lineUuid);
+  if (!document || document.documentName !== "Actor" || document.type !== "line") throw new Error("LINE_NOT_FOUND");
+  const user = userId ? game.users.get(userId) : game.user;
+  if (!user) throw new Error("USER_NOT_FOUND");
+  const state = normalizeLineState(document.system.state, document.uuid);
+  if (!user.isGM && document.testUserPermission?.(user, "OWNER") !== true && !state.ownerUserIds.includes(user.id) && game.settings.get("witch-iron", "linePublicSummaries") !== true) throw new Error("LINE_ACCESS_DENIED");
+  return { actor: document, state, user };
+}
 function freezeDeep<T>(value: T): T { if (value && typeof value === "object" && !Object.isFrozen(value)) { for (const nested of Object.values(value as Record<string, unknown>)) freezeDeep(nested); Object.freeze(value); } return value; }

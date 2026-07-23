@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { collectMigratableActors, migrateActorFrom060, migrateLegacyInjuryData, migrateLegacyMobState, migrateLegacyWeaponData } from "../src/migrations.ts";
+import { collectMigratableActors, migrateActorFrom060, migrateCampaignFoundation, migrateLegacyInjuryData, migrateLegacyMobState, migrateLegacyWeaponData } from "../src/migrations.ts";
 import { emptyActorEffectState } from "../src/effect-state.ts";
 import { defaultCombatInstinctProfile, normalizeCombatInstinctProfile } from "../src/combat-instincts.ts";
 
@@ -241,4 +241,30 @@ test("0.7 NPCs receive safe Propose Combat Instinct defaults exactly once", asyn
   const firstUpdateCount = updates.length;
   await migrateActorFrom060(actor);
   assert.equal(updates.length, firstUpdateCount);
+});
+
+test("1.0 migration initializes one unconfigured Campaign, preserves legacy content, and infers no Lines", async () => {
+  const priorGame = (globalThis as any).game; const priorFoundry = (globalThis as any).foundry;
+  const values = new Map<string, unknown>([["witch-iron.campaignState", {}]]);
+  const worldItem = { uuid: "Item.lineage", type: "lineage" };
+  const embeddedItem = { uuid: "Actor.old.Item.project", type: "project" };
+  const actors = [{ uuid: "Actor.old", type: "descendant", items: [embeddedItem] }];
+  Object.assign(globalThis, {
+    game: { items: [worldItem], actors, settings: {
+      get(namespace: string, key: string) { return values.get(`${namespace}.${key}`); },
+      async set(namespace: string, key: string, value: unknown) { values.set(`${namespace}.${key}`, structuredClone(value)); },
+    } },
+    foundry: { utils: { randomID: () => "campaign-stable-id" } },
+  });
+  try {
+    await migrateCampaignFoundation();
+    const campaign: any = values.get("witch-iron.campaignState");
+    assert.deepEqual({ id: campaign.campaignId, year: campaign.year, season: campaign.season, phase: campaign.phase, revision: campaign.revision }, { id: "campaign-stable-id", year: null, season: null, phase: "unconfigured", revision: 0 });
+    assert.deepEqual(values.get("witch-iron.lineMigrationReview"), { itemUuids: ["Actor.old.Item.project", "Item.lineage"], inferred: false });
+    await migrateCampaignFoundation();
+    assert.equal((values.get("witch-iron.campaignState") as any).campaignId, "campaign-stable-id");
+    assert.equal(actors.length, 1);
+  } finally {
+    (globalThis as any).game = priorGame; (globalThis as any).foundry = priorFoundry;
+  }
 });

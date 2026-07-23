@@ -1,0 +1,54 @@
+<section class="wi-line-dashboard" data-line-dashboard>
+  <header class="wi-line-header">
+    <div><p class="wi-kicker">Line Dashboard</p><h1>{{actor.name}}</h1><p>{{dashboard.state.setup.status}} · Revision {{dashboard.revision}}</p><p><strong>Owners:</strong> {{#each ownerUsers}}{{name}}{{#unless @last}}, {{/unless}}{{else}}Private{{/each}}</p></div>
+    <div class="wi-campaign-clock" aria-label="Campaign clock">
+      <strong>{{dashboard.campaign.season}} {{dashboard.campaign.year}}</strong>
+      <span>{{dashboard.campaign.phase}}</span>
+      {{#if dashboard.state.needsConfiguration}}<em>Configuration required</em>{{/if}}
+    </div>
+  </header>
+  <div class="wi-line-summary">
+    <article><span>Heirs</span><strong>{{dashboard.state.heirs}} / 5</strong>{{#if isGm}}<button type="button" data-action="lineSimpleAction" data-line-action="correctHeirs">Correct</button>{{/if}}</article>
+    <article><span>Legacy</span><strong>{{dashboard.state.legacy}}</strong>{{#if isGm}}<button type="button" data-action="lineSimpleAction" data-line-action="correctLegacy">Correct</button>{{/if}}</article>
+    <article><span>Living Elders</span><strong>{{livingElderCount}}</strong></article>
+    <article><span>Lineages</span><strong>{{dashboard.unlockedLineageIds.length}} / 29</strong></article>
+    <article><span>Active</span><strong>{{#if activeMember}}{{activeMember.displayName}}{{else}}None{{/if}}</strong></article>
+  </div>
+  <div class="wi-line-body">
+    <section class="wi-line-section">
+      <div class="wi-section-heading"><h2>Line Setup</h2><div>{{#if canAllocate}}<button type="button" data-action="lineSetupAllocation">Add Allocation</button>{{/if}}{{#if isGm}}{{#if setupComplete}}<button type="button" data-action="lineSimpleAction" data-line-action="setupReopen">Reopen</button>{{else}}<button type="button" data-action="lineSimpleAction" data-line-action="setupComplete">Complete</button>{{/if}}{{/if}}</div></div>
+      <p>Each confirmed allocation records one user and exactly two distinct Starting Lineages.</p>
+      <ul>{{#each allocationRows}}<li><strong>{{userName}}</strong> — {{lineageNames}} <small>{{note}}</small></li>{{else}}<li>No allocations recorded.</li>{{/each}}</ul>
+    </section>
+    <section class="wi-line-section">
+      <h2>Lineages</h2>
+      <div class="wi-lineage-grid">
+        {{#each lineages}}<article class="{{#if unlocked}}is-unlocked{{else}}is-locked{{/if}}">
+          <h3>{{name}}</h3><p>{{identity}}</p><small>{{category}} · {{projectName}}</small>
+          <details><summary>Unlock challenge</summary><p>{{unlockPrompt}}</p></details>
+          {{#if unlocked}}<strong>Unlocked</strong>{{else}}{{#if proposed}}<strong>Proposal pending</strong>{{/if}}<button type="button" data-action="lineSimpleAction" data-line-action="proposeUnlock" data-lineage-id="{{id}}">Propose</button>{{/if}}
+          {{#if ../isGm}}{{#if unlocked}}<button type="button" data-action="lineSimpleAction" data-line-action="revokeUnlock" data-lineage-id="{{id}}">Revoke</button>{{else}}<button type="button" data-action="lineSimpleAction" data-line-action="confirmUnlock" data-lineage-id="{{id}}">Confirm</button>{{/if}}{{/if}}
+        </article>{{/each}}
+      </div>
+    </section>
+    <section class="wi-line-section">
+      <h2>Lineage Projects</h2>
+      <p class="wi-warning">Payments are reported, not automatically deducted. XP is not awarded. Access/Gravity effects are not yet encoded.</p>
+      <div class="wi-project-grid">{{#each dashboard.projects}}<article>
+        <h3>{{name}}</h3><p>Rating <strong>{{rating}} / 10</strong> · Progress <strong>{{progress}} / {{requiredProgress}}</strong></p>
+        <p>Next listed silver: {{listedSilver}}s</p><p>Project effect content not yet encoded.</p>
+        <details><summary>Contribution history ({{contributions.length}})</summary>{{#each contributions}}<p>{{ratingBefore}}/{{progressBefore}} → {{ratingAfter}}/{{progressAfter}} · Reported {{reportedSilverPaid}}s</p>{{else}}<p>No contributions.</p>{{/each}}</details>
+        {{#if ../canContribute}}<button type="button" data-action="lineSimpleAction" data-line-action="projectContribution" data-project-id="{{projectId}}">Record Contribution</button>{{/if}}{{#if ../isGm}}<button type="button" data-action="lineSimpleAction" data-line-action="projectCorrect" data-project-id="{{projectId}}">Correct</button>{{/if}}
+      </article>{{else}}<p>No unlocked Projects.</p>{{/each}}</div>
+    </section>
+    <section class="wi-line-section wi-two-column">
+      <article><div class="wi-section-heading"><h2>Book of Bones</h2>{{#if canOwnerAct}}<button type="button" data-action="lineSimpleAction" data-line-action="addMember">Add Member</button>{{/if}}</div>{{#each memberRows}}<p><strong>{{displayName}}</strong> — {{lifecycle}}{{#if bookOfBonesTitle}} · {{bookOfBonesTitle}}{{/if}}{{#if ../canOwnerAct}} <button type="button" data-action="lineSimpleAction" data-line-action="transitionMember" data-member-id="{{memberId}}">Transition</button><button type="button" data-action="lineSimpleAction" data-line-action="setMemberTitle" data-member-id="{{memberId}}">Title</button>{{/if}}{{#if canRegisterElder}} <button type="button" data-action="lineSimpleAction" data-line-action="registerElder" data-member-id="{{memberId}}">Register Elder</button>{{/if}}</p>{{else}}<p>No members recorded.</p>{{/each}}{{#if canOwnerAct}}<button type="button" data-action="lineSimpleAction" data-line-action="addRelationship">Add Relationship</button>{{/if}}{{#each relationshipRows}}<p><strong>{{fromName}}</strong> → <strong>{{toName}}</strong> · {{kind}}{{#if ../isGm}} <button type="button" data-action="lineSimpleAction" data-line-action="correctRelationship" data-relationship-id="{{relationshipId}}">Correct</button>{{/if}}</p>{{/each}}</article>
+      <article><h2>Living Elders</h2><p>{{dashboard.elderEntitlement.reason}}</p>{{#each elderRows}}<p><strong>{{displayName}}</strong> · {{status}} · Tier {{tier}} · {{quality}} · {{availabilityLabel}}{{#if canUse}} <button type="button" data-action="lineSimpleAction" data-line-action="useElder" data-elder-id="{{elderId}}">Record Annual Use</button>{{/if}}{{#if ../isGm}} <button type="button" data-action="lineSimpleAction" data-line-action="transitionElder" data-elder-id="{{elderId}}">Transition</button>{{/if}}</p>{{else}}<p>No Elders recorded.</p>{{/each}}</article>
+    </section>
+    <section class="wi-line-section wi-two-column">
+      <article data-backfill-preview><h2>Replacement Preview</h2><p><strong>{{dashboard.replacement.mode}}</strong> · {{dashboard.replacement.candidateCount}} candidate(s)</p><label>Lineage A <select data-lineage-a>{{#each unlockedLineageOptions}}<option value="{{id}}">{{name}}</option>{{/each}}</select></label><label>Lineage B <select data-lineage-b>{{#each unlockedLineageOptions}}<option value="{{id}}">{{name}}</option>{{/each}}</select></label><button type="button" data-action="lineSimpleAction" data-line-action="previewBackfill">Preview Backfill</button><p>Preview only—replacement workflow is not implemented.</p></article>
+      <article><h2>Legacy Spends</h2>{{#each dashboard.legacySpends}}<p><strong>{{label}} ({{cost}})</strong> — {{reason}}</p>{{/each}}</article>
+    </section>
+    <section class="wi-line-section"><div class="wi-section-heading"><h2>History / Audit</h2><div class="wi-history-filters" role="group" aria-label="History filters"><button type="button" data-action="lineHistoryFilter" data-history-filter="all" aria-pressed="true">All</button><button type="button" data-action="lineHistoryFilter" data-history-filter="resources" aria-pressed="false">Resources</button><button type="button" data-action="lineHistoryFilter" data-history-filter="content" aria-pressed="false">Content</button><button type="button" data-action="lineHistoryFilter" data-history-filter="members" aria-pressed="false">Members</button></div></div>{{#each historyRows}}<article class="wi-history-row" data-history-category="{{category}}"><p><strong>{{type}}</strong> · Revision {{revisionAfter}} · {{userName}}</p>{{#if publicNote}}<p>{{publicNote}}</p>{{/if}}{{#if ../isGm}}{{#if gmAuditNote}}<p><strong>GM audit:</strong> {{gmAuditNote}}</p>{{/if}}{{/if}}{{#if sourceUuid}}<small>Source: {{sourceUuid}}</small>{{/if}}</article>{{else}}<p>No audited events.</p>{{/each}}</section>
+  </div>
+</section>

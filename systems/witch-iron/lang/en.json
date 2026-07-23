@@ -3,7 +3,8 @@
   "TYPES": {
     "Actor": {
       "descendant": "Descendant",
-      "npc": "NPC"
+      "npc": "NPC",
+      "line": "Line"
     },
     "Item": {
       "weapon": "Weapon",

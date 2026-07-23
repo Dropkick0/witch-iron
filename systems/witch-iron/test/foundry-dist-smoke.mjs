@@ -91,17 +91,20 @@ Object.assign(globalThis, {
 await import(`../dist/scripts/witch-iron.js?smoke=${Date.now()}`);
 await hooks.get("init")?.();
 
-assert.equal(game.witchIron.api.version, "0.9.0");
+assert.equal(game.witchIron.api.version, "1.0.0");
 assert.equal(typeof game.witchIron.api.combat.workflowForMessage, "function");
 assert.equal(typeof game.witchIron.api.combat.legalActionsForWorkflow, "function");
 assert.equal(typeof game.witchIron.api.combat.resolveDamagePreview, "function");
 assert.equal(game.witchIron.api.combat.resolveMobDamage({ bodies: 21, netDamage: 10 }).remainingBodies, 19);
 assert.equal(game.witchIron.api.combat.sizeModifier("gigantic"), 10);
-assert.deepEqual(Object.keys(CONFIG.Actor.dataModels), ["descendant", "npc"]);
+assert.deepEqual(Object.keys(CONFIG.Actor.dataModels), ["descendant", "npc", "line"]);
 assert.deepEqual(Object.keys(CONFIG.Item.dataModels), ["weapon", "armor", "injury"]);
-assert.equal(sheets.length, 2);
+assert.equal(sheets.length, 3);
 assert.equal(itemSheets.length, 3);
 assert.equal(sheets[0].namespace, "witch-iron");
+assert.equal(game.witchIron.api.lineages.list().length, 29);
+assert.equal(game.witchIron.api.projects.list().length, 29);
+assert.equal(typeof game.witchIron.api.campaign.getState, "function");
 
 const DescendantSheet = sheets[0].sheet;
 const sheet = new DescendantSheet({ actor });

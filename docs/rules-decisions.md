@@ -69,3 +69,11 @@ Open question: confirm whether the document's alternate `95-00` wording exists i
 - Whether multiple Weapons may remain equipped simultaneously remains unresolved; 0.6.0 requires an explicit selection when more than one is equipped.
 - The full repair workflow and failed-repair destruction remain unresolved.
 - Specific Injury prose and non-rated legacy effects still require line-by-line reconciliation with the living rules document.
+
+## 1.0 Campaign and Line foundation decisions
+
+- **Project silver frequency/timing:** 1.0 displays the listed next-Rating amount and records GM-attested `reportedSilverPaid` per contribution. It does not deduct or claim to verify silver. Whether payment occurs per action or per Rating remains unresolved.
+- **Project XP timing/reversal:** 1.0 awards no XP. XP timing, cancellation, and compensation must be settled before automation.
+- **Project Access/Gravity:** stable effect-entry structure is reserved, but absent rules content displays “Project effect content not yet encoded.”
+- **Shared versus personal Lines:** the model is cardinality-neutral. Worlds may hold multiple Lines and Lines may have multiple owners; setup history does not derive from current users.
+- **Multiple active Descendants:** 1.0 permits one active member per Line and fails closed on a second. A future explicit campaign option must define multi-active behavior.

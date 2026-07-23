@@ -11,11 +11,13 @@ import { emptyActorEffectState, hasCompleteAnatomyProjection, manualConditionCon
 import { catalogWeaponMechanics } from "./weapon-catalog.ts";
 import { defaultCombatInstinctProfile, normalizeCombatInstinctProfile } from "./combat-instincts.ts";
 import { defaultMobState, normalizeMobState } from "./mob-state.ts";
+import { CAMPAIGN_SETTING, emptyCampaignState } from "./campaign-state.ts";
 
 const SETTING = "worldSchemaVersion";
 
 export function registerMigrations(): void {
   game.settings.register("witch-iron", SETTING, { name: "Witch Iron data schema", scope: "world", config: false, type: Number, default: 0 });
+  game.settings.register("witch-iron", "lineMigrationReview", { name: "Line migration review", scope: "world", config: false, type: Object, default: { itemUuids: [] } });
   Hooks.once("ready", () => void runWorldMigrations());
 }
 
@@ -23,8 +25,22 @@ export async function runWorldMigrations(): Promise<void> {
   if (Number(game.settings.get("witch-iron", SETTING) ?? 0) >= WORLD_SCHEMA_VERSION) return;
   if (!game.user.isGM || deterministicActiveGm()?.id !== game.user.id) return;
   for (const actor of collectMigratableActors(game.actors ?? [], game.scenes ?? [])) await migrateActorFrom060(actor);
+  await migrateCampaignFoundation();
   await game.settings.set("witch-iron", SETTING, WORLD_SCHEMA_VERSION);
   Hooks.callAll("witchIron.migrated", { worldSchemaVersion: WORLD_SCHEMA_VERSION });
+}
+
+export async function migrateCampaignFoundation(): Promise<void> {
+  const raw = game.settings.get("witch-iron", CAMPAIGN_SETTING) as Record<string, unknown> | undefined;
+  if (raw?.schemaVersion !== 1 || typeof raw.campaignId !== "string" || !raw.campaignId) {
+    const campaign = emptyCampaignState(foundry.utils.randomID(32));
+    if (raw && Object.keys(raw).length) campaign.legacyUnmapped = structuredClone(raw);
+    await game.settings.set("witch-iron", CAMPAIGN_SETTING, campaign);
+  }
+  const itemUuids: string[] = [];
+  for (const item of game.items ?? []) if (item.type === "lineage" || item.type === "project") itemUuids.push(item.uuid);
+  for (const actor of game.actors ?? []) for (const item of actor.items) if (item.type === "lineage" || item.type === "project") itemUuids.push(item.uuid);
+  await game.settings.set("witch-iron", "lineMigrationReview", { itemUuids: [...new Set(itemUuids)].sort(), inferred: false });
 }
 
 export function collectMigratableActors(
@@ -40,6 +56,7 @@ export function collectMigratableActors(
 }
 
 export async function migrateActorFrom060(actor: FoundryActorDocument): Promise<void> {
+  if (actor.type === "line") return;
   if (actor.system.stats?.score !== undefined) {
     const current = actor.system.combatInstincts;
     const migrated = current ? normalizeCombatInstinctProfile(current) : defaultCombatInstinctProfile();

@@ -18,6 +18,11 @@ function connect(api: WitchIronSystemApi): void {
   }
 
   const groq = new GroqProvider({ getApiKey: () => sessionApiKey });
+  const readableSystem = Object.freeze({
+    version: api.version, checks: api.checks, quarrels: api.quarrels, combat: api.combat,
+    combatInstincts: api.combatInstincts, anatomy: api.anatomy, mobs: api.mobs,
+    campaign: api.campaign, lines: api.lines, lineages: api.lineages, projects: api.projects,
+  });
   game.witchIronAiGm = Object.freeze({
     version: WITCH_IRON_API_VERSION,
     compatible: true,
@@ -26,6 +31,12 @@ function connect(api: WitchIronSystemApi): void {
     setSessionApiKey(value: string | undefined) {
       sessionApiKey = value;
     },
+    tools: Object.freeze({
+      async submitProposal(command: import("@witch-iron/contracts").WitchIronCommand) {
+        if (command.type !== "line.lineage.proposeUnlock") throw new Error("AI_GM_MUTATION_NOT_ALLOWED");
+        return api.commands.execute(command);
+      },
+    }),
     views: Object.freeze({
       async coverForWorkflow(messageUuid: string) {
         return readOnlyCopy(await api.combat.coverViewForWorkflow(messageUuid));
@@ -51,13 +62,34 @@ function connect(api: WitchIronSystemApi): void {
       async mobFormation(actorUuid: string) {
         return readOnlyCopy(await api.mobs.getFormation(actorUuid));
       },
+      async campaign() {
+        return readOnlyCopy(api.campaign.getState());
+      },
+      async visibleLines(userId?: string) {
+        return readOnlyCopy(await api.lines.listVisible(userId));
+      },
+      async line(lineUuid: string, userId?: string) {
+        return readOnlyCopy(await api.lines.getDashboard(lineUuid, userId));
+      },
+      async replacementPreview(lineUuid: string, userId?: string) {
+        return readOnlyCopy(await api.lines.previewReplacement(lineUuid, userId));
+      },
+      async elderEntitlement(lineUuid: string, userId?: string) {
+        return readOnlyCopy(await api.lines.getElderEntitlement(lineUuid, userId));
+      },
     }),
-    system: api,
+    system: readableSystem,
   });
 }
 
 function readOnlyCopy<T>(value: T): T {
   const copy = structuredClone(value);
+  const redact = (entry: unknown): void => {
+    if (!entry || typeof entry !== "object") return;
+    if (!Array.isArray(entry)) delete (entry as Record<string, unknown>).gmAuditNote;
+    for (const nested of Object.values(entry)) redact(nested);
+  };
+  redact(copy);
   const freeze = (entry: unknown): void => {
     if (!entry || typeof entry !== "object" || Object.isFrozen(entry)) return;
     for (const nested of Object.values(entry)) freeze(nested);

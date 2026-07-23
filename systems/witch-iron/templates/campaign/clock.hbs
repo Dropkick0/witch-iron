@@ -1,0 +1,12 @@
+<section class="wi-clock-content" aria-live="polite">
+  {{#if unconfigured}}
+    <p class="wi-warning"><strong>Campaign unconfigured.</strong> Year and Season must be set explicitly.</p>
+  {{else}}
+    <div class="wi-clock-value"><strong>{{state.season}} · Year {{state.year}}</strong><span>{{state.phase}}</span></div>
+    {{#if state.calendarLabel}}<p>{{state.calendarLabel}}</p>{{/if}}
+  {{/if}}
+  {{#if warning}}<p>{{warning}}</p>{{/if}}
+  {{#if lastCorrection}}<p><small>Last change: {{lastCorrection.type}} · Revision {{lastCorrection.revision}}</small></p>{{/if}}
+  {{#if isGm}}<div class="wi-clock-actions"><button type="button" data-action="configureClock">{{#if recovering}}Recover Campaign{{else}}{{#if unconfigured}}Configure{{else}}Correct Clock{{/if}}{{/if}}</button><button type="button" data-action="createLine">Create Line</button></div>{{/if}}
+  <small>Time changes do not resolve Seasonal Actions, Events, aging, lifespan, or Elder death.</small>
+</section>

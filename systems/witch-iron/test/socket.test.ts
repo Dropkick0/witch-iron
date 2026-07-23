@@ -60,6 +60,20 @@ test("the active-GM socket accepts Mob commands without broadening to unrelated 
   assert.equal(receivedType, "mob.attack.start");
 });
 
+test("the active-GM socket transports owner Line proposals through the same represented-user boundary", async () => {
+  let represented = ""; let received = "";
+  const factory: any = (overrides: any) => async (command: any) => {
+    represented = overrides.user().id; received = command.type;
+    return { ok: true, commandType: command.type, events: [] };
+  };
+  const request: SocketRequest = {
+    kind: "combatCommandRequest", requestId: "line-request", commandId: "line-command", userId: "player",
+    command: { type: "line.lineage.proposeUnlock", commandId: "line-command", lineActorUuid: "Actor.line", expectedRevision: 4, lineageId: "academic", note: "Recovered the forbidden map" },
+  };
+  const result = await executeRepresentedSocketCommand(request, { id: "player", active: true, isGM: false, targets: new Set() }, factory);
+  assert.equal(result.ok, true); assert.equal(received, "line.lineage.proposeUnlock"); assert.equal(represented, "player");
+});
+
 test("no active GM fails before emitting or mutating", async () => {
   let emitted = false;
   const users: any = Object.assign([{ id: "player", isGM: false, active: true }], { get() { return undefined; } });

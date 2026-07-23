@@ -15,12 +15,14 @@ declare const game: {
   users: Iterable<FoundryUser> & { get(id: string): FoundryUser | undefined };
   messages?: Iterable<FoundryChatMessageDocument>;
   actors?: Iterable<FoundryActorDocument> & { get(id: string): FoundryActorDocument | undefined };
+  items?: Iterable<FoundryItemDocument>;
   scenes?: Iterable<{ tokens: Iterable<{ actor?: FoundryActorDocument | null }> }>;
   socket: { on(channel: string, callback: (payload: any) => void): void; emit(channel: string, payload: any): void };
 };
 
 interface FoundryUser {
   id: string;
+  name: string;
   isGM: boolean;
   active: boolean;
   character?: FoundryActorDocument | null;
@@ -154,6 +156,10 @@ declare function fromUuid(uuid: string): Promise<FoundryActorDocument | FoundryI
 
 declare const Item: {
   create(data: Record<string, unknown>, options?: { parent?: FoundryActorDocument }): Promise<FoundryItemDocument>;
+};
+
+declare const Actor: {
+  create(data: Record<string, unknown>): Promise<FoundryActorDocument>;
 };
 
 declare const ChatMessage: {

@@ -66,3 +66,4 @@ export {
   type BattleWearDecisionOption,
   type LocationDecisionOption,
 } from "./combat-instincts.ts";
+export * from "./campaign.ts";

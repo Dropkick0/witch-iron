@@ -1,15 +1,128 @@
-export const WITCH_IRON_API_VERSION = "0.9.0" as const;
+export const WITCH_IRON_API_VERSION = "1.0.0" as const;
 export const EQUIPMENT_SCHEMA_VERSION = 3 as const;
 export const INJURY_SCHEMA_VERSION = 2 as const;
 export const ACTOR_EFFECT_SCHEMA_VERSION = 1 as const;
 export const ACTOR_ANATOMY_SCHEMA_VERSION = 1 as const;
-export const WORLD_SCHEMA_VERSION = 7 as const;
+export const WORLD_SCHEMA_VERSION = 8 as const;
 export const COMBAT_WORKFLOW_SCHEMA_VERSION = 2 as const;
 export const COMBAT_INSTINCT_SCHEMA_VERSION = 1 as const;
 export const CHECK_SETUP_SCHEMA_VERSION = 2 as const;
 export const MOB_SCHEMA_VERSION = 1 as const;
 export const MOB_FORMATION_SCHEMA_VERSION = 1 as const;
 export const MOB_ATTACK_SCHEMA_VERSION = 1 as const;
+export const CAMPAIGN_SCHEMA_VERSION = 1 as const;
+export const LINE_SCHEMA_VERSION = 1 as const;
+
+export const LINEAGE_IDS = [
+  "academic", "musician", "pit-born", "ordained", "shadow", "veteran", "witch", "workhorse",
+  "anchorite", "alchemist", "arcanist", "beast", "berserker", "black-thumb", "blooded", "crusader",
+  "curseling", "devil-bound", "dreadnaught", "druid", "flesh-sculptor", "inquisitor", "noble",
+  "occultist", "red-hand", "revenant", "rune-carver", "warden", "wind-forged",
+] as const;
+export type LineageId = (typeof LINEAGE_IDS)[number];
+export const PROJECT_IDS = [
+  "university", "theatre", "pit", "temple", "syndicate", "regiment", "coven", "club", "monastery",
+  "alchemist-guild", "arcane-reliquary", "wolfs-den", "war-hall", "league", "blood-crypt",
+  "crusaders-fortress", "curselings-haven", "demons-cabal", "armory", "druids-grove", "hospital",
+  "stronghold", "court", "cult", "assassins-guild", "necropolis", "clanhall", "hunters-guild", "nexus",
+] as const;
+export type ProjectId = (typeof PROJECT_IDS)[number];
+export type SeasonId = "spring" | "summer" | "autumn" | "winter";
+export type CampaignPhase = "unconfigured" | "activeAdventure" | "betweenAdventures" | "seasonTransitionPending";
+export type LineSetupStatus = "unconfigured" | "inProgress" | "complete";
+export type LineMemberLifecycle = "candidate" | "active" | "dead" | "retired" | "missing" | "mutatedBeyondPlay" | "otherwiseLost";
+export type LineRelationshipKind = "parent" | "child" | "sibling" | "cousin" | "spouse" | "adoptive" | "unknownBlood" | "other";
+export type ElderStatus = "living" | "dead" | "missing" | "sacrificed" | "otherwiseLost";
+export type ElderContactQuality = "adept" | "professional" | "master";
+
+export interface LineageDefinition {
+  id: LineageId;
+  name: string;
+  category: "starting" | "unlockable";
+  identity: string;
+  projectId: ProjectId;
+  abilityBonuses: readonly AbilityId[];
+  unlockPrompt: string;
+}
+export interface ProjectEffectEntry { id: string; rating: number; kind: "access" | "gravity"; displayText: string; structuredFutureEffect?: Readonly<Record<string, unknown>>; }
+export interface ProjectDefinition { id: ProjectId; name: string; lineageId: LineageId; effectEntries: readonly ProjectEffectEntry[]; missingEffectText: string; }
+export interface LegacySpendDefinition {
+  id: "prevent-heir-loss" | "extra-replacement-candidate" | "gain-heir" | "finish-project-early" | "backfill-above-cap";
+  cost: 1 | 2 | 3;
+  label: string;
+  effect: string;
+  execution: "deferred" | "previewOnly";
+}
+export interface MajorSeasonalActionDefinition { id: "train" | "recover-trauma" | "work-project" | "season-travel" | "field-heir" | "retire" | "fit-prosthesis"; label: string; outcome: string; }
+export interface MinorSeasonalActionDefinition { id: "indulge-vice" | "shop" | "craft" | "contacts-errands"; label: string; outcome: string; }
+
+export interface CampaignTimeSnapshot { year: number | null; season: SeasonId | null; phase: CampaignPhase; calendarLabel?: string; }
+export interface CampaignEventV1 {
+  eventId: string; schemaVersion: 1; type: string; campaignId: string; revisionBefore: number; revisionAfter: number;
+  commandId: string; userId: string; timestamp: number; payload: Readonly<Record<string, unknown>>;
+  publicNote?: string; gmAuditNote?: string;
+}
+export interface CampaignCommandReceiptV1 {
+  commandId: string; commandHash: string; commandType: string; previousRevision: number; resultingRevision: number;
+  status: "prepared" | "completed" | "compensated"; createdAt: number; completedAt?: number; eventIds: string[];
+  result?: Readonly<Record<string, unknown>>; compensationResult?: Readonly<Record<string, unknown>>;
+}
+export interface CampaignStateV1 extends CampaignTimeSnapshot {
+  schemaVersion: typeof CAMPAIGN_SCHEMA_VERSION; campaignId: string; revision: number;
+  receipts: CampaignCommandReceiptV1[]; events: CampaignEventV1[];
+  needsConfiguration?: boolean; legacyUnmapped?: Readonly<Record<string, unknown>>;
+}
+export interface LineSetupAllocationV1 { allocationId: string; userId: string; lineageIds: readonly [LineageId, LineageId]; confirmedByUserId: string; timestamp: number; note?: string; }
+export interface LineageUnlockRecordV1 {
+  unlockId: string; lineageId: LineageId; status: "proposed" | "confirmed" | "revoked"; sourceType: "setup" | "achievement" | "gmCorrection";
+  proposedByUserId?: string; confirmedByUserId?: string; revokedByUserId?: string; timestamp: number; sourceUuid?: string;
+  publicNote?: string; gmAuditNote?: string; supersedesUnlockId?: string;
+}
+export interface ProjectContributionV1 {
+  contributionId: string; progressBefore: number; progressAfter: number; ratingBefore: number; ratingAfter: number;
+  reportedSilverPaid: number; confirmingUserId: string; timestamp: number; sourceUuid?: string; note?: string;
+}
+export interface LineProjectStateV1 { projectId: ProjectId; rating: number; progress: number; contributions: ProjectContributionV1[]; }
+export interface CampaignTimeReference { year?: number; season?: SeasonId; }
+export interface LineRelationshipV1 { relationshipId: string; fromMemberId: string; toMemberId: string; kind: LineRelationshipKind; sourceUuid?: string; note?: string; createdAt: number; createdByUserId: string; supersededById?: string; }
+export interface LineMemberRecordV1 {
+  memberId: string; actorUuid?: string; displayName: string; bookOfBonesTitle?: string; lifecycle: LineMemberLifecycle;
+  lineageIds: LineageId[]; tier?: number; enteredAt?: CampaignTimeReference; exitedAt?: CampaignTimeReference; exitReason?: string;
+  sourceUuid?: string; createdAt: number; updatedAt: number; createdByUserId: string; updatedByUserId: string;
+}
+export interface LivingElderRecordV1 {
+  elderId: string; memberId: string; actorUuid?: string; displayName: string; tier: number; status: ElderStatus;
+  startYear?: number; endYear?: number; endReason?: string; createdAt: number; createdByUserId: string;
+}
+export interface ElderAnnualUseV1 { useId: string; year: number; elderId: string; quality: ElderContactQuality; confirmingUserId: string; timestamp: number; purpose?: string; sourceUuid?: string; }
+export interface LineEventV1 {
+  eventId: string; schemaVersion: 1; type: string; lineId: string; revisionBefore: number; revisionAfter: number; commandId: string;
+  userId: string; timestamp: number; payload: Readonly<Record<string, unknown>>; sourceUuid?: string; publicNote?: string; gmAuditNote?: string;
+}
+export interface LineCommandReceiptV1 extends CampaignCommandReceiptV1 {}
+export interface LineStateV1 {
+  schemaVersion: typeof LINE_SCHEMA_VERSION; lineId: string; revision: number;
+  setup: { status: LineSetupStatus; allocations: LineSetupAllocationV1[] };
+  ownerUserIds: string[]; unlockedLineages: LineageUnlockRecordV1[]; projects: Partial<Record<ProjectId, LineProjectStateV1>>;
+  heirs: number; legacy: number; members: LineMemberRecordV1[]; relationships: LineRelationshipV1[]; elders: LivingElderRecordV1[];
+  annualElderUses: ElderAnnualUseV1[]; receipts: LineCommandReceiptV1[]; events: LineEventV1[];
+  needsConfiguration?: boolean; legacyUnmapped?: Readonly<Record<string, unknown>>;
+}
+export interface ReplacementPreview { mode: "distantBlood" | "properHeir"; candidateCount: 1 | 2 | 3; heirCost: 0 | 1 | 2 | 3; tier?: 1; phenotypeCount: 1 | 3; backfillAvailable: boolean; startingStress?: 3; }
+export interface LegacySpendPreview extends LegacySpendDefinition { affordable: boolean; executable: false; reason: string; }
+export interface ElderEntitlementView {
+  campaignYear: number | null; hasLivingElder: boolean; available: boolean;
+  eligibleElders: readonly (LivingElderRecordV1 & { quality: ElderContactQuality })[];
+  existingUse?: ElderAnnualUseV1; reason?: string;
+}
+export interface LegalActionDescriptorV1 { type: string; enabled: boolean; reason?: string; }
+export interface CampaignView { state: CampaignStateV1; clock: CampaignTimeSnapshot; needsConfiguration: boolean; legalActions: readonly LegalActionDescriptorV1[]; }
+export interface LineDashboardView {
+  actorUuid: string; name: string; revision: number; state: LineStateV1; campaign: CampaignTimeSnapshot; unlockedLineageIds: readonly LineageId[];
+  projects: readonly (LineProjectStateV1 & { name: string; lineageId: LineageId; requiredProgress: number | null; listedSilver: number | null; paymentAutomation: "disabledPendingRuleDecision" })[];
+  replacement: ReplacementPreview; legacySpends: readonly LegacySpendPreview[]; elderEntitlement: ElderEntitlementView;
+  legalActions: readonly LegalActionDescriptorV1[];
+}
 
 export type CheckOutcome = "critical" | "success" | "failure" | "fumble";
 export type QuarrelOutcome = "victory" | "victory-at-cost" | "failure";
@@ -1302,6 +1415,33 @@ export interface MobReconcileCommand {
   reason: string;
 }
 
+interface CampaignCommandBase { commandId: string; expectedRevision: number; }
+export interface CampaignConfigureCommand extends CampaignCommandBase { type: "campaign.configure"; year: number; season: SeasonId; phase: Exclude<CampaignPhase, "unconfigured">; calendarLabel?: string; note?: string; }
+export interface CampaignCorrectClockCommand extends CampaignCommandBase { type: "campaign.correctClock"; year: number; season: SeasonId; phase: Exclude<CampaignPhase, "unconfigured">; calendarLabel?: string; reason: string; }
+export interface CampaignRecoverCommand extends CampaignCommandBase { type: "campaign.recover"; year: number; season: SeasonId; phase: Exclude<CampaignPhase, "unconfigured">; calendarLabel?: string; reason: string; }
+
+interface LineCommandBase { commandId: string; lineActorUuid: string; expectedRevision: number; }
+export interface LineCreateCommand { type: "line.create"; commandId: string; name: string; ownerUserIds: string[]; }
+export interface LineSetupAddAllocationCommand extends LineCommandBase { type: "line.setup.addAllocation"; userId: string; lineageIds: [LineageId, LineageId]; note?: string; }
+export interface LineSetupCompleteCommand extends LineCommandBase { type: "line.setup.complete"; note?: string; }
+export interface LineSetupReopenCommand extends LineCommandBase { type: "line.setup.reopen"; reason: string; }
+export interface LineageProposeUnlockCommand extends LineCommandBase { type: "line.lineage.proposeUnlock"; lineageId: LineageId; sourceUuid?: string; note?: string; }
+export interface LineageConfirmUnlockCommand extends LineCommandBase { type: "line.lineage.confirmUnlock"; lineageId: LineageId; proposalId?: string; sourceUuid?: string; note?: string; gmAuditNote?: string; }
+export interface LineageRevokeUnlockCommand extends LineCommandBase { type: "line.lineage.revokeUnlock"; lineageId: LineageId; reason: string; overrideInUse?: boolean; }
+export interface LineProjectRecordContributionCommand extends LineCommandBase { type: "line.project.recordContribution"; projectId: ProjectId; reportedSilverPaid: number; sourceUuid?: string; note?: string; }
+export interface LineProjectCorrectCommand extends LineCommandBase { type: "line.project.correct"; projectId: ProjectId; rating: number; progress: number; reason: string; }
+export interface LineHeirsCorrectCommand extends LineCommandBase { type: "line.heirs.correct"; heirs: number; reason: string; sourceUuid?: string; }
+export interface LineLegacyCorrectCommand extends LineCommandBase { type: "line.legacy.correct"; legacy: number; reason: string; sourceUuid?: string; }
+export interface LineLegacySpendCommand extends LineCommandBase { type: "line.legacy.spend"; spendId: LegacySpendDefinition["id"]; consumerCommandId?: string; }
+export interface LineMemberAddCommand extends LineCommandBase { type: "line.member.add"; actorUuid?: string; displayName: string; lifecycle: LineMemberLifecycle; lineageIds?: LineageId[]; tier?: number; sourceUuid?: string; }
+export interface LineMemberTransitionCommand extends LineCommandBase { type: "line.member.transition"; memberId: string; lifecycle: LineMemberLifecycle; reason: string; sourceUuid?: string; }
+export interface LineMemberSetTitleCommand extends LineCommandBase { type: "line.member.setTitle"; memberId: string; title: string; sourceUuid?: string; }
+export interface LineRelationshipAddCommand extends LineCommandBase { type: "line.relationship.add"; fromMemberId: string; toMemberId: string; kind: LineRelationshipKind; note?: string; sourceUuid?: string; }
+export interface LineRelationshipCorrectCommand extends LineCommandBase { type: "line.relationship.correct"; relationshipId: string; fromMemberId: string; toMemberId: string; kind: LineRelationshipKind; reason: string; }
+export interface LineElderRegisterCommand extends LineCommandBase { type: "line.elder.register"; memberId: string; tier: number; startYear?: number; }
+export interface LineElderTransitionCommand extends LineCommandBase { type: "line.elder.transition"; elderId: string; status: ElderStatus; endYear?: number; reason: string; }
+export interface LineElderRecordAnnualUseCommand extends LineCommandBase { type: "line.elder.recordAnnualUse"; elderId: string; purpose?: string; sourceUuid?: string; }
+
 export type WitchIronCommand =
   | CheckRollCommand
   | QuarrelRollCommand
@@ -1336,7 +1476,30 @@ export type WitchIronCommand =
   | MobRoutChooseCommand
   | MobRoutDeferCommand
   | MobFormationUpdateCommand
-  | MobReconcileCommand;
+  | MobReconcileCommand
+  | CampaignConfigureCommand
+  | CampaignCorrectClockCommand
+  | CampaignRecoverCommand
+  | LineCreateCommand
+  | LineSetupAddAllocationCommand
+  | LineSetupCompleteCommand
+  | LineSetupReopenCommand
+  | LineageProposeUnlockCommand
+  | LineageConfirmUnlockCommand
+  | LineageRevokeUnlockCommand
+  | LineProjectRecordContributionCommand
+  | LineProjectCorrectCommand
+  | LineHeirsCorrectCommand
+  | LineLegacyCorrectCommand
+  | LineLegacySpendCommand
+  | LineMemberAddCommand
+  | LineMemberTransitionCommand
+  | LineMemberSetTitleCommand
+  | LineRelationshipAddCommand
+  | LineRelationshipCorrectCommand
+  | LineElderRegisterCommand
+  | LineElderTransitionCommand
+  | LineElderRecordAnnualUseCommand;
 
 export interface WitchIronEvent {
   id: string;
@@ -1407,6 +1570,24 @@ export interface WitchIronSystemApi {
     getRoutCheckpoint(actorUuid: string): Promise<Readonly<MobRoutCheckpoint> | undefined>;
     getFormation(actorUuid: string): Promise<Readonly<MobFormationStateV1>>;
   };
+  campaign: {
+    getState(): Readonly<CampaignStateV1>;
+    getClock(): Readonly<CampaignTimeSnapshot>;
+    getLegalActions(userId?: string): readonly LegalActionDescriptorV1[];
+  };
+  lines: {
+    listVisible(userId?: string): Promise<readonly Readonly<LineDashboardView>[]>;
+    get(lineUuid: string, userId?: string): Promise<Readonly<LineStateV1>>;
+    getDashboard(lineUuid: string, userId?: string): Promise<Readonly<LineDashboardView>>;
+    getHistory(lineUuid: string, userId?: string): Promise<readonly Readonly<LineEventV1>[]>;
+    getLegalActions(lineUuid: string, userId?: string): Promise<readonly LegalActionDescriptorV1[]>;
+    previewReplacement(lineUuid: string, userId?: string): Promise<Readonly<ReplacementPreview>>;
+    previewBackfill(lineUuid: string, lineageIds: readonly [LineageId, LineageId], userId?: string): Promise<number | null>;
+    previewLegacySpends(lineUuid: string, userId?: string): Promise<readonly Readonly<LegacySpendPreview>[]>;
+    getElderEntitlement(lineUuid: string, userId?: string): Promise<Readonly<ElderEntitlementView>>;
+  };
+  lineages: { list(): readonly LineageDefinition[]; get(lineageId: string): LineageDefinition | undefined; };
+  projects: { list(): readonly ProjectDefinition[]; get(projectId: string): ProjectDefinition | undefined; getNextRatingCost(projectId: string, currentRating: number): number | null; };
   commands: {
     execute(command: WitchIronCommand): Promise<CommandResult>;
   };

@@ -114,7 +114,7 @@ test("system initializes against the Foundry V14 surface and sheet actions use t
   await hooks.get("init")?.();
 
   assert.ok((globalThis as any).game.witchIron.api);
-  assert.equal((globalThis as any).game.witchIron.api.version, "0.9.0");
+  assert.equal((globalThis as any).game.witchIron.api.version, "1.0.0");
   assert.equal(settings.get("witch-iron.combatInstinctAutoCommit")?.default, false);
   assert.equal(typeof (globalThis as any).game.witchIron.api.combat.workflowForMessage, "function");
   assert.equal(typeof (globalThis as any).game.witchIron.api.combat.coverViewForWorkflow, "function");
@@ -134,10 +134,17 @@ test("system initializes against the Foundry V14 surface and sheet actions use t
   assert.equal(Object.isFrozen(anatomyProfile), true);
   assert.equal(Object.isFrozen(anatomyProfile.parts), true);
   assert.deepEqual(await (globalThis as any).game.witchIron.api.anatomy.legalActionsForActor(actor.uuid), []);
-  assert.equal(Object.keys((globalThis as any).CONFIG.Actor.dataModels).length, 2);
+  assert.equal(Object.keys((globalThis as any).CONFIG.Actor.dataModels).length, 3);
+  assert.equal(typeof (globalThis as any).game.witchIron.api.campaign.getState, "function");
+  assert.equal(typeof (globalThis as any).game.witchIron.api.lines.getDashboard, "function");
+  assert.equal((globalThis as any).game.witchIron.api.lineages.list().length, 29);
+  assert.equal((globalThis as any).game.witchIron.api.projects.list().length, 29);
   assert.deepEqual(Object.keys((globalThis as any).CONFIG.Item.dataModels), ["weapon", "armor", "injury"]);
-  assert.deepEqual(sheets.map((entry) => entry.options.types), [["descendant"], ["npc"]]);
+  assert.deepEqual(sheets.map((entry) => entry.options.types), [["descendant"], ["npc"], ["line"]]);
   assert.deepEqual(itemSheets.map((entry) => entry.options.types), [["weapon"], ["armor"], ["injury"]]);
+  const LineModel = (globalThis as any).CONFIG.Actor.dataModels.line;
+  assert.deepEqual(Object.keys(LineModel.defineSchema()), ["state"]);
+  assert.throws(() => LineModel.validateJoint({ state: { lineId: "line", schemaVersion: 1, revision: 0, heirs: 6, legacy: 0, members: [], projects: {} } }), /Heirs/);
   const WeaponModel = (globalThis as any).CONFIG.Item.dataModels.weapon;
   const ArmorModel = (globalThis as any).CONFIG.Item.dataModels.armor;
   assert.deepEqual(Object.keys(WeaponModel.defineSchema()), [

@@ -16,11 +16,38 @@ test("ItemSheetV2 templates keep a single explicit root element", async () => {
 });
 
 test("every ActorSheetV2 template part keeps one explicit root element", async () => {
-  for (const path of ["actor/descendant.hbs", "actor/npc.hbs", "actor/parts/identity.hbs", "actor/parts/equipment.hbs"]) {
+  for (const path of ["actor/descendant.hbs", "actor/npc.hbs", "actor/line.hbs", "actor/parts/identity.hbs", "actor/parts/equipment.hbs"]) {
     const template = (await readFile(new URL(`../templates/${path}`, import.meta.url), "utf8")).trim();
     assert.match(template, /^<(div|section|header)\b/);
     assert.match(template, /<\/(div|section|header)>$/);
   }
+});
+
+test("Line Dashboard and Campaign Clock expose the authorized foundation without deferred execution controls", async () => {
+  const line = await readFile(new URL("../templates/actor/line.hbs", import.meta.url), "utf8");
+  const clock = (await readFile(new URL("../templates/campaign/clock.hbs", import.meta.url), "utf8")).trim();
+  const css = await readFile(new URL("../styles/witch-iron.css", import.meta.url), "utf8");
+  assert.match(line, /Line Dashboard/); assert.match(line, /Lineage Projects/); assert.match(line, /Book of Bones/);
+  assert.match(line, /<strong>Owners:<\/strong>/);
+  assert.match(line, /Living Elders/); assert.match(line, /Replacement Preview/); assert.match(line, /History \/ Audit/);
+  assert.match(line, /allocationRows/); assert.match(line, /relationshipRows/); assert.match(line, /availabilityLabel/);
+  assert.match(line, /data-history-filter="resources"/); assert.match(line, /data-history-category/);
+  assert.doesNotMatch(line, /\{\{userId\}\}|\{\{fromMemberId\}\}|\{\{toMemberId\}\}|ID \{\{memberId\}\}/);
+  assert.match(line, /automatic payment disabled|Payments are reported/);
+  assert.match(line, /Project effect content not yet encoded/); assert.match(line, /Preview only—replacement workflow is not implemented/);
+  assert.doesNotMatch(line, /Spend Legacy|Create Replacement|Submit Seasonal Action|Advance Season/);
+  assert.doesNotMatch(line, /LEGACY_CONSUMER_NOT_IMPLEMENTED/);
+  assert.match(clock, /^<section\b/); assert.match(clock, /This changes campaign time only|Time changes do not resolve/);
+  assert.match(css, /\.wi-line-dashboard/); assert.match(css, /@media \(max-width: 720px\)/);
+  const clockSource = await readFile(new URL("../src/campaign-clock.ts", import.meta.url), "utf8");
+  assert.match(clockSource, /position:\s*\{[^}]*left:\s*\d+/s);
+  assert.doesNotMatch(clockSource, /position:\s*\{[^}]*right:/s);
+  assert.match(clockSource, /witchIron\.campaignChanged/);
+  const campaignSource = await readFile(new URL("../src/campaign-state.ts", import.meta.url), "utf8");
+  assert.match(campaignSource, /onChange:\s*\(\)\s*=>\s*Hooks\.callAll\("witchIron\.campaignChanged"\)/);
+  const sheetSource = await readFile(new URL("../src/sheets/actor-sheets.ts", import.meta.url), "utf8");
+  assert.match(sheetSource, /entry\.type\.includes\("\.project"\)/);
+  assert.match(sheetSource, /actions:\s*\{\s*lineSetupAllocation,\s*lineSimpleAction,\s*lineHistoryFilter\s*\}/);
 });
 
 test("Actor sheets expose native V14 Overview and Combat tabs with scrollable roots", async () => {

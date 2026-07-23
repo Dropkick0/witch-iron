@@ -18,13 +18,15 @@ npm run build
 npm run smoke
 ```
 
-The certified 0.5.0 baseline is 45 passing tests. Version 0.6.0 adds rules, system, socket, AI-boundary, and transaction regression coverage, followed by both production builds and the built-bundle V14 smoke harness.
+Version 1.0.0 adds the Campaign and Line State Foundation while retaining the complete combat, anatomy, Cover, Combat Instinct, Mob, and formation regression suite.
 
 The system includes Foundry V14 `ActorSheetV2` sheets for Descendants and NPCs plus `ItemSheetV2` sheets for embedded Weapons, Armor, and Injuries. Ability/Score rolls, Conditions, equipment state, Wear, and Injury creation use the versioned command API exposed to the optional AI GM. The smoke command loads the built system bundle against a minimal V14-compatible runtime harness; it does not replace an in-Foundry test.
 
 Version 0.6.0 adds a revision-checked, permission-aware one-on-one combat workflow persisted on ChatMessage flags. It carries Actor-backed Checks through Quarrel, defender-first Hit Location selection, attacker adjustment, two-sided Battle Wear commitment, and an idempotent GM resolution transaction that persists Wear, Injury, and Conditions exactly once. See [`docs/legacy-combat-review.md`](docs/legacy-combat-review.md) for the comparison with the earlier implementation.
 
 The interactive card uses local-only anatomical drafts before confirmation, and the system-owned lower-left Combat Readiness HUD presents the selected Actor's Damage, Weapon Wear, per-location Soak/AV/Armor Wear/Trauma, Conditions, and Injuries. The HUD is read-only and all persistent combat actions continue through `game.witchIron.api.commands.execute`.
+
+The 1.0 Line Dashboard is a dedicated `line` Actor sheet. One revisioned world Campaign Clock supplies shared Year, Season, and phase state. Lineage unlocks, Projects, Heirs, Legacy, members, relationships, and Living Elders use the same validated command/event/receipt boundary and frozen API consumed by the optional AI-GM. See [`docs/1.0.0-campaign-line-state-contract.md`](docs/1.0.0-campaign-line-state-contract.md).
 
 ## Source data and derived combat data
 

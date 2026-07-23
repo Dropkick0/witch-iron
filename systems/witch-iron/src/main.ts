@@ -8,6 +8,8 @@ import { registerCombatHud, scheduleCombatHudRefresh } from "./hud/combat-hud.ts
 import { registerMigrations } from "./migrations.ts";
 import { registerEffectStateGuards } from "./effect-state.ts";
 import { registerMobFormationRenderer } from "./formation-renderer.ts";
+import { registerCampaignStateSetting } from "./campaign-state.ts";
+import { registerCampaignClock } from "./campaign-clock.ts";
 
 Hooks.once("init", () => {
   game.settings.register("witch-iron", "encumbranceMultiplier", {
@@ -19,6 +21,7 @@ Hooks.once("init", () => {
     choices: { 2: "x2", 3: "x3" },
     default: 3,
   });
+  registerCampaignStateSetting();
   game.settings.register("witch-iron", "combatHudVisible", {
     name: "Show Combat Readiness HUD",
     hint: "Show the Witch Iron combat summary in the lower-left canvas area.",
@@ -28,6 +31,11 @@ Hooks.once("init", () => {
   game.settings.register("witch-iron", "combatInstinctAutoCommit", {
     name: "Allow NPC Combat Instinct Auto-commit",
     hint: "Allow explicitly configured NPCs to submit legal combat choices automatically through the active GM. Disabled by default.",
+    scope: "world", config: true, type: Boolean, default: false,
+  });
+  game.settings.register("witch-iron", "linePublicSummaries", {
+    name: "Show public Line summaries",
+    hint: "Allow non-owners to view redacted Line summaries. Ownership and GM audit details remain hidden.",
     scope: "world", config: true, type: Boolean, default: false,
   });
   game.settings.register("witch-iron", "combatHudScale", {
@@ -49,6 +57,7 @@ Hooks.once("init", () => {
   registerMigrations();
   registerEffectStateGuards();
   registerMobFormationRenderer();
+  registerCampaignClock();
   const api = createSystemApi();
 
   game.witchIron = Object.freeze({ api });
@@ -60,6 +69,14 @@ Hooks.on("preUpdateActor", (_actor: FoundryActorDocument, changes: Record<string
   const flatChange = Object.keys(changes).some((key) => key.startsWith("system.combatInstincts"));
   if ((system?.combatInstincts !== undefined || flatChange) && !game.user.isGM) {
     ui.notifications.error("Only a GM may configure Combat Instincts.");
+    return false;
+  }
+  return undefined;
+});
+
+Hooks.on("preCreateActor", (_actor: FoundryActorDocument, source: Record<string, any>) => {
+  if (source.type === "line" && !source.flags?.witchIron?.createdByLineCommand) {
+    ui.notifications.error("Create Lines through the Witch Iron Campaign Clock so identity, ownership, and audit state are initialized safely.");
     return false;
   }
   return undefined;

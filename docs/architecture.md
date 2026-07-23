@@ -44,7 +44,9 @@ The module must distinguish:
 
 Contracts carry a semantic API version. The Foundry system reports its supported contract version at runtime. An incompatible AI module disables mutation tools but may remain available for narration.
 
-Campaign data will receive independent schema versions and migrations. Rules content IDs must remain stable even if names or prose change.
+Campaign data has independent schema versions and migrations. Rules content IDs remain stable even if names or prose change.
+
+Version 1.0 introduces one world-scoped revisioned Campaign record and dedicated `line` Actor documents. Campaign time and each Line have independent optimistic-concurrency boundaries. The rules registry owns all 29 Lineages, their one-to-one Projects, Project costs and thresholds, Legacy definitions, replacement previews, Elder quality, and Seasonal Action definitions. The Foundry layer owns only mutable Campaign and Line state.
 
 ## Command boundary
 
@@ -57,6 +59,8 @@ Deterministic combat previews, read-only Actor combat profiles, workflow lookup,
 Persistent Mob state is Actor-backed and exposed as frozen projections under `game.witchIron.api.mobs`. Ordered Mob Attacks persist in `flags.witchIron.mobAttackSequence`; every proceeding slot links to the ordinary combat workflow instead of reproducing Cover, Battle Wear, or Damage. Formation followers are capped, deterministic PIXI presentation owned by the authoritative Mob token and never create Foundry documents. Repair, initiative, action economy, and multi-target Mob allocation remain deferred.
 
 Non-GM card actions use the native `system.witch-iron` socket. Exactly one active GM—the lexically first active GM user ID—executes and revalidates each represented user, workflow revision, Actor, Item, phase, and numeric input. The socket never applies payloads directly to documents.
+
+The same socket carries typed `campaign.*` and `line.*` commands. Narrative Lineage proposals may originate with an owner, but the active GM remains authoritative for attestations, Project contributions, resources, members, relationships, Elders, and Campaign time. The API returns redacted copied/frozen projections and never exposes mutable Foundry documents.
 
 Actor sheet buttons also use this boundary. A Check names an actor stat (`muscle`, `robustness`, and so on, or NPC `score`); the command executor resolves the stored target from the Actor rather than trusting a caller-provided number.
 
