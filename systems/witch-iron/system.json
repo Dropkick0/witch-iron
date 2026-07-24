@@ -2,7 +2,7 @@
   "id": "witch-iron",
   "title": "Witch Iron",
   "description": "The official Foundry VTT system for Witch Iron.",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "compatibility": {
     "minimum": "14",
     "verified": "14.365"
@@ -31,7 +31,11 @@
     "Item": {
       "item": {},
       "weapon": {},
+      "ammunition": {},
       "armor": {},
+      "concoction": {},
+      "trapping": {},
+      "service": {},
       "injury": {},
       "skill": {},
       "talent": {},
@@ -42,6 +46,11 @@
       "quality": {}
     }
   },
+  "packs": [
+    { "name": "witch-iron-trappings", "label": "Witch Iron Trappings", "type": "Item", "path": "packs/witch-iron-trappings", "system": "witch-iron" },
+    { "name": "witch-iron-services", "label": "Witch Iron Services", "type": "Item", "path": "packs/witch-iron-services", "system": "witch-iron" },
+    { "name": "witch-iron-qualities", "label": "Witch Iron Qualities", "type": "Item", "path": "packs/witch-iron-qualities", "system": "witch-iron" }
+  ],
   "gridDistance": 5,
   "gridUnits": "ft",
   "relationships": {

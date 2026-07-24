@@ -61,7 +61,7 @@ test("Hub writes are revision checked, immutable copies, and retained within lim
   const store = document();
   const next = emptyGmHubWorldState();
   next.events = Array.from({ length: 2_010 }, (_, index) => ({
-    eventId: `e${index}`, contractVersion: "1.1.0", type: "gmHub.previewCancelled",
+    eventId: `e${index}`, contractVersion: "1.2.0", type: "gmHub.previewCancelled",
     timestamp: index, actingUserId: "gm", hubRevision: index, commandId: `c${index}`, payload: {},
   }));
   const persisted = await writeGmHubStore(store, 0, next);
@@ -90,7 +90,7 @@ test("the provider registry is immutable and every disabled procedure explains w
   assert.equal(enabled.length, 15);
   assert.equal(disabled.length, 16);
   assert.ok(disabled.every((value) => Boolean(value.availability.reason)));
-  assert.ok(providers.every((value) => value.version === 1 && value.requiredApiVersion === "1.1.0"));
+  assert.ok(providers.every((value) => value.version === 1 && value.requiredApiVersion === "1.2.0"));
   assert.equal(Object.isFrozen(providers), true);
   assert.equal(gmHubProvider("quarrel.customFormula").availability.enabled, false);
   assert.throws(() => gmHubProvider("unknown" as any), /PROVIDER_UNKNOWN/);

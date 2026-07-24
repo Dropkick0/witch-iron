@@ -1,0 +1,25 @@
+<section class="wi-catalog-shell">
+  <header>
+    <h1>Trappings Catalog</h1>
+    <input type="search" data-catalog-search value="{{query}}" placeholder="Search names, groups, qualities, and uses" aria-label="Search catalog">
+  </header>
+  <nav class="wi-catalog-tabs" aria-label="Catalog sections">
+    {{#each tabs}}<button type="button" data-action="selectTab" data-type="{{type}}" class="{{#if active}}active{{/if}}">{{label}}</button>{{/each}}
+  </nav>
+  <div class="wi-catalog-table">
+    {{#each grouped}}
+      <section data-catalog-group>
+        <h2>{{subgroup}}</h2>
+        {{#each entries}}
+          <article class="wi-catalog-row" data-catalog-row data-search="{{search}}">
+            <button type="button" class="wi-item-name" data-action="inspect" data-catalog-id="{{id}}">{{name}}</button>
+            <span>{{encumbrance}} Enc</span><span>{{priceSilver}}s</span><span>{{statLabel}}</span><span class="wi-catalog-quality">{{qualityLabel}}</span>
+            {{#if availabilityLabel}}<span class="wi-warning">{{availabilityLabel}}</span>{{/if}}
+            {{#if canAdd}}<button type="button" data-action="add" data-catalog-id="{{id}}" {{#unless ../../actorUuid}}disabled{{/unless}}>Add</button>{{else}}<button type="button" data-action="inspect" data-catalog-id="{{id}}">Inspect service</button>{{/if}}
+            <p>{{description}}</p>
+          </article>
+        {{/each}}
+      </section>
+    {{else}}<p>No entries.</p>{{/each}}
+  </div>
+</section>

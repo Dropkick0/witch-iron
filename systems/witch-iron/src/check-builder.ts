@@ -11,7 +11,8 @@ import {
   type RatedCondition,
 } from "@witch-iron/contracts";
 import { ATTACK_MANEUVERS, RESPONSE_MANEUVERS } from "./combat-maneuvers.ts";
-import { CANONICAL_INJURY_REGISTRY, injuryTargetLabel, resolveWeaponQualities } from "@witch-iron/rules";
+import { CANONICAL_INJURY_REGISTRY, conditionEncumbrance, inventoryCapacity, itemStackEncumbrance, injuryTargetLabel, resolveWeaponQualities, silverEncumbrance } from "@witch-iron/rules";
+import { normalizeInventoryItemData, normalizeInventoryState } from "./inventory-state.ts";
 
 export interface CheckAssemblyUser { isGM: boolean; disabledRequiredModifierIds?: readonly string[] }
 export interface CanonicalCalledShotOption {
@@ -94,6 +95,19 @@ export function assembleCheck(actor: FoundryActorDocument, context: CheckContext
 
 function discoverOptions(actor: FoundryActorDocument, context: CheckContext): CheckModifierOption[] {
   const options: CheckModifierOption[] = [];
+  if (actor.type === "descendant") {
+    const inventory = normalizeInventoryState(actor.system.inventory);
+    const carried = [...actor.items].filter((item) => ["weapon", "ammunition", "armor", "concoction", "trapping"].includes(item.type))
+      .map(normalizeInventoryItemData).filter((item) => item.inventoryLocation === "carried")
+      .reduce((total, item) => total + itemStackEncumbrance(item), 0);
+    const total = carried + silverEncumbrance(inventory.silver) + inventory.legacyManualEncumbrance + conditionEncumbrance(actor.system.conditions ?? []);
+    const capacity = inventoryCapacity(actor.system.abilities?.muscle?.bonus ?? 0, actor.system.abilities?.robustness?.bonus ?? 0);
+    if (total > capacity) options.push({
+      id: "inventory:over-capacity", sourceType: "equipment", label: "Over Capacity",
+      description: "Mandatory −40% to every Check while carried Encumbrance exceeds capacity.",
+      targetDelta: -40, hitsDelta: 0, selection: "required", stackGroup: "inventory:over-capacity", stackRule: "highest",
+    });
+  }
   for (const condition of actor.system.conditions ?? []) {
     const option = conditionOption(condition, context);
     if (option) options.push(option);

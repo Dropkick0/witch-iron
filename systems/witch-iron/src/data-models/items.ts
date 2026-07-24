@@ -6,6 +6,7 @@ import {
   INJURY_TARGET_IDS,
   type ArmorData,
   type HitLocation,
+  type InventoryItemDataV1,
   type InjuryData,
   type RatedCondition,
   type WeaponData,
@@ -40,6 +41,26 @@ function idArrayField(): unknown {
   return new ArrayField(new StringField({ required: true, nullable: false, blank: false }), { initial: [] });
 }
 
+function inventoryFields(): Record<string, unknown> {
+  return {
+    catalogId: new StringField({ required: true, nullable: false, initial: "" }),
+    catalogVersion: new StringField({ required: true, nullable: false, initial: "" }),
+    configurationStatus: new StringField({ required: true, nullable: false, choices: ["configured", "needsConfiguration"], initial: "needsConfiguration" }),
+    mechanicalValueMode: new StringField({ required: true, nullable: false, choices: ["canonicalListed", "legacyPreQuality", "explicitFinal", "needsConfiguration"], initial: "needsConfiguration" }),
+    quantity: new NumberField({ required: true, nullable: false, integer: true, min: 1, initial: 1 }),
+    purchaseUnit: new StringField({ required: true, nullable: false, choices: ["item", "pair", "bundle", "dose", "service"], initial: "item" }),
+    purchaseQuantity: new NumberField({ required: true, nullable: false, integer: true, min: 1, initial: 1 }),
+    listedCostSilver: new NumberField({ required: true, nullable: false, integer: true, min: 0, initial: 0 }),
+    encumbrancePerPurchaseUnit: new NumberField({ required: true, nullable: false, min: 0, initial: 0 }),
+    inventoryLocation: new StringField({ required: true, nullable: false, choices: ["carried", "stored"], initial: "carried" }),
+    equipped: new BooleanField({ required: true, nullable: false, initial: false }),
+    instantAccess: new BooleanField({ required: true, nullable: false, initial: false }),
+    provenance: new StringField({ required: true, nullable: false, choices: ["canonical", "homebrew", "legacy", "gmCorrection"], initial: "legacy" }),
+    revision: new NumberField({ required: true, nullable: false, integer: true, min: 0, initial: 0 }),
+    commandReceipts: new ArrayField(new ObjectField(), { initial: [] }),
+  };
+}
+
 function wearByLocationField(): unknown {
   return new SchemaField(Object.fromEntries(HIT_LOCATIONS.map((location) => [
     location,
@@ -55,6 +76,7 @@ export class WeaponDataModel extends foundry.abstract.TypeDataModel {
   declare range: number;
   declare attackMode: WeaponData["attackMode"];
   declare checkStatId: WeaponData["checkStatId"];
+  declare damageBonusStatId: WeaponData["damageBonusStatId"];
   declare catalogId: string;
   declare configurationStatus: WeaponData["configurationStatus"];
   declare mechanicsSource: WeaponData["mechanicsSource"];
@@ -65,20 +87,19 @@ export class WeaponDataModel extends foundry.abstract.TypeDataModel {
 
   static defineSchema(): Record<string, unknown> {
     return {
+      ...inventoryFields(),
       schemaVersion: schemaVersionField(),
       baseDamage: new NumberField({ required: true, nullable: false, integer: true, min: 0, initial: 1 }),
       wear: new NumberField({ required: true, nullable: false, integer: true, min: 0, initial: 0 }),
-      equipped: new BooleanField({ required: true, nullable: false, initial: false }),
       range: new NumberField({ required: true, nullable: false, integer: true, min: 0, initial: 0 }),
       attackMode: new StringField({ required: true, nullable: false, choices: ["melee", "ranged"], initial: "melee" }),
       checkStatId: new StringField({ required: true, nullable: false, choices: [...ABILITY_IDS, "score"], initial: "muscle" }),
-      catalogId: new StringField({ required: true, nullable: false, initial: "" }),
-      configurationStatus: new StringField({ required: true, nullable: false, choices: ["configured", "needsConfiguration"], initial: "needsConfiguration" }),
+      damageBonusStatId: new StringField({ required: true, nullable: false, choices: ["muscle", "quickness", "none"], initial: "muscle" }),
       mechanicsSource: new StringField({ required: true, nullable: false, choices: ["catalog", "explicit", "provisional"], initial: "provisional" }),
       traitIds: idArrayField(),
       encumbrance: new NumberField({ required: true, nullable: false, min: 0, initial: 0 }),
       description: new StringField({ required: true, nullable: false, initial: "" }),
-      commandReceipts: new ArrayField(new ObjectField(), { initial: [] }),
+      weaponUse: new ObjectField({ required: true, nullable: false, initial: { loadedShots: 0, shotCapacity: 0, reloadAttacksRequired: 0, reloadAttacksSpent: 0, readyAttacksRequired: 0, readyAttacksSpent: 0 } }),
     };
   }
 
@@ -107,6 +128,7 @@ export class ArmorDataModel extends foundry.abstract.TypeDataModel {
 
   static defineSchema(): Record<string, unknown> {
     return {
+      ...inventoryFields(),
       schemaVersion: schemaVersionField(),
       armorValue: new NumberField({ required: true, nullable: false, integer: true, min: 0, initial: 1 }),
       coveredLocations: new ArrayField(
@@ -114,11 +136,9 @@ export class ArmorDataModel extends foundry.abstract.TypeDataModel {
         { initial: [] },
       ),
       wearByLocation: wearByLocationField(),
-      equipped: new BooleanField({ required: true, nullable: false, initial: false }),
       traitIds: idArrayField(),
       encumbrance: new NumberField({ required: true, nullable: false, min: 0, initial: 0 }),
       description: new StringField({ required: true, nullable: false, initial: "" }),
-      commandReceipts: new ArrayField(new ObjectField(), { initial: [] }),
     };
   }
 
@@ -137,6 +157,56 @@ export class ArmorDataModel extends foundry.abstract.TypeDataModel {
   get effectiveArmorByLocation() { return this.durability.effectiveArmorByLocation; }
   get destroyedLocations() { return this.durability.destroyedLocations; }
   get destroyed(): boolean { return this.durability.destroyed; }
+}
+
+export class AmmunitionDataModel extends foundry.abstract.TypeDataModel {
+  declare quantity: number;
+  static defineSchema(): Record<string, unknown> {
+    return {
+      ...inventoryFields(),
+      schemaVersion: schemaVersionField(),
+      ammunitionType: new StringField({ required: true, nullable: false, initial: "" }),
+      description: new StringField({ required: true, nullable: false, initial: "" }),
+    };
+  }
+}
+
+export class ConcoctionDataModel extends foundry.abstract.TypeDataModel {
+  static defineSchema(): Record<string, unknown> {
+    return {
+      ...inventoryFields(),
+      schemaVersion: schemaVersionField(),
+      toxicity: new NumberField({ required: true, nullable: false, integer: true, min: 0, initial: 0 }),
+      description: new StringField({ required: true, nullable: false, initial: "" }),
+    };
+  }
+}
+
+export class TrappingDataModel extends foundry.abstract.TypeDataModel {
+  static defineSchema(): Record<string, unknown> {
+    return {
+      ...inventoryFields(),
+      schemaVersion: schemaVersionField(),
+      description: new StringField({ required: true, nullable: false, initial: "" }),
+    };
+  }
+}
+
+export class ServiceDataModel extends foundry.abstract.TypeDataModel {
+  static defineSchema(): Record<string, unknown> {
+    return {
+      ...inventoryFields(),
+      schemaVersion: schemaVersionField(),
+      hiringCostSilver: new NumberField({ required: true, nullable: false, integer: true, min: 0, initial: 0 }),
+      weeklyUpkeepText: new StringField({ required: true, nullable: false, initial: "" }),
+      hd: new NumberField({ required: true, nullable: false, integer: true, min: 1, initial: 1 }),
+      ability: new NumberField({ required: true, nullable: false, integer: true, min: 0, initial: 30 }),
+      hits: new NumberField({ required: true, nullable: false, integer: true, initial: 1 }),
+      assists: new StringField({ required: true, nullable: false, initial: "" }),
+      terms: new StringField({ required: true, nullable: false, initial: "" }),
+      description: new StringField({ required: true, nullable: false, initial: "" }),
+    };
+  }
 }
 
 export class InjuryDataModel extends foundry.abstract.TypeDataModel {

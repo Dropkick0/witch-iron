@@ -68,6 +68,8 @@ declare const foundry: {
       ApplicationV2: new (...args: any[]) => {
         render(force?: boolean): Promise<unknown>;
         close(): Promise<unknown>;
+        element: HTMLElement;
+        _onRender(context: unknown, options: unknown): void;
       };
       HandlebarsApplicationMixin<T extends new (...args: any[]) => any>(base: T): T;
     };
@@ -122,6 +124,7 @@ interface FoundryActorDocument {
     effects?: import("@witch-iron/contracts").ActorEffectState;
     combatInstincts?: import("@witch-iron/contracts").CombatInstinctProfile;
     mob?: import("@witch-iron/contracts").MobStateV1;
+    inventory?: import("@witch-iron/contracts").InventoryStateV1;
     [key: string]: unknown;
   };
   update(changes: Record<string, unknown>): Promise<unknown>;
@@ -196,5 +199,6 @@ declare const ui: {
   notifications: {
     error(message: string): void;
     info(message: string): void;
+    warn(message: string): void;
   };
 };

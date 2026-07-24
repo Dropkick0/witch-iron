@@ -67,3 +67,5 @@ export {
   type LocationDecisionOption,
 } from "./combat-instincts.ts";
 export * from "./campaign.ts";
+export * from "./trappings-catalog.ts";
+export * from "./inventory.ts";

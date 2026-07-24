@@ -1,4 +1,9 @@
 import assert from "node:assert/strict";
+import { access, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { extractPack } from "@foundryvtt/foundryvtt-cli";
 
 const hooks = new Map();
 const sheets = [];
@@ -90,21 +95,42 @@ Object.assign(globalThis, {
 
 await import(`../dist/scripts/witch-iron.js?smoke=${Date.now()}`);
 await hooks.get("init")?.();
+const manifest = JSON.parse(await readFile(new URL("../dist/system.json", import.meta.url), "utf8"));
+assert.deepEqual(manifest.packs.map((pack) => pack.name), ["witch-iron-trappings", "witch-iron-services", "witch-iron-qualities"]);
+const expectedPackCounts = {
+  "witch-iron-trappings": 152,
+  "witch-iron-services": 14,
+  "witch-iron-qualities": 42,
+};
+for (const pack of manifest.packs) {
+  const packUrl = new URL(`../dist/${pack.path}/`, import.meta.url);
+  await access(packUrl);
+  if (expectedPackCounts[pack.name]) {
+    const extracted = await mkdtemp(resolve(tmpdir(), `witch-iron-smoke-${pack.name}-`));
+    try {
+      await extractPack(fileURLToPath(packUrl), extracted);
+      assert.equal((await readdir(extracted)).filter((name) => name.endsWith(".json")).length, expectedPackCounts[pack.name]);
+    } finally {
+      await rm(extracted, { recursive: true, force: true });
+    }
+  }
+}
 
-assert.equal(game.witchIron.api.version, "1.1.0");
+assert.equal(game.witchIron.api.version, "1.2.0");
 assert.equal(typeof game.witchIron.api.combat.workflowForMessage, "function");
 assert.equal(typeof game.witchIron.api.combat.legalActionsForWorkflow, "function");
 assert.equal(typeof game.witchIron.api.combat.resolveDamagePreview, "function");
 assert.equal(game.witchIron.api.combat.resolveMobDamage({ bodies: 21, netDamage: 10 }).remainingBodies, 19);
 assert.equal(game.witchIron.api.combat.sizeModifier("gigantic"), 10);
 assert.deepEqual(Object.keys(CONFIG.Actor.dataModels), ["descendant", "npc", "line"]);
-assert.deepEqual(Object.keys(CONFIG.Item.dataModels), ["weapon", "armor", "injury"]);
+assert.deepEqual(Object.keys(CONFIG.Item.dataModels), ["weapon", "ammunition", "armor", "concoction", "trapping", "service", "injury"]);
 assert.equal(sheets.length, 3);
-assert.equal(itemSheets.length, 3);
+assert.equal(itemSheets.length, 4);
 assert.equal(sheets[0].namespace, "witch-iron");
 assert.equal(game.witchIron.api.lineages.list().length, 29);
 assert.equal(game.witchIron.api.projects.list().length, 29);
 assert.equal(typeof game.witchIron.api.campaign.getState, "function");
+assert.equal(game.witchIron.api.inventory.catalog.list().length, 166);
 
 const DescendantSheet = sheets[0].sheet;
 const sheet = new DescendantSheet({ actor });

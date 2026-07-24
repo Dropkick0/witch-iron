@@ -6,6 +6,28 @@ export type SupportedWeaponQualityId =
   | "brutal"
   | "defend"
   | "inaccurate"
+  | "aflame"
+  | "ammo"
+  | "bleed"
+  | "blade-trap"
+  | "cavalry"
+  | "disrupt"
+  | "entangle"
+  | "exhaust"
+  | "fragile"
+  | "gunpowder"
+  | "hazardous"
+  | "multi-barrel"
+  | "pistol"
+  | "reach"
+  | "range"
+  | "reload"
+  | "rend"
+  | "siege"
+  | "single-use"
+  | "size"
+  | "stun"
+  | "versatile"
   | "meteoric-iron"
   | "shield"
   | "superficial";
@@ -26,11 +48,27 @@ export interface WeaponQualityEffects {
   area: number;
   superficial: boolean;
   pistol: boolean;
+  aflame: number;
+  bleed: number;
+  disrupt: number;
+  entangle: number;
+  exhaust: number;
+  multiBarrel: number;
+  reach: number;
+  reload: number;
+  stun: number;
+  singleUse: boolean;
+  fragile: boolean;
+  hazardous: boolean;
+  gunpowder: boolean;
+  versatile: boolean;
+  pendingInstructions: readonly string[];
   battleWearAllowed: boolean;
 }
 
-const RATED = new Set<SupportedWeaponQualityId>(["accurate", "area", "brutal", "defend", "inaccurate", "shield"]);
-const UNRATED = new Set<SupportedWeaponQualityId>(["meteoric-iron", "superficial"]);
+const RATED = new Set<SupportedWeaponQualityId>(["accurate", "aflame", "area", "bleed", "brutal", "defend", "disrupt", "entangle", "exhaust", "inaccurate", "multi-barrel", "reach", "reload", "rend", "shield", "stun"]);
+const UNRATED = new Set<SupportedWeaponQualityId>(["blade-trap", "cavalry", "fragile", "gunpowder", "hazardous", "meteoric-iron", "pistol", "siege", "single-use", "superficial", "versatile"]);
+const VALUED = new Set<SupportedWeaponQualityId>(["ammo", "range", "size"]);
 
 /** Resolve canonical stable IDs only. Rated IDs use `quality:rating`. */
 export function resolveWeaponQualities(traitIds: readonly WeaponTraitId[]): WeaponQualityEffects {
@@ -47,6 +85,8 @@ export function resolveWeaponQualities(traitIds: readonly WeaponTraitId[]): Weap
       qualities.push({ stableId, id: rawId as SupportedWeaponQualityId, rating });
     } else if (UNRATED.has(rawId as SupportedWeaponQualityId) && rawRating === undefined) {
       qualities.push({ stableId, id: rawId as SupportedWeaponQualityId, rating: 1 });
+    } else if (VALUED.has(rawId as SupportedWeaponQualityId) && rawRating !== undefined) {
+      qualities.push({ stableId, id: rawId as SupportedWeaponQualityId, rating: 1 });
     }
   }
   const rating = (id: SupportedWeaponQualityId) => qualities.filter((quality) => quality.id === id).reduce((sum, quality) => sum + quality.rating, 0);
@@ -55,15 +95,26 @@ export function resolveWeaponQualities(traitIds: readonly WeaponTraitId[]): Weap
     attackHits: rating("accurate") - rating("inaccurate"),
     defenseHits: rating("defend"),
     damageBonus: rating("brutal"),
-    // Rend is deliberately not accepted yet: permanently damaging layered
-    // Armor needs an authoritative allocation rule before it is safe.
-    rend: 0,
+    rend: rating("rend"),
     shieldArmor: rating("shield"),
     area: rating("area"),
-    superficial: qualities.some((quality) => quality.id === "superficial"),
-    // Pistol is deliberately not accepted until a Weapon action can expose
-    // both its ranged mode and its special melee mode without caller trust.
-    pistol: false,
+    superficial: qualities.some((quality) => quality.id === "superficial" || quality.id === "cavalry"),
+    pistol: qualities.some((quality) => quality.id === "pistol"),
+    aflame: rating("aflame"), bleed: rating("bleed"), disrupt: rating("disrupt"),
+    entangle: rating("entangle"), exhaust: rating("exhaust"),
+    multiBarrel: rating("multi-barrel"), reach: rating("reach"), reload: rating("reload"), stun: rating("stun"),
+    singleUse: qualities.some((quality) => quality.id === "single-use"),
+    fragile: qualities.some((quality) => quality.id === "fragile"),
+    hazardous: qualities.some((quality) => quality.id === "hazardous"),
+    gunpowder: qualities.some((quality) => quality.id === "gunpowder"),
+    versatile: qualities.some((quality) => quality.id === "versatile"),
+    pendingInstructions: Object.freeze([
+      ...(qualities.some((quality) => quality.id === "blade-trap") ? ["Blade-Trap disarm requires GM resolution."] : []),
+      ...(rating("disrupt") > 0 ? [`Disrupt may move the opponent ${rating("disrupt") * 5} feet through validated movement.`] : []),
+      ...(qualities.some((quality) => quality.id === "fragile") ? ["Fragile break triggers require audited GM resolution when not authoritative."] : []),
+      ...(qualities.some((quality) => quality.id === "hazardous") ? ["Hazardous Fumble self-hit must use the authoritative anatomy workflow."] : []),
+      ...(qualities.some((quality) => quality.id === "cavalry") ? ["Mounted Charge is not authoritative; use Improvised Weapon fallback."] : []),
+    ]),
     battleWearAllowed: !qualities.some((quality) => quality.id === "meteoric-iron"),
   });
 }

@@ -15,8 +15,8 @@ test("stable Weapon quality IDs produce exact attack, defense, damage, area, soa
   assert.equal(effects.battleWearAllowed, false);
 });
 
-test("quality resolution never parses prose and surfaces unsupported mechanics", () => {
+test("quality resolution never parses prose, supports the 1.2 registry, and surfaces unknown mechanics", () => {
   assert.deepEqual(resolveWeaponQualities(["Accurate 2", "brutal", "accurate:0"]).qualities, []);
-  assert.deepEqual(unsupportedWeaponQualityIds(["accurate:1", "rend:2", "pistol", "reload:1"]), ["rend:2", "pistol", "reload:1"]);
+  assert.deepEqual(unsupportedWeaponQualityIds(["accurate:1", "rend:2", "pistol", "reload:1", "teleport:1"]), ["teleport:1"]);
   assert.throws(() => resolveWeaponQualities(["brutal:1", "brutal:1"]), /Duplicate/);
 });

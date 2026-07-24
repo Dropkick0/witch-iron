@@ -6,8 +6,8 @@ import { assembleCheck, canonicalCalledShotOptions, previewCheck } from "../src/
 function actor() {
   const item: any = { id: "blade", uuid: "Actor.test.Item.blade", name: "Iron Blade", type: "weapon", system: { equipped: true, wear: 0, baseDamage: 5, attackMode: "melee", checkStatId: "muscle", configurationStatus: "configured", mechanicsSource: "explicit", traitIds: [] } };
   const items: any = { get: (id: string) => id === item.id ? item : undefined, *[Symbol.iterator]() { yield item; } };
-  return { documentName: "Actor", uuid: "Actor.test", name: "Test", items, flags: { witchIron: { braceReady: true } },
-    system: { abilities: { muscle: { value: 60 } }, conditions: [{ id: "pain", rating: 2 }, { id: "blind", rating: 1 }, { id: "deaf", rating: 3 }] } } as any;
+  return { documentName: "Actor", uuid: "Actor.test", type: "descendant", name: "Test", items, flags: { witchIron: { braceReady: true } },
+    system: { abilities: { muscle: { value: 60, bonus: 6 }, robustness: { value: 60, bonus: 6 } }, conditions: [{ id: "pain", rating: 2 }, { id: "blind", rating: 1 }, { id: "deaf", rating: 3 }] } } as any;
 }
 const context = (): CheckContext => ({ actorUuid: "Actor.test", statId: "muscle", purpose: "combat-initiation", tags: ["physical", "visual", "melee"], weaponItemId: "blade", attackMode: "melee" });
 
@@ -89,6 +89,17 @@ test("stacked penalties clamp the authoritative target at zero", () => {
   assert.equal(preview.finalTarget, 0);
   const setup = assembleCheck(value, context(), { sourceRevision: preview.sourceRevision, selectedModifierIds: preview.defaultModifierIds, selectedManeuverId: "standard" }, { isGM: false });
   assert.equal(setup.finalTarget, 0);
+});
+
+test("over-capacity is a mandatory −40 Check modifier", () => {
+  const value = actor();
+  value.system.abilities.muscle.bonus = 0;
+  value.system.abilities.robustness = { value: 10, bonus: 0 };
+  value.system.inventory = { schemaVersion: 1, revision: 0, silver: 201, legacyManualEncumbrance: 0, migrationWarnings: [], receipts: [], events: [] };
+  const preview = previewCheck(value, context());
+  const overCapacity = preview.options.find((option) => option.id === "inventory:over-capacity");
+  assert.deepEqual({ targetDelta: overCapacity?.targetDelta, selection: overCapacity?.selection }, { targetDelta: -40, selection: "required" });
+  assert.ok(preview.defaultModifierIds.includes("inventory:over-capacity"));
 });
 
 test("transport-only UUID normalization does not stale a Check setup", () => {

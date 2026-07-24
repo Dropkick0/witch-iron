@@ -106,7 +106,11 @@ test("system initializes against the Foundry V14 surface and sheet actions use t
       getSpeaker: () => ({ actor: actor.uuid }),
       async create(data: Record<string, unknown>) { chats.push(data); },
     },
-    ui: { notifications: { error(message: string) { errors.push(message); } } },
+    ui: { notifications: {
+      error(message: string) { errors.push(message); },
+      info() {},
+      warn() {},
+    } },
     Item: { async create() { throw new Error("not used"); } },
   });
 
@@ -114,7 +118,7 @@ test("system initializes against the Foundry V14 surface and sheet actions use t
   await hooks.get("init")?.();
 
   assert.ok((globalThis as any).game.witchIron.api);
-  assert.equal((globalThis as any).game.witchIron.api.version, "1.1.0");
+  assert.equal((globalThis as any).game.witchIron.api.version, "1.2.0");
   assert.equal(settings.get("witch-iron.combatInstinctAutoCommit")?.default, false);
   assert.equal(typeof (globalThis as any).game.witchIron.api.combat.workflowForMessage, "function");
   assert.equal(typeof (globalThis as any).game.witchIron.api.combat.coverViewForWorkflow, "function");
@@ -139,17 +143,15 @@ test("system initializes against the Foundry V14 surface and sheet actions use t
   assert.equal(typeof (globalThis as any).game.witchIron.api.lines.getDashboard, "function");
   assert.equal((globalThis as any).game.witchIron.api.lineages.list().length, 29);
   assert.equal((globalThis as any).game.witchIron.api.projects.list().length, 29);
-  assert.deepEqual(Object.keys((globalThis as any).CONFIG.Item.dataModels), ["weapon", "armor", "injury"]);
+  assert.deepEqual(Object.keys((globalThis as any).CONFIG.Item.dataModels), ["weapon", "ammunition", "armor", "concoction", "trapping", "service", "injury"]);
   assert.deepEqual(sheets.map((entry) => entry.options.types), [["descendant"], ["npc"], ["line"]]);
-  assert.deepEqual(itemSheets.map((entry) => entry.options.types), [["weapon"], ["armor"], ["injury"]]);
+  assert.deepEqual(itemSheets.map((entry) => entry.options.types), [["weapon"], ["armor"], ["injury"], ["ammunition", "concoction", "trapping", "service"]]);
   const LineModel = (globalThis as any).CONFIG.Actor.dataModels.line;
   assert.deepEqual(Object.keys(LineModel.defineSchema()), ["state"]);
   assert.throws(() => LineModel.validateJoint({ state: { lineId: "line", schemaVersion: 1, revision: 0, heirs: 6, legacy: 0, members: [], projects: {} } }), /Heirs/);
   const WeaponModel = (globalThis as any).CONFIG.Item.dataModels.weapon;
   const ArmorModel = (globalThis as any).CONFIG.Item.dataModels.armor;
-  assert.deepEqual(Object.keys(WeaponModel.defineSchema()), [
-    "schemaVersion", "baseDamage", "wear", "equipped", "range", "attackMode", "checkStatId", "catalogId", "configurationStatus", "mechanicsSource", "traitIds", "encumbrance", "description", "commandReceipts",
-  ]);
+  assert.ok(["catalogId", "catalogVersion", "mechanicalValueMode", "quantity", "inventoryLocation", "instantAccess", "revision", "weaponUse", "baseDamage", "wear"].every((key) => key in WeaponModel.defineSchema()));
   assert.throws(() => WeaponModel.validateJoint({ baseDamage: 3, wear: 4 }), /cannot exceed/);
   assert.throws(() => ArmorModel.validateJoint({
     armorValue: 2,
@@ -191,6 +193,21 @@ test("system initializes against the Foundry V14 surface and sheet actions use t
   const context = await sheet._prepareContext({});
   assert.deepEqual(context.equipment.weapons, []);
   assert.deepEqual(context.equipment.armor, []);
+
+  const originalUser = (globalThis as any).game.user;
+  (globalThis as any).game.user = { id: "observer", isGM: false, active: true, targets: new Set() };
+  const observerNpc = {
+    ...actor,
+    uuid: "Actor.observer-npc",
+    type: "npc",
+    isOwner: false,
+    testUserPermission: () => false,
+    system: { ...actor.system, stats: { score: 40 }, combatInstincts: {}, mob: {} },
+  };
+  const NpcSheet = sheets[1]?.sheet;
+  const observerContext = await new NpcSheet({ actor: observerNpc })._prepareContext({});
+  assert.deepEqual(observerContext.equipment.inventory.legalActions, []);
+  (globalThis as any).game.user = originalUser;
 
   for (const entry of itemSheets) {
     assert.ok(entry.sheet.prototype instanceof MockItemSheetV2);

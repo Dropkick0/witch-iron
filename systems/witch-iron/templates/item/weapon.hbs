@@ -18,6 +18,7 @@
   <label>Range <input name="system.range" type="number" min="0" step="1" value="{{system.range}}" {{#unless editable}}disabled{{/unless}}></label>
   <label>Attack Type <select name="system.attackMode" {{#unless editable}}disabled{{/unless}}>{{#each attackModes}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}</select></label>
   <label>Attack Check <select name="system.checkStatId" {{#unless editable}}disabled{{/unless}}>{{#each checkStats}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}</select></label>
+  <label>Damage Bonus <select name="system.damageBonusStatId" {{#unless editable}}disabled{{/unless}}>{{#each damageBonusStats}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}</select></label>
   <label>Mechanics Status <select name="system.configurationStatus" {{#unless editable}}disabled{{/unless}}>{{#each configurationStatuses}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}</select></label>
   <label>Catalog ID <input name="system.catalogId" type="text" value="{{system.catalogId}}" placeholder="witch-iron.weapon..." {{#unless editable}}disabled{{/unless}}></label>
   <input name="system.mechanicsSource" type="hidden" value="{{system.mechanicsSource}}">

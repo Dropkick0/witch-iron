@@ -8,7 +8,7 @@ import {
   type ResolvedInjuryEffect,
   type MobStateV1,
 } from "@witch-iron/contracts";
-import { CANONICAL_INJURY_REGISTRY, HUMANOID_ANATOMY_PROFILE, injurySeverity, resolveAnatomySelector } from "@witch-iron/rules";
+import { CANONICAL_INJURY_REGISTRY, CANONICAL_TRAPPINGS_CATALOG, HUMANOID_ANATOMY_PROFILE, defaultWeaponUseState, injurySeverity, resolveAnatomySelector } from "@witch-iron/rules";
 import { deterministicActiveGm } from "./socket.ts";
 import { emptyActorEffectState, hasCompleteAnatomyProjection, manualConditionContribution, persistReconciledEffectState, reconcileActorEffectState } from "./effect-state.ts";
 import { catalogWeaponMechanics } from "./weapon-catalog.ts";
@@ -16,6 +16,7 @@ import { defaultCombatInstinctProfile, normalizeCombatInstinctProfile } from "./
 import { defaultMobState, normalizeMobState } from "./mob-state.ts";
 import { CAMPAIGN_SETTING, emptyCampaignState } from "./campaign-state.ts";
 import { ensureGmHubStore, foundryGmHubStoreEnvironment } from "./gm-hub-store.ts";
+import { defaultInventoryState, normalizeInventoryState } from "./inventory-state.ts";
 
 const SETTING = "worldSchemaVersion";
 
@@ -103,6 +104,7 @@ export async function migrateActorFrom060(actor: FoundryActorDocument): Promise<
       item.system.commandReceipts = commandReceipts;
     }
   }
+  await migrateInventoryFoundation(actor);
   const existing = actor.system.effects;
   const priorEffectSchema = Number((existing as { schemaVersion?: number } | undefined)?.schemaVersion ?? 0);
   const hasMigratableState = priorEffectSchema === 1 || priorEffectSchema === ACTOR_EFFECT_SCHEMA_VERSION;
@@ -150,6 +152,77 @@ export async function migrateActorFrom060(actor: FoundryActorDocument): Promise<
   await persistReconciledEffectState(actor, reconciled);
 }
 
+export async function migrateInventoryFoundation(actor: FoundryActorDocument): Promise<void> {
+  const prior = actor.system.inventory;
+  const state = normalizeInventoryState(prior);
+  const warnings = new Set(state.migrationWarnings);
+  if (!prior || Number((prior as { schemaVersion?: number }).schemaVersion) !== 1) {
+    const legacyManual = Number((actor.system.encumbrance as { carried?: number } | undefined)?.carried ?? 0);
+    state.legacyManualEncumbrance = Number.isFinite(legacyManual) && legacyManual >= 0 ? legacyManual : 0;
+  }
+  for (const item of actor.items) {
+    if (!["weapon", "ammunition", "armor", "concoction", "trapping"].includes(item.type)) continue;
+    if (Number(item.system.schemaVersion ?? 0) >= EQUIPMENT_SCHEMA_VERSION && item.system.catalogVersion === "1.2.0") continue;
+    const candidates = CANONICAL_TRAPPINGS_CATALOG.filter((entry) => entry.type === item.type && normalizeName(entry.name) === normalizeName(item.name));
+    const exact = candidates.length === 1 && highConfidenceMechanicalMatch(item, candidates[0]!);
+    const entry = exact ? candidates[0] : undefined;
+    if (!entry) warnings.add(`${item.uuid}: migration could not establish one exact canonical match.`);
+    const patch: Record<string, unknown> = {
+      schemaVersion: EQUIPMENT_SCHEMA_VERSION,
+      catalogId: entry?.id ?? String(item.system.catalogId ?? ""),
+      catalogVersion: entry ? "1.2.0" : String(item.system.catalogVersion ?? ""),
+      configurationStatus: entry ? "configured" : "needsConfiguration",
+      mechanicalValueMode: entry ? "canonicalListed" : item.system.configurationStatus === "configured" ? "legacyPreQuality" : "needsConfiguration",
+      quantity: positiveInteger(item.system.quantity, 1),
+      purchaseUnit: entry?.purchaseUnit ?? item.system.purchaseUnit ?? "item",
+      purchaseQuantity: entry?.purchaseQuantity ?? positiveInteger(item.system.purchaseQuantity, 1),
+      listedCostSilver: entry?.priceSilver ?? nonNegativeInteger(item.system.listedCostSilver, 0),
+      encumbrancePerPurchaseUnit: entry?.encumbrance ?? Number(item.system.encumbrance ?? item.system.encumbrancePerPurchaseUnit ?? 0),
+      inventoryLocation: item.system.inventoryLocation === "stored" ? "stored" : "carried",
+      equipped: item.system.equipped === true,
+      instantAccess: item.system.instantAccess === true,
+      provenance: entry ? "canonical" : "legacy",
+      revision: nonNegativeInteger(item.system.revision, 0),
+      commandReceipts: Array.isArray(item.system.commandReceipts) ? structuredClone(item.system.commandReceipts) : [],
+    };
+    if (item.type === "weapon") {
+      const damage = parseCatalogDamage(entry?.listedDamage);
+      Object.assign(patch, {
+        damageBonusStatId: entry ? damage.bonus === "QB" ? "quickness" : damage.bonus === "MB" ? "muscle" : "none" : item.system.damageBonusStatId ?? "muscle",
+        weaponUse: entry ? defaultWeaponUseState(entry.qualities, catalogAmmunitionId(entry.ammunitionType)) : item.system.weaponUse ?? defaultWeaponUseState([]),
+      });
+    }
+    await item.update(systemUpdate(patch));
+    Object.assign(item.system, structuredClone(patch));
+  }
+  state.migrationWarnings = [...warnings].sort();
+  if (!prior) Object.assign(state, defaultInventoryState(), { legacyManualEncumbrance: state.legacyManualEncumbrance, migrationWarnings: state.migrationWarnings });
+  if (JSON.stringify(prior ?? null) !== JSON.stringify(state)) {
+    await actor.update({ "system.inventory": structuredClone(state) });
+    actor.system.inventory = structuredClone(state);
+  }
+}
+
+function highConfidenceMechanicalMatch(item: FoundryItemDocument, entry: (typeof CANONICAL_TRAPPINGS_CATALOG)[number]): boolean {
+  if (entry.type === "weapon") {
+    const listed = /\+(\d+)$/.exec(entry.listedDamage ?? "");
+    return Boolean(listed && Number(item.system.baseDamage) === Number(listed[1]));
+  }
+  if (entry.type === "armor") return Number(item.system.armorValue) === entry.listedArmorValue;
+  return true;
+}
+function normalizeName(value: string | undefined): string { return String(value ?? "").normalize("NFKD").replace(/[^\p{Letter}\p{Number}]+/gu, " ").trim().toLocaleLowerCase(); }
+function positiveInteger(value: unknown, fallback: number): number { const result = Number(value); return Number.isSafeInteger(result) && result > 0 ? result : fallback; }
+function parseCatalogDamage(value?: string): { bonus: "MB" | "QB" | "fixed"; value: number } {
+  const match = /^(MB|QB)\+(\d+)$/.exec(value ?? "");
+  if (match) return { bonus: match[1] as "MB" | "QB", value: Number(match[2]) };
+  const fixed = /^\+?(\d+)$/.exec(value ?? "");
+  return { bonus: "fixed", value: fixed ? Number(fixed[1]) : 0 };
+}
+function catalogAmmunitionId(value?: string): string | undefined {
+  return value ? ({ arrow: "ammunition.arrows-20", bolt: "ammunition.bolts-20", shot: "ammunition.shot-powder-20", bullet: "ammunition.sling-bullets-20" } as Record<string, string>)[value.toLowerCase()] : undefined;
+}
+
 export function migrateLegacyMobState(system: Record<string, unknown>, actorUuid: string): MobStateV1 {
   const migrated = defaultMobState(actorUuid);
   const explicitMob = system.mobEnabled === true || system.isMob === true;
@@ -185,6 +258,7 @@ export function migrateLegacyWeaponData(source: Record<string, unknown>, npc: bo
     schemaVersion: EQUIPMENT_SCHEMA_VERSION, catalogId, configurationStatus: "configured", mechanicsSource: "catalog",
     commandReceipts: Array.isArray(source.commandReceipts) ? structuredClone(source.commandReceipts) : [],
     attackMode: catalog.attackMode, checkStatId: npc ? "score" : catalog.checkStatId,
+    damageBonusStatId: "muscle",
     traitIds: [...catalog.traitIds],
   };
 
@@ -207,6 +281,7 @@ export function migrateLegacyWeaponData(source: Record<string, unknown>, npc: bo
     // them from entering a combat command until a user confirms the mechanics.
     attackMode: explicitMode ?? "melee",
     checkStatId: npc ? "score" : explicitCheck ?? "muscle",
+    damageBonusStatId: source.damageBonusStatId === "quickness" || source.damageBonusStatId === "none" ? source.damageBonusStatId : "muscle",
     traitIds: traits.filter((value) => !value.startsWith("mode:") && !value.startsWith("check:")),
   };
 }

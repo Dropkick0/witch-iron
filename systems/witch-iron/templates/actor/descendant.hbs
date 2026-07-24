@@ -15,7 +15,7 @@
 <section class="wi-panel wi-secondary-stats">
   <h2>Derived &amp; Adventuring</h2>
   <label>Luck <input name="system.luck.value" type="number" min="0" value="{{system.luck.value}}" {{#unless editable}}disabled{{/unless}}> / {{system.luck.max}}</label>
-  <label>Speed <input name="system.speed" type="number" min="0" value="{{system.speed}}" {{#unless editable}}disabled{{/unless}}></label>
+  <label>Speed <input name="system.speed" type="number" min="0" value="{{displaySpeed}}" {{#if speedOverriddenByEncumbrance}}disabled title="Over Capacity fixes Speed at 5"{{else}}{{#unless editable}}disabled{{/unless}}{{/if}}></label>
   <label>Attacks <input name="system.attacks" type="number" min="0" value="{{system.attacks}}" {{#unless editable}}disabled{{/unless}}></label>
   <label>Magick <input name="system.magick" type="number" value="{{system.magick}}" {{#unless editable}}disabled{{/unless}}></label>
   <label>Faith <input name="system.faith" type="number" min="0" value="{{system.faith}}" {{#unless editable}}disabled{{/unless}}></label>

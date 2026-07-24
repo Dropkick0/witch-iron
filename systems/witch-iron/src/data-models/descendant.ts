@@ -17,6 +17,7 @@ export class DescendantDataModel extends foundry.abstract.TypeDataModel {
   declare conditions: RatedCondition[];
   declare encumbrance: { carried: number; capacity: number; conditions: number; total: number };
   declare effects: ActorEffectState;
+  declare inventory: import("@witch-iron/contracts").InventoryStateV1;
 
   static defineSchema(): Record<string, unknown> {
     return {
@@ -41,6 +42,7 @@ export class DescendantDataModel extends foundry.abstract.TypeDataModel {
       lifespan: new NumberField({ required: true, nullable: false, integer: true, min: 0, initial: 40 }),
       conditions: new ArrayField(ratedConditionField(), { initial: [] }),
       effects: new ObjectField({ required: true, nullable: false, initial: emptyEffectState() }),
+      inventory: new ObjectField({ required: true, nullable: false, initial: emptyInventoryState() }),
       encumbrance: new SchemaField({
         carried: new NumberField({ required: true, nullable: false, min: 0, initial: 0 }),
         capacity: new NumberField({ required: true, nullable: false, min: 0, initial: 0 }),
@@ -54,12 +56,15 @@ export class DescendantDataModel extends foundry.abstract.TypeDataModel {
     super.prepareDerivedData();
     for (const id of ABILITY_IDS) this.abilities[id].bonus = Math.floor(this.abilities[id].value / 10);
 
-    const multiplier = Number(game.settings.get("witch-iron", "encumbranceMultiplier")) || 3;
     this.encumbrance.capacity =
-      (this.abilities.muscle.bonus + this.abilities.robustness.bonus) * multiplier;
+      (this.abilities.muscle.bonus + this.abilities.robustness.bonus) * 3;
     this.encumbrance.conditions = conditionEncumbrance(this.conditions);
     this.encumbrance.total = this.encumbrance.carried + this.encumbrance.conditions;
   }
+}
+
+function emptyInventoryState(): import("@witch-iron/contracts").InventoryStateV1 {
+  return { schemaVersion: 1, revision: 0, silver: 0, legacyManualEncumbrance: 0, receipts: [], events: [], migrationWarnings: [] };
 }
 
 function emptyEffectState(): ActorEffectState {

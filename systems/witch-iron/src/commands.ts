@@ -51,6 +51,7 @@ import { executeMobCommand } from "./mob-commands.ts";
 import { CAMPAIGN_SETTING, executeCampaignCommand, normalizeCampaignState } from "./campaign-state.ts";
 import { executeLineCommand } from "./line-commands.ts";
 import { deterministicActiveGm } from "./socket.ts";
+import { executeInventoryCommand } from "./inventory-commands.ts";
 
 export interface CommandEnvironment {
   resolveActor(uuid: string): Promise<FoundryActorDocument | null>;
@@ -139,6 +140,12 @@ export function createCommandExecutor(
           createId: environment.createId,
           now: environment.now,
           random: environment.random!,
+        });
+      }
+      if (command.type.startsWith("inventory.")) {
+        return executeInventoryCommand(command as import("@witch-iron/contracts").InventoryCommand, {
+          user: environment.user!, resolveActor: environment.resolveActor,
+          createId: environment.createId, now: environment.now, emit: environment.emit,
         });
       }
       switch (command.type) {
@@ -293,6 +300,7 @@ export function createCommandExecutor(
             changes = { "system.wear": durability.wear };
             data = { actorUuid: actor.uuid, itemId: item.id, itemUuid: item.uuid, itemType: item.type, ...durability };
           } else {
+            assertArmorWearAllowed(item);
             const location = requireLocation(command.location, "Armor Wear");
             const durability = applyArmorWear(item.system as ArmorData, location, command.amount);
             changes = { [`system.wearByLocation.${location}`]: durability.wearByLocation[location] };
@@ -324,6 +332,7 @@ export function createCommandExecutor(
             changes = { "system.wear": durability.wear };
             data = { actorUuid: actor.uuid, itemId: item.id, itemUuid: item.uuid, itemType: item.type, reason: command.reason, ...durability };
           } else {
+            assertArmorWearAllowed(item);
             const location = requireLocation(command.location, "Armor Wear");
             const durability = setArmorWear(item.system as ArmorData, location, command.resultingWear);
             changes = { [`system.wearByLocation.${location}`]: durability.wearByLocation[location] };
@@ -513,8 +522,14 @@ function getEmbeddedItem(
 }
 
 function assertSupportedWearQualities(item: FoundryItemDocument): void {
+  if ((item.system.traitIds ?? []).includes("meteoric-iron")) throw new Error(`${item.name} is Meteoric Iron and cannot gain Wear.`);
   const unsupported = unsupportedWeaponQualityIds((item.system as WeaponData).traitIds ?? []);
   if (unsupported.length) throw new Error(`Unsupported Weapon qualities: ${unsupported.join(", ")}.`);
+}
+
+function assertArmorWearAllowed(item: FoundryItemDocument): void {
+  if ((item.system.traitIds ?? []).includes("meteoric-iron")) throw new Error(`${item.name} is Meteoric Iron and cannot gain Wear.`);
+  if ((item.system.traitIds ?? []).some((id: string) => id === "scaled" || id.startsWith("scaled:"))) throw new Error(`${item.name} is Scaled and cannot use Battle Wear.`);
 }
 
 export function equipmentSourceRevision(item: FoundryItemDocument): string {

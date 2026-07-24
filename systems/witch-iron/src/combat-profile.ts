@@ -19,6 +19,7 @@ import {
   selectEquippedWeapon,
   weaponDurability,
 } from "@witch-iron/rules";
+import { normalizeInventoryItemData } from "./inventory-state.ts";
 
 export function buildActorCombatProfile(
   actor: FoundryActorDocument,
@@ -40,8 +41,9 @@ export function buildActorCombatProfile(
   const aggregated = aggregateEquippedArmor(armor);
   const actorType = actor.type ?? (actor.system.abilities ? "descendant" : "npc");
   const descendant = actorType === "descendant";
+  const damageBonusStatId = selection.selected?.damageBonusStatId ?? "muscle";
   const baseDamage = descendant
-    ? nonNegativeNumber(actor.system.abilities?.muscle?.bonus ?? 0)
+    ? damageBonusStatId === "none" ? 0 : nonNegativeNumber(actor.system.abilities?.[damageBonusStatId]?.bonus ?? 0)
     : nonNegativeNumber(actor.system.stats?.damage ?? 0);
   const baseSoak = descendant
     ? nonNegativeNumber(actor.system.abilities?.robustness?.bonus ?? 0)
@@ -83,11 +85,14 @@ export function buildActorCombatProfile(
 
 function weaponProfile(item: FoundryItemDocument): WeaponProfile {
   const system = item.system as WeaponData;
+  const inventory = normalizeInventoryItemData(item);
   const durability = weaponDurability(system);
   return {
     itemId: item.id,
     itemUuid: item.uuid,
     name: item.name,
+    ...inventory,
+    weaponUse: inventory.weaponUse ?? { loadedShots: 0, shotCapacity: 0, reloadAttacksRequired: 0, reloadAttacksSpent: 0, readyAttacksRequired: 0, readyAttacksSpent: 0 },
     schemaVersion: EQUIPMENT_SCHEMA_VERSION,
     baseDamage: system.baseDamage,
     wear: durability.wear,
@@ -98,6 +103,7 @@ function weaponProfile(item: FoundryItemDocument): WeaponProfile {
     range: system.range,
     attackMode: system.attackMode ?? "melee",
     checkStatId: system.checkStatId ?? "muscle",
+    damageBonusStatId: system.damageBonusStatId ?? "muscle",
     catalogId: system.catalogId ?? "",
     configurationStatus: system.configurationStatus ?? "needsConfiguration",
     mechanicsSource: system.mechanicsSource ?? "provisional",
@@ -110,11 +116,13 @@ function weaponProfile(item: FoundryItemDocument): WeaponProfile {
 
 function armorProfile(item: FoundryItemDocument): ArmorProfile {
   const system = item.system as ArmorData;
+  const inventory = normalizeInventoryItemData(item);
   const durability = armorDurability(system);
   return {
     itemId: item.id,
     itemUuid: item.uuid,
     name: item.name,
+    ...inventory,
     schemaVersion: EQUIPMENT_SCHEMA_VERSION,
     armorValue: system.armorValue,
     coveredLocations: [...system.coveredLocations],

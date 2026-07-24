@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { collectMigratableActors, migrateActorFrom060, migrateCampaignFoundation, migrateLegacyInjuryData, migrateLegacyMobState, migrateLegacyWeaponData } from "../src/migrations.ts";
+import { collectMigratableActors, migrateActorFrom060, migrateCampaignFoundation, migrateInventoryFoundation, migrateLegacyInjuryData, migrateLegacyMobState, migrateLegacyWeaponData } from "../src/migrations.ts";
 import { emptyActorEffectState, manualConditionContribution } from "../src/effect-state.ts";
 import { defaultCombatInstinctProfile, normalizeCombatInstinctProfile } from "../src/combat-instincts.ts";
 
@@ -36,6 +36,42 @@ test("Weapon migration uses exact catalog IDs and explicit stable mechanics with
   const npc = migrateLegacyWeaponData({ schemaVersion: 1, traitIds: ["mode:melee"] }, true);
   assert.equal(npc.checkStatId, "score");
   assert.equal(npc.configurationStatus, "configured");
+});
+
+test("1.2 inventory migration matches only high-confidence catalog mechanics and is idempotent", async () => {
+  const makeItem = (id: string, name: string, baseDamage: number): any => {
+    const value: any = {
+      documentName: "Item", id, uuid: `Actor.inventory-migration.Item.${id}`, type: "weapon", name,
+      system: { schemaVersion: 4, baseDamage, wear: 1, equipped: false, commandReceipts: [{ commandId: "old" }] },
+      async update(changes: Record<string, unknown>) {
+        for (const [key, nested] of Object.entries(changes)) if (key.startsWith("system.")) value.system[key.slice(7)] = structuredClone(nested);
+      },
+    };
+    return value;
+  };
+  const exact = makeItem("dirk", "Dirk", 3);
+  const ambiguous = makeItem("wrong-dirk", "Dirk", 99);
+  const actor: any = {
+    documentName: "Actor", uuid: "Actor.inventory-migration", type: "descendant",
+    system: { encumbrance: { carried: 7 } },
+    items: { *[Symbol.iterator]() { yield exact; yield ambiguous; } },
+    async update(changes: Record<string, unknown>) {
+      if (changes["system.inventory"]) actor.system.inventory = structuredClone(changes["system.inventory"]);
+    },
+  };
+  await migrateInventoryFoundation(actor);
+  assert.equal(exact.system.catalogId, "weapon.dirk");
+  assert.equal(exact.system.configurationStatus, "configured");
+  assert.equal(exact.system.damageBonusStatId, "muscle");
+  assert.equal(exact.system.wear, 1);
+  assert.deepEqual(exact.system.commandReceipts, [{ commandId: "old" }]);
+  assert.equal(ambiguous.system.catalogId, "");
+  assert.equal(ambiguous.system.configurationStatus, "needsConfiguration");
+  assert.equal(actor.system.inventory.legacyManualEncumbrance, 7);
+  assert.equal(actor.system.inventory.migrationWarnings.length, 1);
+  const snapshot = structuredClone({ inventory: actor.system.inventory, exact: exact.system, ambiguous: ambiguous.system });
+  await migrateInventoryFoundation(actor);
+  assert.deepEqual({ inventory: actor.system.inventory, exact: exact.system, ambiguous: ambiguous.system }, snapshot);
 });
 
 test("known 0.6 Injuries migrate by exact IDs without reading display prose", () => {
@@ -86,7 +122,7 @@ test("Actor migration preserves existing Conditions as legacy sources, not Injur
   assert.equal(injury.system.resolvedEffects.find((value: any) => value.definition.type === "ratedCondition").lifecycle, "inactive");
   assert.deepEqual({ schemaVersion: weapon.system.schemaVersion, attackMode: weapon.system.attackMode, checkStatId: weapon.system.checkStatId,
     configurationStatus: weapon.system.configurationStatus, mechanicsSource: weapon.system.mechanicsSource },
-  { schemaVersion: 4, attackMode: "melee", checkStatId: "muscle", configurationStatus: "needsConfiguration", mechanicsSource: "provisional" });
+  { schemaVersion: 5, attackMode: "melee", checkStatId: "muscle", configurationStatus: "needsConfiguration", mechanicsSource: "provisional" });
   assert.deepEqual(weapon.system.commandReceipts, []);
   const firstState = structuredClone(actor.system.effects);
   await migrateActorFrom060(actor);

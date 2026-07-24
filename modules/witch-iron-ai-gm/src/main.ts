@@ -22,6 +22,7 @@ function connect(api: WitchIronSystemApi): void {
     version: api.version, checks: api.checks, quarrels: api.quarrels, combat: api.combat,
     combatInstincts: api.combatInstincts, anatomy: api.anatomy, mobs: api.mobs,
     campaign: api.campaign, lines: api.lines, lineages: api.lineages, projects: api.projects,
+    inventory: api.inventory,
     gmHub: Object.freeze({
       getAvailability: api.gmHub.getAvailability,
       getProcedureRegistry: api.gmHub.getProcedureRegistry,
@@ -85,6 +86,9 @@ function connect(api: WitchIronSystemApi): void {
       },
       async elderEntitlement(lineUuid: string, userId?: string) {
         return readOnlyCopy(await api.lines.getElderEntitlement(lineUuid, userId));
+      },
+      async inventory(actorUuid: string, userId?: string) {
+        return readOnlyCopy(await api.inventory.get(actorUuid, userId));
       },
       async gmHubAvailability() {
         return readOnlyCopy(await api.gmHub.getAvailability());

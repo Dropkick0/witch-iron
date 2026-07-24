@@ -59,6 +59,7 @@ export class WeaponSheet extends WitchIronItemSheet {
       traitIdsText: system.traitIds.join(", "),
       attackModes: ["melee", "ranged"].map((id) => ({ id, label: label(id), selected: (system.attackMode ?? "melee") === id })),
       checkStats: [...ABILITY_IDS, "score"].map((id) => ({ id, label: label(id), selected: (system.checkStatId ?? "muscle") === id })),
+      damageBonusStats: ["muscle", "quickness", "none"].map((id) => ({ id, label: id === "none" ? "None (fixed)" : label(id), selected: (system.damageBonusStatId ?? "muscle") === id })),
       configurationStatuses: [
         { id: "needsConfiguration", label: "Needs Configuration" },
         { id: "configured", label: "Configured" },
@@ -133,6 +134,10 @@ export class InjurySheet extends WitchIronItemSheet {
   }
 }
 
+export class TrappingSheet extends WitchIronItemSheet {
+  static PARTS = { main: { template: "systems/witch-iron/templates/item/trapping.hbs" } };
+}
+
 export function registerItemSheets(): void {
   foundry.documents.collections.Items.registerSheet("witch-iron", WeaponSheet, {
     types: ["weapon"],
@@ -148,5 +153,10 @@ export function registerItemSheets(): void {
     types: ["injury"],
     makeDefault: true,
     label: "Witch Iron Injury",
+  });
+  foundry.documents.collections.Items.registerSheet("witch-iron", TrappingSheet, {
+    types: ["ammunition", "concoction", "trapping", "service"],
+    makeDefault: true,
+    label: "Witch Iron Trapping",
   });
 }

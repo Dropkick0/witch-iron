@@ -1136,13 +1136,13 @@ function requireActiveGm(environment: GmHubServiceEnvironment) {
 }
 function hubEvent(environment: GmHubServiceEnvironment, hubRevision: number, commandId: string, type: GmHubEventV1["type"], payload: Record<string, unknown>, ids: { batchId?: string; previewId?: string; targetId?: string } = {}): GmHubEventV1 {
   return freeze({
-    eventId: environment.createId(), contractVersion: "1.1.0", type, timestamp: environment.now(),
+    eventId: environment.createId(), contractVersion: "1.2.0", type, timestamp: environment.now(),
     actingUserId: environment.executingUserId(), hubRevision, commandId, ...ids,
     payload: freeze({ ...structuredClone(payload), requestedByUserId: environment.user().id }),
   });
 }
 function toEvent(event: GmHubEventV1, revision: number): WitchIronEvent {
-  return { id: event.eventId, type: event.type, timestamp: event.timestamp, contractVersion: "1.1.0", revision, actingUserId: event.actingUserId, payload: event.payload };
+  return { id: event.eventId, type: event.type, timestamp: event.timestamp, contractVersion: "1.2.0", revision, actingUserId: event.actingUserId, payload: event.payload };
 }
 function ok<T>(commandType: WitchIronCommand["type"], data: T, event?: WitchIronEvent): CommandResult<T> { return { ok: true, commandType, data: freeze(structuredClone(data)), events: event ? [event] : [] }; }
 function message(error: unknown) { return error instanceof Error ? error.message : String(error); }

@@ -15,6 +15,8 @@ import { createCommandId } from "../ids.ts";
 import { combatInstinctChoices, normalizeCombatInstinctProfile } from "../combat-instincts.ts";
 import { buildMobProjection, normalizeMobState } from "../mob-state.ts";
 import { LINEAGES, elderContactQuality } from "@witch-iron/rules";
+import { openTrappingsCatalog } from "../trappings-catalog-app.ts";
+import { buildActorInventoryProjection } from "../inventory-state.ts";
 
 const ActorSheetBase = foundry.applications.api.HandlebarsApplicationMixin(
   foundry.applications.sheets.ActorSheetV2,
@@ -52,6 +54,15 @@ function api(): WitchIronSystemApi {
 
 async function report(result: Awaited<ReturnType<WitchIronSystemApi["commands"]["execute"]>>): Promise<void> {
   if (!result.ok) ui.notifications.error(result.error ?? "The Witch Iron command failed.");
+}
+
+async function reportInventoryCommand(command: Parameters<WitchIronSystemApi["commands"]["execute"]>[0]): Promise<void> {
+  try {
+    const result = await api().commands.execute(command);
+    if (!result.ok) ui.notifications.warn(result.error ?? "The inventory action was rejected.");
+  } catch (error) {
+    ui.notifications.warn(error instanceof Error ? error.message : String(error));
+  }
 }
 
 async function requestReason(title: string, actionLabel: string, fieldLabel = "Audit reason"): Promise<string | undefined> {
@@ -179,13 +190,33 @@ async function toggleEquipped(
   event.preventDefault();
   const itemId = target.dataset.itemId;
   if (!itemId) return ui.notifications.error("The embedded Item could not be found.");
-  await report(await api().commands.execute({
-    type: "equipment.setEquipped",
+  await reportInventoryCommand({
+    type: "inventory.equip",
+    commandId: createCommandId(),
     actorUuid: this.actor.uuid,
+    expectedRevision: (this.actor.system.inventory as { revision?: number } | undefined)?.revision ?? 0,
     itemId,
     equipped: target.dataset.equipped !== "true",
-  }));
+  });
 }
+
+async function inventoryMove(this: WitchIronActorSheet, event: PointerEvent, target: HTMLElement): Promise<void> {
+  event.preventDefault();
+  const itemId = target.dataset.itemId;
+  if (!itemId) return;
+  await reportInventoryCommand({ type: "inventory.move", commandId: createCommandId(), actorUuid: this.actor.uuid,
+    expectedRevision: (this.actor.system.inventory as { revision?: number } | undefined)?.revision ?? 0, itemId, location: target.dataset.location === "stored" ? "stored" : "carried" });
+}
+
+async function inventoryInstantAccess(this: WitchIronActorSheet, event: PointerEvent, target: HTMLElement): Promise<void> {
+  event.preventDefault();
+  const itemId = target.dataset.itemId;
+  if (!itemId) return;
+  await reportInventoryCommand({ type: "inventory.instantAccess", commandId: createCommandId(), actorUuid: this.actor.uuid,
+    expectedRevision: (this.actor.system.inventory as { revision?: number } | undefined)?.revision ?? 0, itemId, enabled: target.dataset.enabled !== "true" });
+}
+
+function openCatalog(this: WitchIronActorSheet): void { openTrappingsCatalog(this.actor.uuid); }
 
 async function startAttack(
   this: WitchIronActorSheet,
@@ -485,6 +516,9 @@ abstract class WitchIronActorSheet extends ActorSheetBase {
       openItem,
       createItem,
       toggleEquipped,
+      inventoryMove,
+      inventoryInstantAccess,
+      openCatalog,
       startAttack,
       configureMob,
       correctMobBodies,
@@ -508,6 +542,9 @@ abstract class WitchIronActorSheet extends ActorSheetBase {
   async _prepareContext(options: Record<string, unknown>): Promise<Record<string, unknown>> {
     const context = await super._prepareContext(options);
     const profile = buildActorCombatProfile(this.actor);
+    const inventory = this.actor.isOwner || game.user.isGM || this.actor.testUserPermission?.(game.user, "OWNER") === true
+      ? await api().inventory.get(this.actor.uuid)
+      : buildActorInventoryProjection(this.actor, { id: game.user.id, isGM: game.user.isGM });
     return {
       ...context,
       actor: this.actor,
@@ -521,10 +558,14 @@ abstract class WitchIronActorSheet extends ActorSheetBase {
       conditionOptions: RATED_CONDITION_IDS.map((id) => ({ id, label: label(id) })),
       hitLocations: HIT_LOCATIONS.map((id) => ({ id, label: label(id) })),
       equipment: {
+        inventory,
         weapons: profile.weapons.map((item) => ({
           ...item,
           configured: item.configurationStatus === "configured",
           needsConfiguration: item.configurationStatus !== "configured",
+          usableForAttack: (item.weaponUse.shotCapacity === 0 || item.weaponUse.loadedShots > 0)
+            && item.weaponUse.reloadAttacksSpent === 0
+            && item.weaponUse.readyAttacksSpent >= item.weaponUse.readyAttacksRequired,
         })),
         armor: profile.armor.map((item) => ({
           ...item,
@@ -542,6 +583,10 @@ abstract class WitchIronActorSheet extends ActorSheetBase {
         })),
         ambiguousWeaponItemIds: profile.ambiguousWeaponItemIds,
         equippedWeapons: profile.equippedWeapons,
+        ammunition: inventory.groups.carried.filter((item) => item.type === "ammunition"),
+        concoctions: inventory.groups.carried.filter((item) => item.type === "concoction"),
+        trappings: inventory.groups.carried.filter((item) => item.type === "trapping"),
+        stored: inventory.groups.stored,
       },
     };
   }
@@ -567,9 +612,12 @@ export class DescendantSheet extends WitchIronActorSheet {
   };
 
   async _prepareContext(options: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const context = await super._prepareContext(options) as Record<string, any>;
     return {
-      ...await super._prepareContext(options),
+      ...context,
       isDescendant: true,
+      displaySpeed: context.equipment.inventory.effectiveSpeed ?? this.actor.system.speed,
+      speedOverriddenByEncumbrance: context.equipment.inventory.overCapacity,
       abilities: ABILITY_IDS.map((id) => ({
         id,
         label: label(id),

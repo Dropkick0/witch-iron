@@ -6,6 +6,7 @@ import {
   resolveMobDamage,
   resolveQuarrel,
   sizeModifier,
+  CANONICAL_TRAPPINGS_CATALOG,
 } from "@witch-iron/rules";
 import { createCommandExecutor } from "./commands.ts";
 import { buildActorCombatProfile } from "./combat-profile.ts";
@@ -19,6 +20,7 @@ import { CAMPAIGN_SETTING, campaignClock, normalizeCampaignState, publicCampaign
 import { buildLineDashboard, elderEntitlement, legacySpendPreviews, lineLegalActions, normalizeLineState, previewBackfill, publicLineEvents } from "./line-state.ts";
 import { LEGACY_SPENDS, LINEAGES, PROJECTS, getLineage, getProject, projectSilverCost, replacementPreview } from "@witch-iron/rules";
 import { createFoundryGmHubService } from "./gm-hub-foundry.ts";
+import { buildActorInventoryProjection } from "./inventory-state.ts";
 
 export function createSystemApi(): WitchIronSystemApi {
   const executeLocal = createCommandExecutor();
@@ -166,6 +168,24 @@ export function createSystemApi(): WitchIronSystemApi {
     }),
     lineages: Object.freeze({ list: () => freezeDeep(structuredClone(LINEAGES)), get: (id: string) => { const value = getLineage(id); return value ? freezeDeep(structuredClone(value)) : undefined; } }),
     projects: Object.freeze({ list: () => freezeDeep(structuredClone(PROJECTS)), get: (id: string) => { const value = getProject(id); return value ? freezeDeep(structuredClone(value)) : undefined; }, getNextRatingCost: (id: string, rating: number) => { if (!getProject(id)) throw new Error("UNKNOWN_PROJECT"); return projectSilverCost(rating); } }),
+    inventory: Object.freeze({
+      catalog: Object.freeze({
+        list: () => freezeDeep(structuredClone(CANONICAL_TRAPPINGS_CATALOG)),
+        get: (catalogId: string) => {
+          const entry = CANONICAL_TRAPPINGS_CATALOG.find((value) => value.id === catalogId);
+          return entry ? freezeDeep(structuredClone(entry)) : undefined;
+        },
+      }),
+      async get(actorUuid: string, userId?: string) {
+        const document = await fromUuid(actorUuid);
+        if (!document || document.documentName !== "Actor") throw new Error(`Actor not found: ${actorUuid}`);
+        const user = userId ? game.users.get(userId) : game.user;
+        if (!user || (!user.isGM && !document.isOwner && document.testUserPermission?.(user, "OWNER") !== true)) throw new Error("Actor inventory access denied.");
+        return buildActorInventoryProjection(document, { id: user.id, isGM: user.isGM });
+      },
+      async getWallet(actorUuid: string, userId?: string) { return (await this.get(actorUuid, userId)).wallet; },
+      async getLegalActions(actorUuid: string, userId?: string) { return (await this.get(actorUuid, userId)).legalActions; },
+    }),
     gmHub: Object.freeze({
       ...gmHub,
       preview: (command: import("@witch-iron/contracts").GmHubPreviewPrepareCommand) => execute(command) as Promise<import("@witch-iron/contracts").CommandResult<import("@witch-iron/contracts").GmHubPreviewV1>>,

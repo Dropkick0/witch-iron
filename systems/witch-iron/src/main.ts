@@ -14,15 +14,6 @@ import { registerGmHubStoreGuards } from "./gm-hub-store.ts";
 import { registerGmOperationsHub } from "./gm-hub-app.ts";
 
 Hooks.once("init", () => {
-  game.settings.register("witch-iron", "encumbranceMultiplier", {
-    name: "Encumbrance Multiplier",
-    hint: "Temporary compatibility setting while the x2/x3 rules contradiction is resolved.",
-    scope: "world",
-    config: true,
-    type: Number,
-    choices: { 2: "x2", 3: "x3" },
-    default: 3,
-  });
   registerCampaignStateSetting();
   game.settings.register("witch-iron", "combatHudVisible", {
     name: "Show Combat Readiness HUD",

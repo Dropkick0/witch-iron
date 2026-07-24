@@ -10,15 +10,23 @@ import type {
   MobDamageApplyDirectCommand,
   WitchIronGmHubApiV1,
 } from "./gm-hub.ts";
+import type {
+  InventoryCommand,
+  InventoryCommandReceiptV1,
+  InventoryItemDataV1,
+  WeaponUseState,
+  WitchIronInventoryApiV1,
+} from "./inventory.ts";
 
 export * from "./gm-hub.ts";
+export * from "./inventory.ts";
 
-export const WITCH_IRON_API_VERSION = "1.1.0" as const;
-export const EQUIPMENT_SCHEMA_VERSION = 4 as const;
+export const WITCH_IRON_API_VERSION = "1.2.0" as const;
+export const EQUIPMENT_SCHEMA_VERSION = 5 as const;
 export const INJURY_SCHEMA_VERSION = 2 as const;
 export const ACTOR_EFFECT_SCHEMA_VERSION = 2 as const;
 export const ACTOR_ANATOMY_SCHEMA_VERSION = 1 as const;
-export const WORLD_SCHEMA_VERSION = 9 as const;
+export const WORLD_SCHEMA_VERSION = 10 as const;
 export const COMBAT_WORKFLOW_SCHEMA_VERSION = 2 as const;
 export const COMBAT_INSTINCT_SCHEMA_VERSION = 1 as const;
 export const CHECK_SETUP_SCHEMA_VERSION = 2 as const;
@@ -445,7 +453,7 @@ export interface ActorAnatomyProfile {
   legalActions: LegalActionDescriptor[];
 }
 
-export type EquipmentItemType = "weapon" | "armor" | "injury";
+export type EquipmentItemType = "weapon" | "ammunition" | "armor" | "concoction" | "trapping" | "injury";
 export type WeaponTraitId = string;
 export type ArmorTraitId = string;
 export type InjurySpecificLocationId = string;
@@ -457,7 +465,7 @@ export interface EquipmentWear {
   remaining: number;
 }
 
-export interface WeaponData {
+export interface WeaponData extends InventoryItemDataV1 {
   schemaVersion: typeof EQUIPMENT_SCHEMA_VERSION;
   baseDamage: number;
   wear: number;
@@ -465,6 +473,8 @@ export interface WeaponData {
   range: number;
   attackMode: CombatAttackMode;
   checkStatId: ActorCheckStatId;
+  /** Ability bonus used by the listed Damage expression; independent of the attack Check. */
+  damageBonusStatId: "muscle" | "quickness" | "none";
   /** Stable catalog key when this Item was created from authoritative content. */
   catalogId: string;
   /** Ambiguous legacy Weapons cannot enter combat until explicitly reviewed. */
@@ -473,7 +483,8 @@ export interface WeaponData {
   traitIds: WeaponTraitId[];
   encumbrance: number;
   description: string;
-  commandReceipts: EquipmentCommandReceiptV1[];
+  commandReceipts: EquipmentCommandReceiptV1[] & InventoryCommandReceiptV1[];
+  weaponUse: WeaponUseState;
 }
 
 export interface WeaponProfile extends WeaponData {
@@ -485,7 +496,7 @@ export interface WeaponProfile extends WeaponData {
   destroyed: boolean;
 }
 
-export interface ArmorData {
+export interface ArmorData extends InventoryItemDataV1 {
   schemaVersion: typeof EQUIPMENT_SCHEMA_VERSION;
   armorValue: number;
   coveredLocations: HitLocation[];
@@ -494,7 +505,7 @@ export interface ArmorData {
   traitIds: ArmorTraitId[];
   encumbrance: number;
   description: string;
-  commandReceipts: EquipmentCommandReceiptV1[];
+  commandReceipts: EquipmentCommandReceiptV1[] & InventoryCommandReceiptV1[];
 }
 
 export interface ArmorProfile extends ArmorData {
@@ -788,6 +799,8 @@ export interface CombatResolutionRecord {
   injury?: ResolvedInjury;
   injuryItemUuid?: string;
   appliedConditions: RatedCondition[];
+  /** Audited quality interactions awaiting a later validated command or GM decision. */
+  pendingInstructions?: string[];
   weaponRemainingDurability?: number;
   armorRemainingDurability: Array<{ armorItemId: string; armorItemName?: string; remaining: number }>;
 }
@@ -1508,6 +1521,7 @@ export type WitchIronCommand =
   | LineElderRegisterCommand
   | LineElderTransitionCommand
   | LineElderRecordAnnualUseCommand
+  | InventoryCommand
   | GmHubCommand;
 
 export interface WitchIronEvent {
@@ -1597,6 +1611,7 @@ export interface WitchIronSystemApi {
   };
   lineages: { list(): readonly LineageDefinition[]; get(lineageId: string): LineageDefinition | undefined; };
   projects: { list(): readonly ProjectDefinition[]; get(projectId: string): ProjectDefinition | undefined; getNextRatingCost(projectId: string, currentRating: number): number | null; };
+  inventory: WitchIronInventoryApiV1;
   gmHub: WitchIronGmHubApiV1;
   commands: {
     execute(command: WitchIronCommand): Promise<CommandResult>;

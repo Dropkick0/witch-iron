@@ -39,6 +39,7 @@ export class NpcDataModel extends foundry.abstract.TypeDataModel {
       effects: new ObjectField({ required: true, nullable: false, initial: emptyEffectState() }),
       combatInstincts: new ObjectField({ required: true, nullable: false, initial: defaultCombatInstinctProfile() }),
       mob: new ObjectField({ required: true, nullable: false, initial: defaultMobState() }),
+      inventory: new ObjectField({ required: true, nullable: false, initial: { schemaVersion: 1, revision: 0, silver: 0, legacyManualEncumbrance: 0, receipts: [], events: [], migrationWarnings: [] } }),
     };
   }
 }

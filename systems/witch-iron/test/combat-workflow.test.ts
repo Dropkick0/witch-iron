@@ -258,7 +258,7 @@ test("ambiguous or unsupported Weapon mechanics fail closed before a combat reco
   let result = await f.execute({ type: "combat.start", commandId: "ambiguous-weapon", initiatorActorUuid: f.initiator.uuid,
     oppositionActorUuid: f.opposition.uuid, initiatorStatId: "muscle", initiatorWeaponItemId: "sword", attackManeuvers: [], rollRequest: { roll: 31 } });
   assert.equal(result.ok, false); assert.match(result.error ?? "", /needs its Attack Type/); assert.equal(f.messages.size, 0);
-  f = fixture(); f.initiator.items.get("sword").system.traitIds = ["reload:1"];
+  f = fixture(); f.initiator.items.get("sword").system.traitIds = ["teleport:1"];
   result = await f.execute({ type: "combat.start", commandId: "unsupported-quality", initiatorActorUuid: f.initiator.uuid,
     oppositionActorUuid: f.opposition.uuid, initiatorStatId: "muscle", initiatorWeaponItemId: "sword", attackManeuvers: [], rollRequest: { roll: 31 } });
   assert.equal(result.ok, false); assert.match(result.error ?? "", /unsupported Weapon qualities/); assert.equal(f.messages.size, 0);
@@ -843,6 +843,22 @@ test("GM resolution persists Wear, Injury, Conditions and is idempotent", async 
   assert.equal([...f.opposition.items.values()].filter((item: any) => item.type === "injury").length, 1);
 });
 
+test("Weapon quality Conditions, Exhaust, and pending movement instructions persist through the effect ledger", async () => {
+  const f = fixture();
+  f.initiator.items.get("sword").system.traitIds = ["aflame:2", "entangle:1", "bleed:3", "stun:2", "exhaust:1", "disrupt:2"];
+  const { started, record } = await ready(f);
+  f.setUser("gm", true);
+  const result = await f.execute({ type: "combat.resolve", commandId: "quality-effects", workflowMessageUuid: started.workflowMessageUuid,
+    expectedRevision: record.revision, armorWearRolls: [1], injuryRollRequest: { specificLocationRoll: 1 } });
+  assert.equal(result.ok, true, result.error);
+  const resolution: any = result.data;
+  assert.deepEqual(f.opposition.system.conditions.filter((condition: any) => ["aflame", "entangle", "bleed", "stun"].includes(condition.id))
+    .map((condition: any) => [condition.id, condition.rating]).sort(), [["aflame", 2], ["bleed", 3], ["entangle", 1], ["stun", 2]]);
+  assert.deepEqual(f.initiator.system.conditions.map((condition: any) => [condition.id, condition.rating]), [["fatigue", 1]]);
+  assert.ok(f.opposition.system.effects.manualContributions.some((value: any) => value.manualSource.label === "Sword quality"));
+  assert.match(resolution.pendingInstructions.join(" "), /10 feet/);
+});
+
 test("when opposition wins it uses and wears only its own selected Weapon", async () => {
   const f = fixture(); const started = await start(f, 91); const response = await respond(f, started, 31);
   assert.equal(response.actingAttacker, "opposition");
@@ -928,7 +944,7 @@ test("every successful workflow transition emits a deeply immutable structured e
     "combat.locationAdjusted", "combat.battleWearCommitted", "combat.battleWearCommitted",
   ]);
   for (const event of f.events) {
-    assert.equal(event.contractVersion, "1.1.0");
+    assert.equal(event.contractVersion, "1.2.0");
     assert.equal(Object.isFrozen(event), true);
     assert.equal(Object.isFrozen(event.payload), true);
     assert.ok(event.workflowId); assert.ok(event.workflowMessageUuid); assert.ok(event.revision);
