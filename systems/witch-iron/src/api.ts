@@ -10,7 +10,7 @@ import {
 import { createCommandExecutor } from "./commands.ts";
 import { buildActorCombatProfile } from "./combat-profile.ts";
 import { coverViewForWorkflow, legalActionsForWorkflow, legalPreviewsForWorkflow, previewDamageForWorkflow, workflowForMessage } from "./combat-workflow.ts";
-import { executeCombatThroughSocket } from "./socket.ts";
+import { deterministicActiveGm, executeCombatThroughSocket } from "./socket.ts";
 import { previewCheck } from "./check-builder.ts";
 import { buildActorAnatomyProfile, legalAnatomyActionsForActor } from "./anatomy-profile.ts";
 import { normalizeCombatInstinctProfile } from "./combat-instincts.ts";
@@ -18,11 +18,17 @@ import { buildMobProjection, normalizeMobState } from "./mob-state.ts";
 import { CAMPAIGN_SETTING, campaignClock, normalizeCampaignState, publicCampaignState } from "./campaign-state.ts";
 import { buildLineDashboard, elderEntitlement, legacySpendPreviews, lineLegalActions, normalizeLineState, previewBackfill, publicLineEvents } from "./line-state.ts";
 import { LEGACY_SPENDS, LINEAGES, PROJECTS, getLineage, getProject, projectSilverCost, replacementPreview } from "@witch-iron/rules";
+import { createFoundryGmHubService } from "./gm-hub-foundry.ts";
 
 export function createSystemApi(): WitchIronSystemApi {
   const executeLocal = createCommandExecutor();
+  const gmHub = createFoundryGmHubService(executeLocal);
   const execute: WitchIronSystemApi["commands"]["execute"] = (command) =>
-    (command.type.startsWith("combat.") || command.type.startsWith("mob.") || command.type.startsWith("line.") || command.type.startsWith("campaign.")) && !game.user.isGM
+    command.type.startsWith("gmHub.")
+      ? (game.user.isGM && deterministicActiveGm()?.id !== game.user.id
+        ? executeCombatThroughSocket(command)
+        : gmHub.executeCommand(command as import("@witch-iron/contracts").GmHubCommand))
+      : (command.type.startsWith("combat.") || command.type.startsWith("mob.") || command.type.startsWith("line.") || command.type.startsWith("campaign.")) && !game.user.isGM
       ? executeCombatThroughSocket(command)
       : executeLocal(command);
   const lookupEnvironment = {
@@ -160,6 +166,12 @@ export function createSystemApi(): WitchIronSystemApi {
     }),
     lineages: Object.freeze({ list: () => freezeDeep(structuredClone(LINEAGES)), get: (id: string) => { const value = getLineage(id); return value ? freezeDeep(structuredClone(value)) : undefined; } }),
     projects: Object.freeze({ list: () => freezeDeep(structuredClone(PROJECTS)), get: (id: string) => { const value = getProject(id); return value ? freezeDeep(structuredClone(value)) : undefined; }, getNextRatingCost: (id: string, rating: number) => { if (!getProject(id)) throw new Error("UNKNOWN_PROJECT"); return projectSilverCost(rating); } }),
+    gmHub: Object.freeze({
+      ...gmHub,
+      preview: (command: import("@witch-iron/contracts").GmHubPreviewPrepareCommand) => execute(command) as Promise<import("@witch-iron/contracts").CommandResult<import("@witch-iron/contracts").GmHubPreviewV1>>,
+      execute: (command: import("@witch-iron/contracts").GmHubBatchExecuteCommand) => execute(command) as Promise<import("@witch-iron/contracts").CommandResult<import("@witch-iron/contracts").GmHubBatchV1>>,
+      recover: (command: import("@witch-iron/contracts").GmHubBatchRecoverCommand) => execute(command) as Promise<import("@witch-iron/contracts").CommandResult<import("@witch-iron/contracts").GmHubBatchV1>>,
+    }),
     commands: Object.freeze({ execute }),
   });
 }

@@ -1,0 +1,391 @@
+import {
+  HIT_LOCATIONS,
+  RATED_CONDITION_IDS,
+  type ActorCheckStatId,
+  type GmHubClientStateV1,
+  type GmHubPreviewV1,
+  type GmHubProcedureRequestV1,
+  type GmHubProviderDescriptorV1,
+  type GmHubProviderId,
+  type GmHubTabId,
+  type GmHubTargetMode,
+} from "@witch-iron/contracts";
+import { createCommandId } from "./ids.ts";
+
+const Base = foundry.applications.api.HandlebarsApplicationMixin(foundry.applications.api.ApplicationV2);
+const SETTING = "gmHubClientState";
+let hub: GmOperationsHub | undefined;
+
+function api() {
+  if (!game.witchIron?.api) throw new Error("Witch Iron API is not ready.");
+  return game.witchIron.api;
+}
+
+export class GmOperationsHub extends Base {
+  static DEFAULT_OPTIONS = {
+    id: "witch-iron-gm-operations-hub",
+    classes: ["witch-iron", "witch-iron-gm-hub"],
+    position: { width: 760, height: 690, top: 70, left: 110 },
+    window: { title: "GM Operations Hub", minimizable: true, resizable: true },
+    actions: {
+      selectTab(this: GmOperationsHub, _event: PointerEvent, target: HTMLElement) {
+        this.clientState.activeTab = target.dataset.tab as GmHubTabId;
+        void this.persistClientState();
+        void this.render(true);
+      },
+      selectProvider(this: GmOperationsHub, event: Event) {
+        this.providerId = (event.target as HTMLSelectElement).value as GmHubProviderId;
+        this.preview = undefined;
+        void this.render(true);
+      },
+      async prepare(this: GmOperationsHub, event: Event) { await this.prepareFromForm(event); },
+      async apply(this: GmOperationsHub) { await this.applyPreview(); },
+      async cancelPreview(this: GmOperationsHub) { await this.cancelPreview(); },
+      togglePin(this: GmOperationsHub) {
+        this.clientState.pinned = !this.clientState.pinned;
+        void this.persistClientState(); void this.render(true);
+      },
+      toggleCompact(this: GmOperationsHub) {
+        this.clientState.compact = !this.clientState.compact;
+        void this.persistClientState(); void this.render(true);
+      },
+      resetPosition(this: GmOperationsHub) {
+        Object.assign(this.clientState, { left: 110, top: 70, width: 760, height: 690, compact: false, pinned: false });
+        void this.persistClientState(); void this.render(true);
+      },
+      async refreshHistory(this: GmOperationsHub) { this.history = await api().gmHub.getHistory({ limit: 100 }); void this.render(true); },
+    },
+  };
+  static PARTS = { main: { template: "systems/witch-iron/templates/gm-hub/gm-hub.hbs", scrollable: [".gm-hub-body", ".gm-hub-preview"] } };
+
+  clientState: GmHubClientStateV1 = readClientState();
+  providerId: GmHubProviderId = "condition.apply";
+  preview: GmHubPreviewV1 | undefined;
+  history: readonly unknown[] = [];
+  providers: readonly GmHubProviderDescriptorV1[] = [];
+
+  async _prepareContext(): Promise<Record<string, unknown>> {
+    if (!game.user.isGM) throw new Error("The GM Operations Hub is available only to Foundry GMs.");
+    const availability = await api().gmHub.getAvailability();
+    this.providers = await api().gmHub.getProcedureRegistry();
+    const tabProviders = this.providers.filter((provider) => provider.tab === this.clientState.activeTab);
+    if (!tabProviders.some((provider) => provider.id === this.providerId)) this.providerId = tabProviders.find((provider) => provider.availability.enabled)?.id ?? tabProviders[0]?.id ?? "condition.apply";
+    if (this.clientState.activeTab === "history" && !this.history.length) this.history = await api().gmHub.getHistory({ limit: 100 });
+    return {
+      availability,
+      state: this.clientState,
+      tabs: [
+        ["conditions", "Conditions", "fa-heart-pulse"],
+        ["quarrels", "Quarrels", "fa-scale-balanced"],
+        ["harm", "Harm & Wear", "fa-burst"],
+        ["world", "World", "fa-earth-americas"],
+        ["campaign", "Campaign", "fa-calendar"],
+        ["history", "History", "fa-clock-rotate-left"],
+      ].map(([id, label, icon]) => ({ id, label, icon, active: id === this.clientState.activeTab })),
+      providers: tabProviders.map((provider) => ({ ...provider, selected: provider.id === this.providerId })),
+      provider: this.providers.find((provider) => provider.id === this.providerId),
+      conditionIds: RATED_CONDITION_IDS.map((id) => ({ id, label: label(id) })),
+      locations: HIT_LOCATIONS.map((id) => ({ id, label: label(id) })),
+      preview: this.preview,
+      history: this.history,
+      isCondition: this.providerId.startsWith("condition.") || this.providerId === "effect.reconcile",
+      isConditionRating: this.providerId === "condition.apply" || this.providerId === "condition.reduce" || this.providerId === "condition.removeReversible",
+      isContributionAction: this.providerId === "condition.removeContribution" || this.providerId === "condition.acknowledgeInstruction",
+      isReconcile: this.providerId === "effect.reconcile",
+      isQuarrel: this.providerId.startsWith("quarrel."),
+      isOpposedQuarrel: this.providerId === "quarrel.opposed",
+      isFixedHitsQuarrel: this.providerId === "quarrel.fixedHits",
+      isHarm: this.providerId.startsWith("harm."),
+      isIncomingHarm: this.providerId === "harm.incomingDamage",
+      isWear: this.providerId.startsWith("wear."),
+      isMob: this.providerId.startsWith("mob."),
+      applyLabel: this.providerId === "mob.inspect"
+        ? "Open Mob Sheet"
+        : this.providerId === "mob.openRout"
+          ? "Open Rout Checkpoint"
+          : "Apply Atomic Batch",
+      isNavigation: this.providerId.startsWith("mob."),
+    };
+  }
+
+  _onRender(): void {
+    const element = (this as unknown as { element?: HTMLElement }).element;
+    if (!element) return;
+    element.querySelector<HTMLSelectElement>('select[name="providerId"]')?.addEventListener("change", (event) => {
+      this.providerId = (event.currentTarget as HTMLSelectElement).value as GmHubProviderId;
+      this.preview = undefined;
+      void this.render(true);
+    });
+    element.classList.toggle("gm-hub-compact", this.clientState.compact);
+    element.classList.toggle("gm-hub-pinned", this.clientState.pinned);
+    const width = Math.min(this.clientState.width, Math.max(360, window.innerWidth - 16));
+    const height = this.clientState.compact ? 150 : Math.min(this.clientState.height, Math.max(300, window.innerHeight - 16));
+    const left = Math.max(8, Math.min(this.clientState.left, window.innerWidth - width - 8));
+    const top = Math.max(8, Math.min(this.clientState.top, window.innerHeight - height - 8));
+    Object.assign(this.clientState, { width, height, left, top });
+    element.style.left = `${left}px`;
+    element.style.top = `${top}px`;
+    element.style.width = `${width}px`;
+    element.style.height = `${height}px`;
+    if (this.clientState.pinned) {
+      const header = element.querySelector<HTMLElement>(".window-header");
+      header?.addEventListener("pointerdown", (event) => event.stopImmediatePropagation(), true);
+    }
+    const observer = new ResizeObserver(() => {
+      const rect = element.getBoundingClientRect();
+      this.clientState.width = Math.round(rect.width);
+      if (!this.clientState.compact) this.clientState.height = Math.round(rect.height);
+      this.clientState.left = Math.round(rect.left); this.clientState.top = Math.round(rect.top);
+      void this.persistClientState();
+    });
+    observer.observe(element);
+  }
+
+  private async prepareFromForm(event: Event): Promise<void> {
+    event.preventDefault();
+    const form = (event.target as HTMLElement).closest("form") as HTMLFormElement | null;
+    if (!form) return;
+    const data = Object.fromEntries(new FormData(form).entries());
+    const availability = await api().gmHub.getAvailability();
+    if (!availability.available || availability.hubRevision === undefined) return ui.notifications.error(availability.reason ?? "GM Hub unavailable.");
+    try {
+      const targetQuery = targetQueryFrom(data);
+      const targetResolution = await api().gmHub.resolveTargets(targetQuery);
+      const procedureActorUuids = this.providerId === "quarrel.opposed" && targetQuery.mode === "chosenActors"
+        ? (targetQuery.actorUuids ?? []).filter((actorUuid) => targetResolution.eligible.some((target) => target.actorUuid === actorUuid))
+        : targetResolution.eligible.map((target) => target.actorUuid);
+      const procedureRequest = await procedureFrom(this.providerId, data, procedureActorUuids);
+      const result = await api().gmHub.preview({
+        type: "gmHub.preview.prepare", schemaVersion: 1, commandId: createCommandId(),
+        expectedHubRevision: availability.hubRevision, providerId: this.providerId,
+        targetQuery, procedureRequest, overrides: checkOverridesFrom(procedureRequest),
+        presentationPolicy: String(data.visibility ?? "public") as any,
+      });
+      if (!result.ok || !result.data) return ui.notifications.error(result.error ?? "Preview failed.");
+      this.preview = result.data;
+      void this.render(true);
+    } catch (error) {
+      ui.notifications.error(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  private async applyPreview(): Promise<void> {
+    if (!this.preview) return;
+    const preview = this.preview;
+    const availability = await api().gmHub.getAvailability();
+    if (!availability.available || availability.hubRevision === undefined) return ui.notifications.error(availability.reason ?? "GM Hub unavailable.");
+    const result = await api().gmHub.execute({
+      type: "gmHub.batch.execute", schemaVersion: 1, commandId: createCommandId(),
+      expectedHubRevision: availability.hubRevision, previewId: this.preview.previewId,
+      expectedPreviewRevision: this.preview.revision,
+    });
+    if (!result.ok) ui.notifications.error(result.error ?? "Batch failed.");
+    else {
+      ui.notifications.info?.("GM Hub batch completed.");
+      if (preview.providerId === "mob.inspect" || preview.providerId === "mob.openRout") {
+        const actor = await fromUuid(preview.targetPlans[0]?.actorUuid ?? "").catch(() => null);
+        if (actor?.documentName === "Actor") actor.sheet?.render(true);
+      }
+    }
+    this.preview = undefined;
+    this.history = await api().gmHub.getHistory({ limit: 100 });
+    void this.render(true);
+  }
+
+  private async cancelPreview(): Promise<void> {
+    if (!this.preview) return;
+    const availability = await api().gmHub.getAvailability();
+    if (availability.hubRevision === undefined) return;
+    const result = await api().commands.execute({ type: "gmHub.preview.cancel", schemaVersion: 1, commandId: createCommandId(), expectedHubRevision: availability.hubRevision, previewId: this.preview.previewId });
+    if (!result.ok) return ui.notifications.error(result.error ?? "Preview cancellation failed.");
+    this.preview = undefined; void this.render(true);
+  }
+
+  private async persistClientState(): Promise<void> {
+    await game.settings.set("witch-iron", SETTING, JSON.stringify(this.clientState));
+  }
+}
+
+export function registerGmOperationsHub(): void {
+  game.settings.register("witch-iron", SETTING, { name: "GM Operations Hub layout", scope: "client", config: false, type: String, default: "" });
+  Hooks.on("getSceneControlButtons", (controls: Record<string, any>) => {
+    if (!game.user.isGM) return;
+    const tokenControls = controls.tokens ?? controls.token;
+    if (tokenControls?.tools) tokenControls.tools.gmOperationsHub = {
+      name: "gmOperationsHub", title: "GM Operations Hub", icon: "fa-solid fa-book-skull",
+      button: true, onChange: () => openGmOperationsHub(),
+    };
+  });
+  Hooks.on("witchIron.event", (event: { type?: string }) => {
+    if (event.type?.startsWith("gmHub.")) void hub?.render(true);
+  });
+}
+
+export function openGmOperationsHub(): void {
+  if (!game.user.isGM) return ui.notifications.error("The GM Operations Hub is available only to Foundry GMs.");
+  hub ??= new GmOperationsHub();
+  void hub.render(true);
+}
+
+function readClientState(): GmHubClientStateV1 {
+  const fallback: GmHubClientStateV1 = { schemaVersion: 1, left: 110, top: 70, width: 760, height: 690, activeTab: "conditions", minimized: false, pinned: false, compact: false };
+  try {
+    const raw = String(game.settings.get("witch-iron", SETTING) ?? "");
+    if (!raw) return fallback;
+    const value = JSON.parse(raw) as GmHubClientStateV1;
+    return value.schemaVersion === 1 ? { ...fallback, ...value } : fallback;
+  } catch { return fallback; }
+}
+
+function targetQueryFrom(data: Record<string, FormDataEntryValue>) {
+  const mode = String(data.targetMode ?? "selectedTokens") as GmHubTargetMode;
+  const actorUuids = split(String(data.actorUuids ?? ""));
+  const tokenUuids = canvas.tokens.controlled.map((token: any) => token.document?.uuid ?? token.uuid).filter(Boolean);
+  return {
+    schemaVersion: 1 as const, mode,
+    ...(mode === "selectedTokens" ? { tokenUuids } : {}),
+    ...(actorUuids.length ? { actorUuids } : {}),
+    ...(mode === "randomPlayerCharacters" ? { randomCount: Number(data.randomCount ?? 1) } : {}),
+    ...(mode === "sceneActors" && data.sceneUuid ? { sceneUuid: String(data.sceneUuid) } : {}),
+    ...(mode === "savedGroup" && data.savedGroupId ? { savedGroupId: String(data.savedGroupId) } : {}),
+    filters: {
+      mob: String(data.mobFilter ?? "include") as "include" | "exclude" | "only",
+      ...(String(data.conditionFilterId ?? "") ? {
+        hasCondition: { conditionId: String(data.conditionFilterId) as any, present: true },
+      } : {}),
+    },
+  };
+}
+
+async function procedureFrom(providerId: GmHubProviderId, data: Record<string, FormDataEntryValue>, actorUuids: string[]): Promise<GmHubProcedureRequestV1> {
+  const location = String(data.location ?? "") || undefined;
+  if (providerId === "condition.apply") return { kind: "condition.apply", conditionId: String(data.conditionId ?? "pain") as any, rating: Number(data.rating ?? 1), ...(location ? { location: location as any } : {}), source: { kind: String(data.sourceKind ?? "gmManual") as any, label: String(data.sourceLabel ?? "GM Operations Hub") }, publicNote: String(data.publicNote ?? ""), gmAuditNote: String(data.gmAuditNote ?? "") };
+  if (providerId === "condition.reduce") return { kind: "condition.reduce", conditionId: String(data.conditionId ?? "pain") as any, amount: Number(data.rating ?? 1), ...(location ? { location: location as any } : {}), source: { kind: String(data.sourceKind ?? "gmManual") as any, label: String(data.sourceLabel ?? "GM Operations Hub") }, gmAuditNote: String(data.gmAuditNote ?? "") };
+  if (providerId === "condition.removeContribution" || providerId === "condition.acknowledgeInstruction") {
+    const contributionIdsByActorUuid = keyedValues(String(data.contributionIds ?? ""));
+    return { kind: providerId, contributionIdsByActorUuid } as GmHubProcedureRequestV1;
+  }
+  if (providerId === "condition.removeReversible") return { kind: "condition.removeReversible", conditionId: String(data.conditionId ?? "pain") as any, ...(location ? { location: location as any } : {}) };
+  if (providerId === "effect.reconcile") return { kind: "effect.reconcile", reason: String(data.reason ?? "") };
+  if (providerId === "wear.apply") return { kind: "wear.apply", itemUuid: String(data.itemUuid ?? ""), amount: Number(data.wear ?? 1), ...(location ? { location: location as any } : {}) };
+  if (providerId === "wear.correct") return { kind: "wear.correct", itemUuid: String(data.itemUuid ?? ""), resultingWear: Number(data.wear ?? 0), ...(location ? { location: location as any } : {}), reason: String(data.reason ?? "") };
+  if (providerId === "mob.inspect" || providerId === "mob.openRout") return { kind: providerId };
+  if (providerId === "harm.createCanonicalInjury") return { mode: "canonicalInjury", targetId: String(data.injuryTargetId ?? "head-skull") as any, damageRank: Number(data.damage ?? 1), publicNote: String(data.publicNote ?? "") };
+  if (providerId === "harm.incomingDamage" || providerId === "harm.finalNetDamage") {
+    const sourceKind = String(data.damageSourceKind ?? "fixed");
+    const source = sourceKind === "weaponBacked"
+      ? { kind: "weaponBacked" as const, attackerActorUuid: String(data.attackerActorUuid ?? ""), weaponItemUuid: String(data.weaponItemUuid ?? "") }
+      : sourceKind === "existingCombatResult"
+        ? { kind: "existingCombatResult" as const, workflowMessageUuid: String(data.workflowMessageUuid ?? "") }
+        : sourceKind === "dice"
+          ? { kind: "dice" as const, count: Number(data.diceCount ?? 1), faces: Number(data.dieFaces ?? 6) }
+          : sourceKind === "fixedPlusDice"
+            ? { kind: "fixedPlusDice" as const, fixed: Number(data.damage ?? 0), count: Number(data.diceCount ?? 1), faces: Number(data.dieFaces ?? 6) }
+            : { kind: "fixed" as const, value: Number(data.damage ?? 0) };
+    if (providerId === "harm.finalNetDamage" && (source.kind === "weaponBacked" || source.kind === "existingCombatResult")) throw new Error("Final Net Damage accepts only fixed or dice sources.");
+    const locationKind = String(data.locationKind ?? "general");
+    const location = locationKind === "randomGeneral"
+      ? { kind: "randomGeneral" as const, policy: String(data.locationRollPolicy ?? "perTarget") as "shared" | "perTarget" }
+      : locationKind === "randomSpecific"
+        ? { kind: "randomSpecific" as const, generalLocation: String(data.location ?? "torso") as any, policy: String(data.locationRollPolicy ?? "perTarget") as "shared" | "perTarget" }
+        : locationKind === "canonicalTarget"
+          ? { kind: "canonicalTarget" as const, targetId: String(data.injuryTargetId ?? "") as any }
+          : { kind: "general" as const, location: String(data.location ?? "torso") as any };
+    const common = {
+      source: source as any, location, damageRollPolicy: String(data.rollPolicy ?? "shared") as "shared" | "perTarget",
+      ...(Number(data.areaRadiusFeet ?? 0) > 0 ? { areaRadiusFeet: Number(data.areaRadiusFeet) } : {}),
+      publicNote: String(data.publicNote ?? ""),
+    };
+    if (providerId === "harm.finalNetDamage") return { mode: "finalNetDamage", ...common, source: source as any, reason: String(data.reason ?? "") };
+    return {
+      mode: "incomingDamage", ...common, source,
+      weaponWearPoints: Number(data.weaponWear ?? 0),
+      armorWearAllocationsByActorUuid: armorAllocations(String(data.armorWearAllocations ?? "")),
+    };
+  }
+  const makeSide = async (actorUuid: string, prefix: string, statId: ActorCheckStatId) => {
+    const context = { actorUuid, statId, purpose: "quarrel" as const, tags: [] };
+    const preview = await api().checks.preview(context);
+    const manualValue = String(data[`${prefix}ManualRoll`] ?? "").trim();
+    const manualReason = String(data[`${prefix}ManualReason`] ?? "").trim();
+    const disabledRequiredModifierIds = split(String(data[`${prefix}DisabledRequired`] ?? ""));
+    const forcedOptionalModifierIds = split(String(data[`${prefix}ForcedOptional`] ?? ""));
+    const overrideReason = String(data[`${prefix}OverrideReason`] ?? "").trim();
+    return {
+      actorUuid, context,
+      selection: { sourceRevision: preview.sourceRevision, selectedModifierIds: preview.defaultModifierIds, selectedManeuverIds: [] },
+      rollMode: manualValue ? { kind: "manual" as const, roll: Number(manualValue), reason: manualReason } : { kind: "system" as const },
+      reverse: String(data[`${prefix}Reverse`] ?? "") === "on",
+      situationalModifiers: situationalModifiers(String(data[`${prefix}Situational`] ?? ""), prefix),
+      ...((disabledRequiredModifierIds.length || forcedOptionalModifierIds.length || overrideReason)
+        ? { override: { reason: overrideReason, disabledRequiredModifierIds, forcedOptionalModifierIds } }
+        : {}),
+    };
+  };
+  if (providerId === "quarrel.fixedHits") {
+    const byActorUuid: Record<string, any> = {};
+    const actingStatId = String(data.actingStatId ?? "muscle") as ActorCheckStatId;
+    for (const actorUuid of actorUuids) byActorUuid[actorUuid] = await makeSide(actorUuid, "acting", actingStatId);
+    return { kind: "quarrel.fixedHits", actingByActorUuid: byActorUuid, difficulty: { policy: "shared", hits: Number(data.fixedHits ?? 0), label: String(data.difficultyLabel ?? "Opposition") }, rollPolicy: "perTarget" };
+  }
+  if (providerId === "quarrel.opposed") {
+    if (actorUuids.length !== 2) throw new Error("Enter exactly two Actor UUIDs for an opposed Quarrel.");
+    return {
+      kind: "quarrel.opposed",
+      initiator: await makeSide(actorUuids[0]!, "initiator", String(data.initiatorStatId ?? "muscle") as ActorCheckStatId),
+      opposition: await makeSide(actorUuids[1]!, "opposition", String(data.oppositionStatId ?? "muscle") as ActorCheckStatId),
+      visibility: String(data.visibility ?? "public") as any,
+    };
+  }
+  throw new Error("This provider is disabled or has no executable form.");
+}
+
+function split(value: string) { return value.split(/[\s,]+/).map((entry) => entry.trim()).filter(Boolean); }
+function situationalModifiers(value: string, prefix: string) {
+  return value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).map((line, index) => {
+    const [label, rawTarget, rawHits, extra] = line.split("|").map((entry) => entry.trim());
+    if (!label || rawTarget === undefined || rawHits === undefined || extra !== undefined) {
+      throw new Error("Situational modifier rows must use Label | target % delta | +Hits delta.");
+    }
+    const targetDelta = Number(rawTarget);
+    const hitsDelta = Number(rawHits);
+    if (!Number.isInteger(targetDelta) || !Number.isInteger(hitsDelta)) throw new Error("Situational modifier deltas must be whole numbers.");
+    return { id: `gm-hub:${prefix}:${index}`, label, targetDelta, hitsDelta };
+  });
+}
+
+function checkOverridesFrom(request: GmHubProcedureRequestV1) {
+  const procedure = request as any;
+  const sides = procedure.kind === "quarrel.opposed"
+    ? [procedure.initiator, procedure.opposition]
+    : procedure.kind === "quarrel.fixedHits"
+      ? Object.values(procedure.actingByActorUuid ?? {})
+      : [];
+  return sides.flatMap((side: any, index: number) => side.override ? [{
+    overrideId: `check:${index}`,
+    field: "check.modifiers",
+    normalValue: { requiredModifiers: "enabled", optionalModifiers: "selected normally" },
+    replacementValue: {
+      disabledRequiredModifierIds: side.override.disabledRequiredModifierIds,
+      forcedOptionalModifierIds: side.override.forcedOptionalModifierIds,
+    },
+    reason: side.override.reason,
+  }] : []);
+}
+function keyedValues(value: string): Record<string, string> {
+  return Object.fromEntries(value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).map((line) => {
+    const separator = line.indexOf("=");
+    if (separator < 1) throw new Error("Contribution rows must use Actor UUID = contribution ID.");
+    return [line.slice(0, separator).trim(), line.slice(separator + 1).trim()];
+  }).filter(([key, entry]) => key && entry));
+}
+function armorAllocations(value: string): Record<string, Array<{ armorItemUuid: string; location: any; points: number }>> {
+  const result: Record<string, Array<{ armorItemUuid: string; location: any; points: number }>> = {};
+  for (const line of value.split(/\r?\n/).map((entry) => entry.trim()).filter(Boolean)) {
+    const [actorUuid, armorItemUuid, location, rawPoints, extra] = line.split("|").map((entry) => entry.trim());
+    if (!actorUuid || !armorItemUuid || !location || !rawPoints || extra) throw new Error("Armor Wear rows must use Actor UUID | Armor Item UUID | location | points.");
+    (result[actorUuid] ??= []).push({ armorItemUuid, location, points: Number(rawPoints) });
+  }
+  return result;
+}
+function label(value: string) { return value.replace(/([A-Z])/g, " $1").replace(/^./, (entry) => entry.toUpperCase()); }

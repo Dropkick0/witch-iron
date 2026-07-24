@@ -22,6 +22,11 @@ function connect(api: WitchIronSystemApi): void {
     version: api.version, checks: api.checks, quarrels: api.quarrels, combat: api.combat,
     combatInstincts: api.combatInstincts, anatomy: api.anatomy, mobs: api.mobs,
     campaign: api.campaign, lines: api.lines, lineages: api.lineages, projects: api.projects,
+    gmHub: Object.freeze({
+      getAvailability: api.gmHub.getAvailability,
+      getProcedureRegistry: api.gmHub.getProcedureRegistry,
+      resolveTargets: api.gmHub.resolveTargets,
+    }),
   });
   game.witchIronAiGm = Object.freeze({
     version: WITCH_IRON_API_VERSION,
@@ -35,6 +40,10 @@ function connect(api: WitchIronSystemApi): void {
       async submitProposal(command: import("@witch-iron/contracts").WitchIronCommand) {
         if (command.type !== "line.lineage.proposeUnlock") throw new Error("AI_GM_MUTATION_NOT_ALLOWED");
         return api.commands.execute(command);
+      },
+      async previewGmOperation(command: import("@witch-iron/contracts").GmHubPreviewPrepareCommand) {
+        if (!game.user.isGM || command.type !== "gmHub.preview.prepare") throw new Error("AI_GM_MUTATION_NOT_ALLOWED");
+        return api.gmHub.preview(command);
       },
     }),
     views: Object.freeze({
@@ -76,6 +85,15 @@ function connect(api: WitchIronSystemApi): void {
       },
       async elderEntitlement(lineUuid: string, userId?: string) {
         return readOnlyCopy(await api.lines.getElderEntitlement(lineUuid, userId));
+      },
+      async gmHubAvailability() {
+        return readOnlyCopy(await api.gmHub.getAvailability());
+      },
+      async gmHubProviders() {
+        return readOnlyCopy(await api.gmHub.getProcedureRegistry());
+      },
+      async gmHubTargets(query: import("@witch-iron/contracts").GmHubTargetQueryV1) {
+        return readOnlyCopy(await api.gmHub.resolveTargets(query));
       },
     }),
     system: readableSystem,

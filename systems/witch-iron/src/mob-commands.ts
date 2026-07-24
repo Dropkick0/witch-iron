@@ -234,6 +234,21 @@ export async function executeMobCommand(command: MobCommand, environment: MobCom
       environment.emit(created);
       return { ok: true, commandType: command.type, data, events: [created] };
     }
+    case "mob.damage.applyDirect": {
+      requireGm(environment, "resolve direct Mob casualties");
+      const actor = await actorFor(environment, command.actorUuid, false);
+      const data = await commitMobDamage(actor, {
+        commandId: command.commandId,
+        expectedRevision: command.expectedRevision,
+        finalDamage: command.finalDamage,
+        ...(command.areaRadiusFeet === undefined ? {} : { areaRadiusFeet: command.areaRadiusFeet }),
+        ...(command.areaRolls === undefined ? {} : { areaRolls: command.areaRolls }),
+        sourceWorkflowId: `gmHub:${command.batchId}`,
+      }, environment);
+      const created = createEvent(environment, "mob.damageResolved", command.commandId, data as unknown as Record<string, unknown>);
+      environment.emit(created);
+      return { ok: true, commandType: command.type, data, events: [created] };
+    }
     case "mob.attack.start":
       return startSequence(command, environment);
     case "mob.attack.advance":

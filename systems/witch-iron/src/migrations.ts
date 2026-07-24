@@ -1,6 +1,9 @@
 import {
+  ACTOR_EFFECT_SCHEMA_VERSION,
+  EQUIPMENT_SCHEMA_VERSION,
   INJURY_SCHEMA_VERSION,
   WORLD_SCHEMA_VERSION,
+  type ActorEffectState,
   type InjuryData,
   type ResolvedInjuryEffect,
   type MobStateV1,
@@ -12,6 +15,7 @@ import { catalogWeaponMechanics } from "./weapon-catalog.ts";
 import { defaultCombatInstinctProfile, normalizeCombatInstinctProfile } from "./combat-instincts.ts";
 import { defaultMobState, normalizeMobState } from "./mob-state.ts";
 import { CAMPAIGN_SETTING, emptyCampaignState } from "./campaign-state.ts";
+import { ensureGmHubStore, foundryGmHubStoreEnvironment } from "./gm-hub-store.ts";
 
 const SETTING = "worldSchemaVersion";
 
@@ -26,6 +30,7 @@ export async function runWorldMigrations(): Promise<void> {
   if (!game.user.isGM || deterministicActiveGm()?.id !== game.user.id) return;
   for (const actor of collectMigratableActors(game.actors ?? [], game.scenes ?? [])) await migrateActorFrom060(actor);
   await migrateCampaignFoundation();
+  await ensureGmHubStore(foundryGmHubStoreEnvironment());
   await game.settings.set("witch-iron", SETTING, WORLD_SCHEMA_VERSION);
   Hooks.callAll("witchIron.migrated", { worldSchemaVersion: WORLD_SCHEMA_VERSION });
 }
@@ -83,30 +88,49 @@ export async function migrateActorFrom060(actor: FoundryActorDocument): Promise<
     }
   }
   for (const item of actor.items) {
-    if (item.type === "weapon" && Number(item.system.schemaVersion ?? 1) < 3) {
+    if (item.type === "weapon" && Number(item.system.schemaVersion ?? 1) < EQUIPMENT_SCHEMA_VERSION) {
       const source = ((item as unknown as { _source?: { system?: Record<string, unknown> } })._source?.system ?? item.system) as Record<string, unknown>;
-      const migrated = migrateLegacyWeaponData(source, actor.system.stats?.score !== undefined);
+      const migrated = {
+        ...(Number(source.schemaVersion ?? 1) < 3 ? migrateLegacyWeaponData(source, actor.system.stats?.score !== undefined) : source),
+        schemaVersion: EQUIPMENT_SCHEMA_VERSION,
+        commandReceipts: Array.isArray(source.commandReceipts) ? structuredClone(source.commandReceipts) : [],
+      };
       await item.update(systemUpdate(migrated)); Object.assign(item.system, migrated);
-    } else if (item.type === "armor" && Number(item.system.schemaVersion ?? 1) < 3) {
-      await item.update({ "system.schemaVersion": 3 }); item.system.schemaVersion = 3;
+    } else if (item.type === "armor" && Number(item.system.schemaVersion ?? 1) < EQUIPMENT_SCHEMA_VERSION) {
+      const commandReceipts = Array.isArray(item.system.commandReceipts) ? structuredClone(item.system.commandReceipts) : [];
+      await item.update({ "system.schemaVersion": EQUIPMENT_SCHEMA_VERSION, "system.commandReceipts": commandReceipts });
+      item.system.schemaVersion = EQUIPMENT_SCHEMA_VERSION;
+      item.system.commandReceipts = commandReceipts;
     }
   }
   const existing = actor.system.effects;
-  const hasCurrentState = existing?.schemaVersion === 1;
-  const state = hasCurrentState ? structuredClone(existing) : emptyActorEffectState();
-  let effectMigrationRequired = !hasCurrentState || !hasCompleteAnatomyProjection(state);
-  if (hasCurrentState) {
+  const priorEffectSchema = Number((existing as { schemaVersion?: number } | undefined)?.schemaVersion ?? 0);
+  const hasMigratableState = priorEffectSchema === 1 || priorEffectSchema === ACTOR_EFFECT_SCHEMA_VERSION;
+  const state = hasMigratableState ? structuredClone(existing) as ActorEffectState : emptyActorEffectState();
+  state.schemaVersion = ACTOR_EFFECT_SCHEMA_VERSION;
+  let effectMigrationRequired = !hasMigratableState || priorEffectSchema !== ACTOR_EFFECT_SCHEMA_VERSION || !hasCompleteAnatomyProjection(state);
+  if (hasMigratableState) {
     for (const contribution of [...state.manualContributions, ...state.anatomyOverrides]) {
       const targetInstanceIds = contribution.effect.targetInstanceIds.map(migrateBodyPartInstanceId);
       if (targetInstanceIds.some((value, index) => value !== contribution.effect.targetInstanceIds[index])) effectMigrationRequired = true;
       contribution.effect.targetInstanceIds = targetInstanceIds;
+      if (contribution.sourceType === "manual" && !contribution.manualSource) {
+        contribution.manualSource = {
+          kind: "gmManual",
+          label: "Migrated manual effect",
+          sourceUuid: `WitchIron.GmHub.Migration.${actor.uuid}.${contribution.id}`,
+          authoredByUserId: "migration",
+          reversible: true,
+        };
+        effectMigrationRequired = true;
+      }
     }
   }
   const defaultEffectState = state.revision === 0
     && state.manualContributions.length === 0
     && state.anatomyOverrides.length === 0
     && state.receipts.length === 0;
-  if (!hasCurrentState || defaultEffectState) {
+  if (!hasMigratableState || defaultEffectState) {
     effectMigrationRequired = true;
     for (let index = 0; index < (actor.system.conditions ?? []).length; index += 1) {
       state.manualContributions.push(manualConditionContribution(`legacy-condition:${actor.uuid}:${index}`, actor.system.conditions![index]!, "legacy", 0));
@@ -121,7 +145,7 @@ export async function migrateActorFrom060(actor: FoundryActorDocument): Promise<
       effectMigrationRequired = true;
     }
   }
-  if (!effectMigrationRequired && hasCurrentState && existing.revision > 0) return;
+  if (!effectMigrationRequired && hasMigratableState && state.revision > 0) return;
   const reconciled = reconcileActorEffectState(actor, state, true);
   await persistReconciledEffectState(actor, reconciled);
 }
@@ -158,7 +182,8 @@ export function migrateLegacyWeaponData(source: Record<string, unknown>, npc: bo
   const catalogId = typeof source.catalogId === "string" ? source.catalogId : "";
   const catalog = catalogWeaponMechanics(catalogId);
   if (catalog) return {
-    schemaVersion: 3, catalogId, configurationStatus: "configured", mechanicsSource: "catalog",
+    schemaVersion: EQUIPMENT_SCHEMA_VERSION, catalogId, configurationStatus: "configured", mechanicsSource: "catalog",
+    commandReceipts: Array.isArray(source.commandReceipts) ? structuredClone(source.commandReceipts) : [],
     attackMode: catalog.attackMode, checkStatId: npc ? "score" : catalog.checkStatId,
     traitIds: [...catalog.traitIds],
   };
@@ -173,7 +198,8 @@ export function migrateLegacyWeaponData(source: Record<string, unknown>, npc: bo
   const legacyExplicit = Number(source.schemaVersion ?? 1) < 2 && explicitMode !== undefined && (explicitCheck !== undefined || npc);
   const configured = explicitlyConfirmed || legacyExplicit || (traitMode !== undefined && (traitCheck !== undefined || npc));
   return {
-    schemaVersion: 3,
+    schemaVersion: EQUIPMENT_SCHEMA_VERSION,
+    commandReceipts: Array.isArray(source.commandReceipts) ? structuredClone(source.commandReceipts) : [],
     catalogId,
     configurationStatus: configured ? "configured" : "needsConfiguration",
     mechanicsSource: configured ? "explicit" : "provisional",

@@ -928,7 +928,7 @@ test("every successful workflow transition emits a deeply immutable structured e
     "combat.locationAdjusted", "combat.battleWearCommitted", "combat.battleWearCommitted",
   ]);
   for (const event of f.events) {
-    assert.equal(event.contractVersion, "1.0.0");
+    assert.equal(event.contractVersion, "1.1.0");
     assert.equal(Object.isFrozen(event), true);
     assert.equal(Object.isFrozen(event.payload), true);
     assert.ok(event.workflowId); assert.ok(event.workflowMessageUuid); assert.ok(event.revision);

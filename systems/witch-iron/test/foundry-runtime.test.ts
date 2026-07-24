@@ -114,7 +114,7 @@ test("system initializes against the Foundry V14 surface and sheet actions use t
   await hooks.get("init")?.();
 
   assert.ok((globalThis as any).game.witchIron.api);
-  assert.equal((globalThis as any).game.witchIron.api.version, "1.0.0");
+  assert.equal((globalThis as any).game.witchIron.api.version, "1.1.0");
   assert.equal(settings.get("witch-iron.combatInstinctAutoCommit")?.default, false);
   assert.equal(typeof (globalThis as any).game.witchIron.api.combat.workflowForMessage, "function");
   assert.equal(typeof (globalThis as any).game.witchIron.api.combat.coverViewForWorkflow, "function");
@@ -148,7 +148,7 @@ test("system initializes against the Foundry V14 surface and sheet actions use t
   const WeaponModel = (globalThis as any).CONFIG.Item.dataModels.weapon;
   const ArmorModel = (globalThis as any).CONFIG.Item.dataModels.armor;
   assert.deepEqual(Object.keys(WeaponModel.defineSchema()), [
-    "schemaVersion", "baseDamage", "wear", "equipped", "range", "attackMode", "checkStatId", "catalogId", "configurationStatus", "mechanicsSource", "traitIds", "encumbrance", "description",
+    "schemaVersion", "baseDamage", "wear", "equipped", "range", "attackMode", "checkStatId", "catalogId", "configurationStatus", "mechanicsSource", "traitIds", "encumbrance", "description", "commandReceipts",
   ]);
   assert.throws(() => WeaponModel.validateJoint({ baseDamage: 3, wear: 4 }), /cannot exceed/);
   assert.throws(() => ArmorModel.validateJoint({

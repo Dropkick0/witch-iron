@@ -28,7 +28,8 @@ export function buildActorCombatProfile(
   const armor: ArmorProfile[] = [];
   const injuries: InjuryProfile[] = [];
 
-  for (const item of actor.items) {
+  for (const entry of actor.items) {
+    const item = (Array.isArray(entry) ? entry[1] : entry) as FoundryItemDocument;
     if (item.type === "weapon") weapons.push(weaponProfile(item));
     else if (item.type === "armor") armor.push(armorProfile(item));
     else if (item.type === "injury") injuries.push(injuryProfile(item));
@@ -103,6 +104,7 @@ function weaponProfile(item: FoundryItemDocument): WeaponProfile {
     traitIds: [...system.traitIds],
     encumbrance: system.encumbrance,
     description: system.description,
+    commandReceipts: structuredClone(system.commandReceipts ?? []),
   };
 }
 
@@ -125,6 +127,7 @@ function armorProfile(item: FoundryItemDocument): ArmorProfile {
     traitIds: [...system.traitIds],
     encumbrance: system.encumbrance,
     description: system.description,
+    commandReceipts: structuredClone(system.commandReceipts ?? []),
   };
 }
 

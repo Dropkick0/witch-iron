@@ -1,5 +1,10 @@
 {
   "WITCH_IRON.Name": "Witch Iron",
+  "WITCHIRON": {
+    "GmHub": {
+      "StoreProtected": "This protected GM Operations Hub store can be changed only through Hub recovery."
+    }
+  },
   "TYPES": {
     "Actor": {
       "descendant": "Descendant",

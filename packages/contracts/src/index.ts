@@ -1,9 +1,24 @@
-export const WITCH_IRON_API_VERSION = "1.0.0" as const;
-export const EQUIPMENT_SCHEMA_VERSION = 3 as const;
+import type {
+  EquipmentApplyWearCommandV2,
+  EquipmentCommandReceiptV1,
+  EquipmentSetWearCommandV2,
+  EffectContributionRemoveCommand,
+  EffectInstructionAcknowledgeCommand,
+  EffectReversibleRemoveCommand,
+  GmHubCommand,
+  GmHubManualEffectSourceV1,
+  MobDamageApplyDirectCommand,
+  WitchIronGmHubApiV1,
+} from "./gm-hub.ts";
+
+export * from "./gm-hub.ts";
+
+export const WITCH_IRON_API_VERSION = "1.1.0" as const;
+export const EQUIPMENT_SCHEMA_VERSION = 4 as const;
 export const INJURY_SCHEMA_VERSION = 2 as const;
-export const ACTOR_EFFECT_SCHEMA_VERSION = 1 as const;
+export const ACTOR_EFFECT_SCHEMA_VERSION = 2 as const;
 export const ACTOR_ANATOMY_SCHEMA_VERSION = 1 as const;
-export const WORLD_SCHEMA_VERSION = 8 as const;
+export const WORLD_SCHEMA_VERSION = 9 as const;
 export const COMBAT_WORKFLOW_SCHEMA_VERSION = 2 as const;
 export const COMBAT_INSTINCT_SCHEMA_VERSION = 1 as const;
 export const CHECK_SETUP_SCHEMA_VERSION = 2 as const;
@@ -368,6 +383,7 @@ export interface AppliedEffectContribution {
   effect: ResolvedInjuryEffect;
   occurredAt?: number;
   reason?: string;
+  manualSource?: GmHubManualEffectSourceV1;
 }
 export interface ImmediateInstructionRecord {
   contributionId: string;
@@ -457,6 +473,7 @@ export interface WeaponData {
   traitIds: WeaponTraitId[];
   encumbrance: number;
   description: string;
+  commandReceipts: EquipmentCommandReceiptV1[];
 }
 
 export interface WeaponProfile extends WeaponData {
@@ -477,6 +494,7 @@ export interface ArmorData {
   traitIds: ArmorTraitId[];
   encumbrance: number;
   description: string;
+  commandReceipts: EquipmentCommandReceiptV1[];
 }
 
 export interface ArmorProfile extends ArmorData {
@@ -1128,6 +1146,7 @@ export interface ConditionApplyCommand {
   condition: RatedCondition;
   commandId?: string;
   expectedEffectRevision?: number;
+  manualSource?: import("./gm-hub.ts").GmHubManualEffectSourceInputV1;
 }
 
 export interface ConditionReduceCommand {
@@ -1138,6 +1157,7 @@ export interface ConditionReduceCommand {
   location?: HitLocation;
   commandId?: string;
   expectedEffectRevision?: number;
+  manualSource?: import("./gm-hub.ts").GmHubManualEffectSourceInputV1;
 }
 
 export interface EquipmentSetEquippedCommand {
@@ -1145,22 +1165,6 @@ export interface EquipmentSetEquippedCommand {
   actorUuid: string;
   itemId: string;
   equipped: boolean;
-}
-
-export interface EquipmentApplyWearCommand {
-  type: "equipment.applyWear";
-  actorUuid: string;
-  itemId: string;
-  amount: number;
-  location?: HitLocation;
-}
-
-export interface EquipmentSetWearCommand {
-  type: "equipment.setWear";
-  actorUuid: string;
-  itemId: string;
-  wear: number;
-  location?: HitLocation;
 }
 
 export interface InjuryCreateCommand {
@@ -1448,8 +1452,11 @@ export type WitchIronCommand =
   | ConditionApplyCommand
   | ConditionReduceCommand
   | EquipmentSetEquippedCommand
-  | EquipmentApplyWearCommand
-  | EquipmentSetWearCommand
+  | EquipmentApplyWearCommandV2
+  | EquipmentSetWearCommandV2
+  | EffectContributionRemoveCommand
+  | EffectReversibleRemoveCommand
+  | EffectInstructionAcknowledgeCommand
   | InjuryCreateCommand
   | InjuryRemoveCommand
   | AnatomyCorrectCommand
@@ -1470,6 +1477,7 @@ export type WitchIronCommand =
   | MobConfigureCommand
   | MobBodiesCorrectCommand
   | MobDamageResolveCommand
+  | MobDamageApplyDirectCommand
   | MobAttackStartCommand
   | MobAttackAdvanceCommand
   | MobAttackRuleCommand
@@ -1499,7 +1507,8 @@ export type WitchIronCommand =
   | LineRelationshipCorrectCommand
   | LineElderRegisterCommand
   | LineElderTransitionCommand
-  | LineElderRecordAnnualUseCommand;
+  | LineElderRecordAnnualUseCommand
+  | GmHubCommand;
 
 export interface WitchIronEvent {
   id: string;
@@ -1588,6 +1597,7 @@ export interface WitchIronSystemApi {
   };
   lineages: { list(): readonly LineageDefinition[]; get(lineageId: string): LineageDefinition | undefined; };
   projects: { list(): readonly ProjectDefinition[]; get(projectId: string): ProjectDefinition | undefined; getNextRatingCost(projectId: string, currentRating: number): number | null; };
+  gmHub: WitchIronGmHubApiV1;
   commands: {
     execute(command: WitchIronCommand): Promise<CommandResult>;
   };

@@ -17,7 +17,12 @@ export function registerCombatCardActions(): void {
       await setupMobSequenceActions(message.uuid, html, mobSequence);
       return;
     }
-    if (!record) return;
+    if (!record) {
+      for (const link of html.querySelectorAll<HTMLButtonElement>("[data-wi-injury-uuid]")) {
+        link.addEventListener("click", () => void openLinkedInjury(link.dataset.wiInjuryUuid));
+      }
+      return;
+    }
     const root = html;
     const existingCard = root.querySelector<HTMLElement>(".combat-workflow-card");
     if (existingCard) existingCard.outerHTML = renderCombatWorkflowCard(record);
@@ -408,6 +413,15 @@ async function openInjury(uuid: string | undefined, record: CombatWorkflowRecord
     </div>`,
     buttons: [{ action: "close", label: "Close", default: true }],
   });
+}
+
+async function openLinkedInjury(uuid: string | undefined): Promise<void> {
+  const item = uuid ? await fromUuid(uuid).catch(() => null) : null;
+  if (item?.documentName === "Item" && item.isOwner) {
+    item.sheet?.render(true);
+    return;
+  }
+  ui.notifications.error("The resolved Injury Item could not be found or you do not have permission to open it.");
 }
 
 async function openCheckEditor(messageUuid: string, record: CombatWorkflowRecord, role: CombatParticipantRole): Promise<void> {

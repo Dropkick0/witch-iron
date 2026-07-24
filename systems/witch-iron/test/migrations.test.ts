@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { collectMigratableActors, migrateActorFrom060, migrateCampaignFoundation, migrateLegacyInjuryData, migrateLegacyMobState, migrateLegacyWeaponData } from "../src/migrations.ts";
-import { emptyActorEffectState } from "../src/effect-state.ts";
+import { emptyActorEffectState, manualConditionContribution } from "../src/effect-state.ts";
 import { defaultCombatInstinctProfile, normalizeCombatInstinctProfile } from "../src/combat-instincts.ts";
 
 test("Combat Instinct profiles fail closed on unknown policy IDs", () => {
@@ -86,10 +86,42 @@ test("Actor migration preserves existing Conditions as legacy sources, not Injur
   assert.equal(injury.system.resolvedEffects.find((value: any) => value.definition.type === "ratedCondition").lifecycle, "inactive");
   assert.deepEqual({ schemaVersion: weapon.system.schemaVersion, attackMode: weapon.system.attackMode, checkStatId: weapon.system.checkStatId,
     configurationStatus: weapon.system.configurationStatus, mechanicsSource: weapon.system.mechanicsSource },
-  { schemaVersion: 3, attackMode: "melee", checkStatId: "muscle", configurationStatus: "needsConfiguration", mechanicsSource: "provisional" });
+  { schemaVersion: 4, attackMode: "melee", checkStatId: "muscle", configurationStatus: "needsConfiguration", mechanicsSource: "provisional" });
+  assert.deepEqual(weapon.system.commandReceipts, []);
   const firstState = structuredClone(actor.system.effects);
   await migrateActorFrom060(actor);
   assert.deepEqual(actor.system.effects, firstState);
+});
+
+test("1.1 migration adds reversible provenance to legacy manual effects without inferring presets or groups", async () => {
+  const effects: any = emptyActorEffectState();
+  effects.revision = 2;
+  const contribution: any = manualConditionContribution("manual:old", { id: "pain", rating: 1 }, "manual", 50);
+  delete contribution.manualSource;
+  effects.manualContributions.push(contribution);
+  effects.schemaVersion = 1;
+  const actor: any = {
+    documentName: "Actor", uuid: "Actor.manual-old", name: "Manual legacy",
+    system: { conditions: [], effects },
+    items: { *[Symbol.iterator]() {} },
+    async update(changes: Record<string, unknown>) {
+      if (changes["system.effects"]) actor.system.effects = structuredClone(changes["system.effects"]);
+      if (changes["system.conditions"]) actor.system.conditions = structuredClone(changes["system.conditions"]);
+    },
+  };
+  await migrateActorFrom060(actor);
+  assert.deepEqual(actor.system.effects.manualContributions[0].manualSource, {
+    kind: "gmManual",
+    label: "Migrated manual effect",
+    sourceUuid: "WitchIron.GmHub.Migration.Actor.manual-old.manual:old",
+    authoredByUserId: "migration",
+    reversible: true,
+  });
+  assert.equal("gmHubPresets" in actor.system, false);
+  assert.equal("gmHubGroups" in actor.system, false);
+  const first = structuredClone(actor.system.effects);
+  await migrateActorFrom060(actor);
+  assert.deepEqual(actor.system.effects, first);
 });
 
 test("Actor migration imports legacy Conditions when the new DataModel supplied an empty default effect state", async () => {

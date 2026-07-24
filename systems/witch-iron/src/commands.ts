@@ -6,6 +6,7 @@ import {
   type ActorCheckStatId,
   type ArmorData,
   type CommandResult,
+  type EquipmentCommandReceiptV1,
   type HitLocation,
   type InjuryData,
   type ResolvedInjury,
@@ -25,6 +26,7 @@ import {
   resolveAnatomySelector,
   setArmorWear,
   setWeaponWear,
+  unsupportedWeaponQualityIds,
 } from "@witch-iron/rules";
 import { createCommandId, createDocumentId } from "./ids.ts";
 import { postCheckCard, postQuarrelCard } from "./chat/cards.ts";
@@ -32,8 +34,11 @@ import { executeCombatCommand, type CombatMessageDocument, type CombatUser } fro
 import { assembleCheck } from "./check-builder.ts";
 import {
   assertEffectRevision,
+  acknowledgeInstruction,
   completeReceipt,
   contributionsFromInjury,
+  deactivateManualContribution,
+  deactivateReversibleConditionContributions,
   findReceipt,
   manualConditionAdjustment,
   manualConditionContribution,
@@ -176,7 +181,7 @@ export function createCommandExecutor(
           if (prior?.state === "applied" && prior.result) return { ok: true, commandType: command.type, data: structuredClone(prior.result), events: [] };
           assertEffectRevision(state, command.expectedEffectRevision);
           state = withPreparedReceipt(state, command.commandId, command.type, [], environment.now());
-          state.manualContributions.push(manualConditionContribution(`manual:${command.commandId}`, command.condition, "manual", environment.now()));
+          state.manualContributions.push(manualConditionContribution(`manual:${command.commandId}`, command.condition, "manual", environment.now(), command.manualSource, environment.user?.().id));
           const reconciled = reconcileActorEffectState(actor, state);
           const resultData = { actorUuid: actor.uuid, conditions: reconciled.conditions, effectRevision: reconciled.state.revision };
           reconciled.state = completeReceipt(reconciled.state, command.commandId, resultData);
@@ -200,7 +205,7 @@ export function createCommandExecutor(
           const existing = (actor.system.conditions ?? []).find((value) => value.id === command.conditionId && (value.location ?? undefined) === command.location);
           const reduction = Math.min(existing?.rating ?? 0, command.amount);
           state = withPreparedReceipt(state, command.commandId, command.type, [], environment.now());
-          if (reduction > 0) state.manualContributions.push(manualConditionAdjustment(`manual:${command.commandId}`, { id: command.conditionId, ...(command.location ? { location: command.location } : {}) }, -reduction, environment.now()));
+          if (reduction > 0) state.manualContributions.push(manualConditionAdjustment(`manual:${command.commandId}`, { id: command.conditionId, ...(command.location ? { location: command.location } : {}) }, -reduction, environment.now(), command.manualSource, environment.user?.().id));
           const reconciled = reconcileActorEffectState(actor, state);
           const resultData = { actorUuid: actor.uuid, conditions: reconciled.conditions, effectRevision: reconciled.state.revision };
           reconciled.state = completeReceipt(reconciled.state, command.commandId, resultData);
@@ -215,6 +220,51 @@ export function createCommandExecutor(
             commandId: command.commandId,
           }));
         }
+        case "effect.contribution.remove": {
+          requireGm(environment, "remove an effect contribution");
+          const actor = await getActor(environment, command.actorUuid, true);
+          let state = readActorEffectState(actor);
+          const prior = findReceipt(state, command.commandId);
+          if (prior?.state === "applied" && prior.result) return { ok: true, commandType: command.type, data: structuredClone(prior.result), events: [] };
+          assertEffectRevision(state, command.expectedEffectRevision);
+          state = withPreparedReceipt(state, command.commandId, command.type, [], environment.now());
+          state = deactivateManualContribution(state, command.contributionId);
+          const reconciled = reconcileActorEffectState(actor, state);
+          const resultData = { actorUuid: actor.uuid, contributionIds: [command.contributionId], conditions: reconciled.conditions, effectRevision: reconciled.state.revision };
+          reconciled.state = completeReceipt(reconciled.state, command.commandId, resultData);
+          await persistReconciledEffectState(actor, reconciled);
+          return success(command.type, resultData, event(environment, "effect.contributionRemoved", resultData));
+        }
+        case "effect.reversible.remove": {
+          requireGm(environment, "remove reversible effect contributions");
+          const actor = await getActor(environment, command.actorUuid, true);
+          let state = readActorEffectState(actor);
+          const prior = findReceipt(state, command.commandId);
+          if (prior?.state === "applied" && prior.result) return { ok: true, commandType: command.type, data: structuredClone(prior.result), events: [] };
+          assertEffectRevision(state, command.expectedEffectRevision);
+          state = withPreparedReceipt(state, command.commandId, command.type, [], environment.now());
+          const removed = deactivateReversibleConditionContributions(state, command.conditionId, command.location);
+          const reconciled = reconcileActorEffectState(actor, removed.state);
+          const resultData = { actorUuid: actor.uuid, contributionIds: removed.contributionIds, conditions: reconciled.conditions, effectRevision: reconciled.state.revision };
+          reconciled.state = completeReceipt(reconciled.state, command.commandId, resultData);
+          await persistReconciledEffectState(actor, reconciled);
+          return success(command.type, resultData, event(environment, "effect.reversibleRemoved", resultData));
+        }
+        case "effect.instruction.acknowledge": {
+          requireGm(environment, "acknowledge an immediate instruction");
+          const actor = await getActor(environment, command.actorUuid, true);
+          let state = readActorEffectState(actor);
+          const prior = findReceipt(state, command.commandId);
+          if (prior?.state === "applied" && prior.result) return { ok: true, commandType: command.type, data: structuredClone(prior.result), events: [] };
+          assertEffectRevision(state, command.expectedEffectRevision);
+          state = withPreparedReceipt(state, command.commandId, command.type, [], environment.now());
+          state = acknowledgeInstruction(state, command.contributionId);
+          const reconciled = reconcileActorEffectState(actor, state);
+          const resultData = { actorUuid: actor.uuid, contributionId: command.contributionId, instructions: reconciled.state.instructions, effectRevision: reconciled.state.revision };
+          reconciled.state = completeReceipt(reconciled.state, command.commandId, resultData);
+          await persistReconciledEffectState(actor, reconciled);
+          return success(command.type, resultData, event(environment, "effect.instructionAcknowledged", resultData));
+        }
         case "equipment.setEquipped": {
           const actor = await getActor(environment, command.actorUuid, true);
           const item = getEmbeddedItem(actor, command.itemId, ["weapon", "armor"]);
@@ -224,37 +274,65 @@ export function createCommandExecutor(
           return success(command.type, data, event(environment, "equipment.equipped", data));
         }
         case "equipment.applyWear": {
+          requireGm(environment, "apply direct equipment Wear");
           const actor = await getActor(environment, command.actorUuid, true);
-          const item = getEmbeddedItem(actor, command.itemId, ["weapon", "armor"]);
+          const item = getEmbeddedItem(actor, command.itemUuid, ["weapon", "armor"]);
           assertNonNegativeInteger(command.amount, "Equipment Wear amount");
+          if (command.amount < 1) throw new Error("Equipment Wear amount must be positive.");
+          const receipt = existingEquipmentReceipt(item, command.commandId, equipmentCommandHash(command));
+          if (receipt) return { ok: true, commandType: command.type, data: structuredClone(receipt.result), events: [] };
+          const beforeRevision = equipmentSourceRevision(item);
+          if (beforeRevision !== command.expectedItemSourceRevision) throw new Error("ITEM_REVISION_CONFLICT");
+          const previousWear = equipmentWearSnapshot(item);
+          let data: Record<string, unknown>;
+          let changes: Record<string, unknown>;
           if (item.type === "weapon") {
             if (command.location !== undefined) throw new Error("Weapon Wear does not use a Hit Location.");
+            assertSupportedWearQualities(item);
             const durability = applyWeaponWear(item.system as WeaponData, command.amount);
-            await item.update({ "system.wear": durability.wear });
-            const data = { actorUuid: actor.uuid, itemId: item.id, itemType: item.type, ...durability };
-            return success(command.type, data, event(environment, "equipment.wearApplied", data));
+            changes = { "system.wear": durability.wear };
+            data = { actorUuid: actor.uuid, itemId: item.id, itemUuid: item.uuid, itemType: item.type, ...durability };
+          } else {
+            const location = requireLocation(command.location, "Armor Wear");
+            const durability = applyArmorWear(item.system as ArmorData, location, command.amount);
+            changes = { [`system.wearByLocation.${location}`]: durability.wearByLocation[location] };
+            data = { actorUuid: actor.uuid, itemId: item.id, itemUuid: item.uuid, itemType: item.type, location, ...durability };
           }
-          const location = requireLocation(command.location, "Armor Wear");
-          const durability = applyArmorWear(item.system as ArmorData, location, command.amount);
-          await item.update({ [`system.wearByLocation.${location}`]: durability.wearByLocation[location] });
-          const data = { actorUuid: actor.uuid, itemId: item.id, itemType: item.type, location, ...durability };
+          applyEquipmentChangesLocally(item, changes);
+          const afterRevision = equipmentSourceRevision(item);
+          const commandReceipt = makeEquipmentReceipt(command.commandId, command.type, equipmentCommandHash(command), beforeRevision, afterRevision, previousWear, equipmentWearSnapshot(item), environment.now(), data);
+          await item.update({ ...changes, "system.commandReceipts": [...equipmentReceipts(item), commandReceipt] });
           return success(command.type, data, event(environment, "equipment.wearApplied", data));
         }
         case "equipment.setWear": {
+          requireGm(environment, "set direct equipment Wear");
           const actor = await getActor(environment, command.actorUuid, true);
-          const item = getEmbeddedItem(actor, command.itemId, ["weapon", "armor"]);
-          assertNonNegativeInteger(command.wear, "Equipment Wear");
+          const item = getEmbeddedItem(actor, command.itemUuid, ["weapon", "armor"]);
+          assertNonNegativeInteger(command.resultingWear, "Equipment Wear");
+          if (!command.reason.trim()) throw new Error("Direct Wear corrections require an audit reason.");
+          const receipt = existingEquipmentReceipt(item, command.commandId, equipmentCommandHash(command));
+          if (receipt) return { ok: true, commandType: command.type, data: structuredClone(receipt.result), events: [] };
+          const beforeRevision = equipmentSourceRevision(item);
+          if (beforeRevision !== command.expectedItemSourceRevision) throw new Error("ITEM_REVISION_CONFLICT");
+          const previousWear = equipmentWearSnapshot(item);
+          let data: Record<string, unknown>;
+          let changes: Record<string, unknown>;
           if (item.type === "weapon") {
             if (command.location !== undefined) throw new Error("Weapon Wear does not use a Hit Location.");
-            const durability = setWeaponWear(item.system as WeaponData, command.wear);
-            await item.update({ "system.wear": durability.wear });
-            const data = { actorUuid: actor.uuid, itemId: item.id, itemType: item.type, ...durability };
-            return success(command.type, data, event(environment, "equipment.wearSet", data));
+            assertSupportedWearQualities(item);
+            const durability = setWeaponWear(item.system as WeaponData, command.resultingWear);
+            changes = { "system.wear": durability.wear };
+            data = { actorUuid: actor.uuid, itemId: item.id, itemUuid: item.uuid, itemType: item.type, reason: command.reason, ...durability };
+          } else {
+            const location = requireLocation(command.location, "Armor Wear");
+            const durability = setArmorWear(item.system as ArmorData, location, command.resultingWear);
+            changes = { [`system.wearByLocation.${location}`]: durability.wearByLocation[location] };
+            data = { actorUuid: actor.uuid, itemId: item.id, itemUuid: item.uuid, itemType: item.type, location, reason: command.reason, ...durability };
           }
-          const location = requireLocation(command.location, "Armor Wear");
-          const durability = setArmorWear(item.system as ArmorData, location, command.wear);
-          await item.update({ [`system.wearByLocation.${location}`]: durability.wearByLocation[location] });
-          const data = { actorUuid: actor.uuid, itemId: item.id, itemType: item.type, location, ...durability };
+          applyEquipmentChangesLocally(item, changes);
+          const afterRevision = equipmentSourceRevision(item);
+          const commandReceipt = makeEquipmentReceipt(command.commandId, command.type, equipmentCommandHash(command), beforeRevision, afterRevision, previousWear, equipmentWearSnapshot(item), environment.now(), data);
+          await item.update({ ...changes, "system.commandReceipts": [...equipmentReceipts(item), commandReceipt] });
           return success(command.type, data, event(environment, "equipment.wearSet", data));
         }
         case "injury.create": {
@@ -415,16 +493,101 @@ async function getActor(
 
 function getEmbeddedItem(
   actor: FoundryActorDocument,
-  itemId: string,
+  itemIdOrUuid: string,
   allowedTypes: readonly string[],
 ): FoundryItemDocument {
-  const item = actor.items.get(itemId);
-  if (!item) throw new Error(`Embedded Item not found on ${actor.name}: ${itemId}`);
-  if (item.parent !== actor) throw new Error(`Item ${itemId} does not belong to ${actor.name}.`);
+  const uuidId = itemIdOrUuid.split(".").at(-1) ?? itemIdOrUuid;
+  const direct = actor.items.get(itemIdOrUuid) ?? actor.items.get(uuidId);
+  const candidates = [...actor.items].map((entry) => (
+    Array.isArray(entry) ? entry[1] : entry
+  )) as FoundryItemDocument[];
+  const item = direct ?? candidates.find((candidate) => (
+    candidate.uuid === itemIdOrUuid || candidate.id === itemIdOrUuid
+  ));
+  if (!item) throw new Error(`Embedded Item not found on ${actor.name}: ${itemIdOrUuid}`);
+  if (item.parent !== actor) throw new Error(`Item ${itemIdOrUuid} does not belong to ${actor.name}.`);
   if (!allowedTypes.includes(item.type)) {
-    throw new Error(`Item ${itemId} must be ${allowedTypes.join(" or ")}; received ${item.type}.`);
+    throw new Error(`Item ${itemIdOrUuid} must be ${allowedTypes.join(" or ")}; received ${item.type}.`);
   }
   return item;
+}
+
+function assertSupportedWearQualities(item: FoundryItemDocument): void {
+  const unsupported = unsupportedWeaponQualityIds((item.system as WeaponData).traitIds ?? []);
+  if (unsupported.length) throw new Error(`Unsupported Weapon qualities: ${unsupported.join(", ")}.`);
+}
+
+export function equipmentSourceRevision(item: FoundryItemDocument): string {
+  const mechanical = structuredClone(item.system) as Record<string, unknown>;
+  delete mechanical.commandReceipts;
+  return stableHash({ itemUuid: item.uuid, type: item.type, system: mechanical });
+}
+
+function equipmentCommandHash(command: Extract<WitchIronCommand, { type: "equipment.applyWear" | "equipment.setWear" }>): string {
+  return stableHash(command);
+}
+
+function equipmentReceipts(item: FoundryItemDocument): EquipmentCommandReceiptV1[] {
+  return Array.isArray(item.system.commandReceipts) ? structuredClone(item.system.commandReceipts) : [];
+}
+
+function existingEquipmentReceipt(item: FoundryItemDocument, commandId: string, commandHash: string): EquipmentCommandReceiptV1 | undefined {
+  const receipt = equipmentReceipts(item).find((candidate) => candidate.commandId === commandId);
+  if (receipt && receipt.commandHash !== commandHash) throw new Error("COMMAND_ID_REUSE_CONFLICT");
+  return receipt?.state === "applied" ? receipt : undefined;
+}
+
+function equipmentWearSnapshot(item: FoundryItemDocument): number | Record<HitLocation, number> {
+  return item.type === "weapon"
+    ? Number(item.system.wear ?? 0)
+    : structuredClone(item.system.wearByLocation ?? Object.fromEntries(HIT_LOCATIONS.map((location) => [location, 0])));
+}
+
+function applyEquipmentChangesLocally(item: FoundryItemDocument, changes: Record<string, unknown>): void {
+  for (const [path, value] of Object.entries(changes)) {
+    if (path === "system.wear") item.system.wear = value;
+    else if (path.startsWith("system.wearByLocation.")) {
+      const location = path.slice("system.wearByLocation.".length);
+      item.system.wearByLocation ??= {};
+      item.system.wearByLocation[location] = value;
+    }
+  }
+}
+
+function makeEquipmentReceipt(
+  commandId: string,
+  commandType: EquipmentCommandReceiptV1["commandType"],
+  commandHash: string,
+  itemSourceRevisionBefore: string,
+  itemSourceRevisionAfter: string,
+  previousWear: number | Record<HitLocation, number>,
+  resultingWear: number | Record<HitLocation, number>,
+  createdAt: number,
+  result: Record<string, unknown>,
+): EquipmentCommandReceiptV1 {
+  return {
+    schemaVersion: 1, commandId, commandHash, commandType, state: "applied",
+    itemSourceRevisionBefore, itemSourceRevisionAfter, previousWear, resultingWear,
+    createdAt, result: structuredClone(result),
+  };
+}
+
+function stableHash(value: unknown): string {
+  const input = stableStringify(value);
+  let hash = 2166136261;
+  for (let index = 0; index < input.length; index += 1) {
+    hash ^= input.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `fnv1a:${(hash >>> 0).toString(16).padStart(8, "0")}`;
+}
+
+function stableStringify(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableStringify).join(",")}]`;
+  if (value && typeof value === "object") {
+    return `{${Object.entries(value as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b)).map(([key, nested]) => `${JSON.stringify(key)}:${stableStringify(nested)}`).join(",")}}`;
+  }
+  return JSON.stringify(value);
 }
 
 function requireLocation(location: HitLocation | undefined, label: string): HitLocation {

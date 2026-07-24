@@ -61,6 +61,7 @@ export class WeaponDataModel extends foundry.abstract.TypeDataModel {
   declare traitIds: string[];
   declare encumbrance: number;
   declare description: string;
+  declare commandReceipts: WeaponData["commandReceipts"];
 
   static defineSchema(): Record<string, unknown> {
     return {
@@ -77,6 +78,7 @@ export class WeaponDataModel extends foundry.abstract.TypeDataModel {
       traitIds: idArrayField(),
       encumbrance: new NumberField({ required: true, nullable: false, min: 0, initial: 0 }),
       description: new StringField({ required: true, nullable: false, initial: "" }),
+      commandReceipts: new ArrayField(new ObjectField(), { initial: [] }),
     };
   }
 
@@ -101,6 +103,7 @@ export class ArmorDataModel extends foundry.abstract.TypeDataModel {
   declare traitIds: string[];
   declare encumbrance: number;
   declare description: string;
+  declare commandReceipts: ArmorData["commandReceipts"];
 
   static defineSchema(): Record<string, unknown> {
     return {
@@ -115,6 +118,7 @@ export class ArmorDataModel extends foundry.abstract.TypeDataModel {
       traitIds: idArrayField(),
       encumbrance: new NumberField({ required: true, nullable: false, min: 0, initial: 0 }),
       description: new StringField({ required: true, nullable: false, initial: "" }),
+      commandReceipts: new ArrayField(new ObjectField(), { initial: [] }),
     };
   }
 

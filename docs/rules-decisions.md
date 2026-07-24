@@ -77,3 +77,14 @@ Open question: confirm whether the document's alternate `95-00` wording exists i
 - **Project Access/Gravity:** stable effect-entry structure is reserved, but absent rules content displays “Project effect content not yet encoded.”
 - **Shared versus personal Lines:** the model is cardinality-neutral. Worlds may hold multiple Lines and Lines may have multiple owners; setup history does not derive from current users.
 - **Multiple active Descendants:** 1.0 permits one active member per Line and fails closed on a second. A future explicit campaign option must define multi-active behavior.
+
+## 1.1 GM Operations Hub decisions
+
+- Manual Condition sources are authored by the server and reversible. Clients supply only the source kind and label.
+- Registered external Hub providers are disabled in 1.1.
+- The hidden Hub JournalEntry rejects ordinary sheet access and direct update/delete operations.
+- Meteoric Iron prevents Weapon Battle Wear only; audited direct durability Wear remains legal.
+- Condition changes never trigger the mortal d6 automatically.
+- Custom non-percentile Quarrels, free Luck adjustment, trusted final Hits, and arbitrary formulas remain deferred.
+- Preview may record selection, Damage, location, and Check randomness. Effect dice for Armor Wear, Injury specificity/quantity, and Mob Area materialize only in a persisted committing batch.
+- Independent structured Area Harm forces Torso. Canonical Called Shot targeting is not a legal Area substitute.

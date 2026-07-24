@@ -99,6 +99,7 @@ test("combat anatomy and HUD templates use accessible native controls and one ro
   assert.doesNotMatch(actions, /dataset\.wiResponseManeuver|dataset\.wiResponseStat|dataset\.wiResponseWeapon/);
   assert.match(actions, /record\.status === \"readyToResolve\"[\s\S]*resolveAutomatically/);
   assert.match(actions, /if \(existingCard\) existingCard\.outerHTML = renderCombatWorkflowCard\(record\)/);
+  assert.match(actions, /if \(!record\)[\s\S]*data-wi-injury-uuid[\s\S]*openLinkedInjury/);
   assert.match(actions, /confirmCombatCancellation/);
   assert.doesNotMatch(actions, /\bprompt\s*\(/);
   assert.match(body, /role=\"group\" aria-label=\"Hit Locations\"/);

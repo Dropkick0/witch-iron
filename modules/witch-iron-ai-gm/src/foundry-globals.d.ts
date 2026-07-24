@@ -7,6 +7,7 @@ declare global {
   };
 
   const game: {
+    user: { isGM: boolean };
     witchIron?: { api: WitchIronSystemApi };
     witchIronAiGm?: unknown;
   };

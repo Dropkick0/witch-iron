@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { WitchIronEvent } from "@witch-iron/contracts";
-import { createCommandExecutor, type CommandEnvironment } from "../src/commands.ts";
+import { createCommandExecutor, equipmentSourceRevision, type CommandEnvironment } from "../src/commands.ts";
 
 function harness(owner = true, gm = true) {
   const events: WitchIronEvent[] = [];
@@ -184,8 +184,10 @@ test("equipment commands enforce ownership and never partially update", async ()
   const fixture = harness(false);
   const result = await fixture.execute({
     type: "equipment.applyWear",
+    commandId: "wear-denied",
     actorUuid: fixture.actor.uuid,
-    itemId: fixture.weapon.id,
+    itemUuid: fixture.weapon.uuid,
+    expectedItemSourceRevision: equipmentSourceRevision(fixture.weapon),
     amount: 2,
   });
   assert.equal(result.ok, false);
@@ -198,24 +200,30 @@ test("Weapon and Armor Wear commands use deterministic durability rules", async 
   const fixture = harness();
   const weapon = await fixture.execute({
     type: "equipment.applyWear",
+    commandId: "wear-weapon",
     actorUuid: fixture.actor.uuid,
-    itemId: fixture.weapon.id,
+    itemUuid: fixture.weapon.uuid,
+    expectedItemSourceRevision: equipmentSourceRevision(fixture.weapon),
     amount: 2,
   });
   assert.equal(weapon.ok, true);
   assert.equal((weapon.data as any).effectiveDamage, 3);
-  assert.deepEqual(fixture.itemUpdates[0], { "system.wear": 3 });
+  assert.equal(fixture.itemUpdates[0]?.["system.wear"], 3);
+  assert.equal(Array.isArray(fixture.itemUpdates[0]?.["system.commandReceipts"]), true);
 
   const armor = await fixture.execute({
     type: "equipment.applyWear",
+    commandId: "wear-armor",
     actorUuid: fixture.actor.uuid,
-    itemId: fixture.armor.id,
+    itemUuid: fixture.armor.uuid,
+    expectedItemSourceRevision: equipmentSourceRevision(fixture.armor),
     location: "torso",
     amount: 3,
   });
   assert.equal(armor.ok, true);
   assert.equal((armor.data as any).effectiveArmorByLocation.torso, 1);
-  assert.deepEqual(fixture.itemUpdates[1], { "system.wearByLocation.torso": 3 });
+  assert.equal(fixture.itemUpdates[1]?.["system.wearByLocation.torso"], 3);
+  assert.equal(Array.isArray(fixture.itemUpdates[1]?.["system.commandReceipts"]), true);
   assert.equal(Object.isFrozen((armor.events[0]?.payload as any).effectiveArmorByLocation), true);
 });
 
@@ -223,8 +231,10 @@ test("equipment commands reject uncovered locations, wrong types, and missing ID
   const fixture = harness();
   const uncovered = await fixture.execute({
     type: "equipment.applyWear",
+    commandId: "wear-uncovered",
     actorUuid: fixture.actor.uuid,
-    itemId: fixture.armor.id,
+    itemUuid: fixture.armor.uuid,
+    expectedItemSourceRevision: equipmentSourceRevision(fixture.armor),
     location: "head",
     amount: 1,
   });
@@ -236,15 +246,21 @@ test("equipment commands reject uncovered locations, wrong types, and missing ID
   });
   const missingItem = await fixture.execute({
     type: "equipment.setWear",
+    commandId: "wear-missing-item",
     actorUuid: fixture.actor.uuid,
-    itemId: "missing",
-    wear: 1,
+    itemUuid: "missing",
+    expectedItemSourceRevision: "missing",
+    resultingWear: 1,
+    reason: "test",
   });
   const missingActor = await fixture.execute({
     type: "equipment.setWear",
+    commandId: "wear-missing-actor",
     actorUuid: "Actor.missing",
-    itemId: fixture.weapon.id,
-    wear: 1,
+    itemUuid: fixture.weapon.uuid,
+    expectedItemSourceRevision: equipmentSourceRevision(fixture.weapon),
+    resultingWear: 1,
+    reason: "test",
   });
   const invalidEquipped = await fixture.execute({
     type: "equipment.setEquipped",

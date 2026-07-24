@@ -835,3 +835,58 @@
 @media (max-width: 560px) {
   .witch-iron .wi-mob-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* 1.1 GM Operations Hub */
+.witch-iron-gm-hub {
+  --gmh-ink: #271e25;
+  --gmh-bone: #eadfc6;
+  --gmh-paper: #f3ead6;
+  --gmh-crimson: #7f2026;
+  --gmh-brass: #9c8263;
+  min-width: 500px;
+  min-height: 420px;
+  color: var(--gmh-ink);
+}
+.witch-iron-gm-hub .window-content { padding: 0; overflow: hidden; background: var(--gmh-bone); }
+.gm-hub-shell { height: 100%; display: grid; grid-template-rows: auto auto minmax(0, 1fr); background: var(--gmh-bone); }
+.gm-hub-target-bar { display: grid; grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr)); align-items: center; gap: .4rem; padding: .5rem; color: #efe4cc; background: #171416; border-bottom: 2px solid var(--gmh-crimson); }
+.gm-hub-target-bar input, .gm-hub-target-bar select { min-width: 0; height: 2rem; color: var(--gmh-ink); background: #f5ecd8; }
+.gm-hub-target-bar label { display: flex; align-items: center; gap: .25rem; }
+.gm-hub-target-bar label input { width: 3.5rem; }
+.gm-hub-tabs { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 1px; background: #5c4d42; }
+.gm-hub-tabs button { margin: 0; border: 0; border-radius: 0; color: #eee4cb; background: #302b2c; }
+.gm-hub-tabs button.active { color: #fff4dd; background: var(--gmh-crimson); box-shadow: inset 0 -3px #c9ad7b; }
+.gm-hub-tabs i { margin-right: .3rem; }
+.gm-hub-body { min-height: 0; overflow: auto; padding: .75rem; }
+.gm-hub-procedure, .gm-hub-history article, .gm-hub-preview { border: 1px solid #86745e; background: var(--gmh-paper); box-shadow: 0 1px 3px #0004; }
+.gm-hub-procedure { padding: .7rem; }
+.gm-hub-provider { display: grid; grid-template-columns: auto minmax(15rem, 1fr); align-items: center; gap: .6rem; margin-bottom: .75rem; font-size: 1.05rem; font-weight: 700; }
+.gm-hub-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .55rem; }
+.gm-hub-grid label { display: grid; gap: .2rem; }
+.gm-hub-grid .wide { grid-column: 1 / -1; }
+.gm-hub-grid input, .gm-hub-grid select, .gm-hub-grid textarea, .gm-hub-provider select { color: var(--gmh-ink); background: #fff8e8; border: 1px solid #8d7961; }
+.gm-hub-grid textarea { min-height: 3.5rem; resize: vertical; }
+.gm-hub-actions { display: flex; justify-content: flex-end; align-items: end; gap: .6rem; margin-top: .75rem; padding-top: .6rem; border-top: 1px solid #aa9a82; }
+.gm-hub-actions label { display: grid; gap: .15rem; margin-right: auto; }
+.gm-hub-actions button, .gm-hub-preview footer button { color: #f8ead0; background: var(--gmh-crimson); border: 1px solid #4d1115; }
+.gm-hub-warning, .gm-hub-disabled { padding: .65rem; border: 1px solid #8c2329; background: #ffe8d2; }
+.gm-hub-preview { position: absolute; right: .75rem; bottom: .75rem; width: min(24rem, calc(100% - 1.5rem)); max-height: 55%; overflow: auto; padding: .65rem; border-width: 2px; border-color: var(--gmh-crimson); z-index: 2; }
+.gm-hub-preview header, .gm-hub-preview footer, .gm-hub-history header { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+.gm-hub-preview h2, .gm-hub-history h2 { margin: 0; color: var(--gmh-crimson); font-family: "WI IM FELL English", serif; }
+.gm-hub-preview article { margin: .35rem 0; padding: .35rem; border: 1px solid #b1a187; background: #fff7e5; }
+.gm-hub-preview footer { margin-top: .5rem; }
+.gm-hub-preview .warning, .gm-modified { color: var(--gmh-crimson); font-weight: 700; }
+.gm-hub-history { display: grid; gap: .5rem; }
+.gm-hub-history article { padding: .55rem; }
+.gm-hub-history article p { margin: .25rem 0; border-top: 1px dotted #9c8c75; }
+.gm-hub-pinned .window-header { cursor: not-allowed; }
+.gm-hub-compact .gm-hub-tabs span, .gm-hub-compact .gm-hub-provider { font-size: .8rem; }
+.gm-hub-compact .gm-hub-body, .gm-hub-compact .gm-hub-preview { display: none; }
+.gm-hub-compact { min-height: 150px; }
+@media (max-width: 700px) {
+  .gm-hub-target-bar { grid-template-columns: 1fr 1fr auto auto; }
+  .gm-hub-target-bar strong, .gm-hub-target-bar > input { grid-column: 1 / -1; }
+  .gm-hub-tabs button span { display: none; }
+  .gm-hub-grid { grid-template-columns: 1fr; }
+  .gm-hub-grid .wide { grid-column: auto; }
+}

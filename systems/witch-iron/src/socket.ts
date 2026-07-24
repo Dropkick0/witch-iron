@@ -1,6 +1,7 @@
 import type { CommandResult, WitchIronCommand } from "@witch-iron/contracts";
 import { createCommandExecutor } from "./commands.ts";
 import { createCommandId } from "./ids.ts";
+import { createFoundryGmHubService } from "./gm-hub-foundry.ts";
 
 const CHANNEL = "system.witch-iron";
 const TIMEOUT_MS = 8000;
@@ -75,12 +76,17 @@ export async function executeRepresentedSocketCommand(
   represented: FoundryUser | undefined,
   factory: typeof createCommandExecutor = createCommandExecutor,
 ): Promise<CommandResult> {
-  if (!payload.command?.type || !["combat.", "mob.", "campaign.", "line."].some((prefix) => payload.command.type.startsWith(prefix))) {
-    return { ok: false, commandType: "combat.cancel", error: "The Witch Iron action socket accepts only combat, Mob, Campaign, or Line validated system commands.", events: [] };
+  if (!payload.command?.type || !["combat.", "mob.", "campaign.", "line.", "gmHub."].some((prefix) => payload.command.type.startsWith(prefix))) {
+    return { ok: false, commandType: "combat.cancel", error: "The Witch Iron action socket accepts only combat, Mob, Campaign, Line, or GM Hub validated system commands.", events: [] };
   }
   if (!represented?.active || represented.id !== payload.userId) return failure(payload.command, "The represented user is not active.");
   if (!("commandId" in payload.command) || payload.command.commandId !== payload.commandId) return failure(payload.command, "Socket command ID mismatch.");
   const execute = factory({ user: () => ({ id: represented.id, isGM: represented.isGM }) });
+  if (payload.command.type.startsWith("gmHub.")) {
+    if (!represented.isGM) return failure(payload.command, "Foundry GM permission is required for GM Hub commands.");
+    return createFoundryGmHubService(execute, () => ({ id: represented.id, isGM: represented.isGM }))
+      .executeCommand(payload.command as import("@witch-iron/contracts").GmHubCommand);
+  }
   return execute(payload.command);
 }
 

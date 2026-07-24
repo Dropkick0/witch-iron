@@ -1,0 +1,148 @@
+<form class="gm-hub-shell" data-tooltip-direction="UP">
+  <header class="gm-hub-target-bar">
+    <strong><i class="fa-solid fa-crosshairs"></i> Targets</strong>
+    <select name="targetMode" aria-label="Target mode">
+      <option value="selectedTokens">Selected Tokens</option>
+      <option value="chosenActors">Chosen Actors</option>
+      <option value="chosenPlayerCharacters">Chosen active PCs</option>
+      <option value="randomPlayerCharacters">Random active PCs</option>
+      <option value="allPlayerCharacters">All active PCs</option>
+      <option value="sceneActors">Scene Actors</option>
+      <option value="savedGroup">Saved Group</option>
+    </select>
+    <input name="actorUuids" placeholder="Actor UUIDs (comma separated)" aria-label="Actor UUIDs">
+    <label>Random <input name="randomCount" type="number" min="1" step="1" value="1"></label>
+    <input name="sceneUuid" placeholder="Scene UUID" aria-label="Scene UUID">
+    <input name="savedGroupId" placeholder="Saved group ID" aria-label="Saved group ID">
+    <label>Mob <select name="mobFilter"><option value="include">Include</option><option value="exclude">Exclude</option><option value="only">Only</option></select></label>
+    <label>Has Condition <select name="conditionFilterId"><option value="">Any</option>{{#each conditionIds}}<option value="{{id}}">{{label}}</option>{{/each}}</select></label>
+    <button type="button" data-action="togglePin" title="Pin window"><i class="fa-solid fa-thumbtack"></i></button>
+    <button type="button" data-action="toggleCompact" title="Compact layout"><i class="fa-solid fa-compress"></i></button>
+    <button type="button" data-action="resetPosition" title="Reset window position"><i class="fa-solid fa-arrows-rotate"></i></button>
+  </header>
+
+  <nav class="gm-hub-tabs" aria-label="GM Hub sections">
+    {{#each tabs}}<button type="button" data-action="selectTab" data-tab="{{id}}" class="{{#if active}}active{{/if}}"><i class="fa-solid {{icon}}"></i><span>{{label}}</span></button>{{/each}}
+  </nav>
+
+  <main class="gm-hub-body">
+    {{#unless availability.available}}<div class="gm-hub-warning"><strong>Unavailable:</strong> {{availability.reason}}</div>{{/unless}}
+    {{#if (eq state.activeTab "history")}}
+      <section class="gm-hub-history">
+        <header><h2>Immutable Batch History</h2><button type="button" data-action="refreshHistory"><i class="fa-solid fa-rotate"></i> Refresh</button></header>
+        {{#each history}}<article><strong>{{providerId}}</strong> · {{state}} · {{timestamp}}<div>{{batchId}}</div>{{#each targets}}<p><strong>{{displayName}}</strong> — {{state}} — {{summary}}</p>{{/each}}</article>{{else}}<p>No Hub batches yet.</p>{{/each}}
+      </section>
+    {{else}}
+      <section class="gm-hub-procedure">
+        <label class="gm-hub-provider">Procedure
+          <select name="providerId" data-action="selectProvider">{{#each providers}}<option value="{{id}}" {{#if selected}}selected{{/if}} {{#unless availability.enabled}}disabled{{/unless}}>{{label}}{{#unless availability.enabled}} — {{availability.reason}}{{/unless}}</option>{{/each}}</select>
+        </label>
+        {{#if isCondition}}
+          <div class="gm-hub-grid">
+            {{#if isConditionRating}}
+            <label>Condition <select name="conditionId">{{#each conditionIds}}<option value="{{id}}">{{label}}</option>{{/each}}</select></label>
+            <label>Rating / amount <input name="rating" type="number" min="1" step="1" value="1"></label>
+            <label>Location <select name="location"><option value="">None</option>{{#each locations}}<option value="{{id}}">{{label}}</option>{{/each}}</select></label>
+            {{/if}}
+            {{#if isContributionAction}}
+            <label class="wide">Exact contribution IDs <textarea name="contributionIds" placeholder="Actor.uuid = contribution-id" required></textarea></label>
+            {{/if}}
+            {{#unless isReconcile}}
+            <label>Source <select name="sourceKind"><option value="gmManual">GM Manual</option><option value="environmental">Environmental</option></select></label>
+            <label class="wide">Source label <input name="sourceLabel" value="GM Operations Hub"></label>
+            {{/unless}}
+            <label class="wide">Audit reason <textarea name="reason"></textarea></label>
+          </div>
+        {{/if}}
+        {{#if isQuarrel}}
+          <div class="gm-hub-grid">
+            {{#if isFixedHitsQuarrel}}
+            <label>Acting stat <select name="actingStatId"><option value="muscle">Muscle</option><option value="robustness">Robustness</option><option value="agility">Agility</option><option value="quickness">Quickness</option><option value="finesse">Finesse</option><option value="intelligence">Intelligence</option><option value="willpower">Willpower</option><option value="personality">Personality</option><option value="score">NPC Score</option></select></label>
+            <label>Fixed opposition Hits <input name="fixedHits" type="number" step="1" value="0"></label>
+            <label class="wide">Opposition label <input name="difficultyLabel" value="Opposition"></label>
+            <fieldset class="wide gm-hub-check-side">
+              <legend>Acting Check</legend>
+              <label><input name="actingReverse" type="checkbox"> Reverse digits</label>
+              <label>Manual d100 <input name="actingManualRoll" type="number" min="1" max="100" step="1"></label>
+              <label class="wide">Manual-roll reason <input name="actingManualReason"></label>
+              <label class="wide">Situational modifiers <textarea name="actingSituational" placeholder="Label | target % delta | +Hits delta"></textarea></label>
+              <label class="wide">Disable required modifier IDs <input name="actingDisabledRequired"></label>
+              <label class="wide">Force optional modifier IDs <input name="actingForcedOptional"></label>
+              <label class="wide">Override reason <input name="actingOverrideReason"></label>
+            </fieldset>
+            {{/if}}
+            {{#if isOpposedQuarrel}}
+            <fieldset class="wide gm-hub-check-side">
+              <legend>Initiator Check</legend>
+              <label>Initiator stat <select name="initiatorStatId"><option value="muscle">Muscle</option><option value="robustness">Robustness</option><option value="agility">Agility</option><option value="quickness">Quickness</option><option value="finesse">Finesse</option><option value="intelligence">Intelligence</option><option value="willpower">Willpower</option><option value="personality">Personality</option><option value="score">NPC Score</option></select></label>
+              <label><input name="initiatorReverse" type="checkbox"> Reverse digits</label>
+              <label>Manual d100 <input name="initiatorManualRoll" type="number" min="1" max="100" step="1"></label>
+              <label class="wide">Manual-roll reason <input name="initiatorManualReason"></label>
+              <label class="wide">Situational modifiers <textarea name="initiatorSituational" placeholder="Label | target % delta | +Hits delta"></textarea></label>
+              <label class="wide">Disable required modifier IDs <input name="initiatorDisabledRequired"></label>
+              <label class="wide">Force optional modifier IDs <input name="initiatorForcedOptional"></label>
+              <label class="wide">Override reason <input name="initiatorOverrideReason"></label>
+            </fieldset>
+            <fieldset class="wide gm-hub-check-side">
+              <legend>Opposition Check</legend>
+              <label>Opposition stat <select name="oppositionStatId"><option value="muscle">Muscle</option><option value="robustness">Robustness</option><option value="agility">Agility</option><option value="quickness">Quickness</option><option value="finesse">Finesse</option><option value="intelligence">Intelligence</option><option value="willpower">Willpower</option><option value="personality">Personality</option><option value="score">NPC Score</option></select></label>
+              <label><input name="oppositionReverse" type="checkbox"> Reverse digits</label>
+              <label>Manual d100 <input name="oppositionManualRoll" type="number" min="1" max="100" step="1"></label>
+              <label class="wide">Manual-roll reason <input name="oppositionManualReason"></label>
+              <label class="wide">Situational modifiers <textarea name="oppositionSituational" placeholder="Label | target % delta | +Hits delta"></textarea></label>
+              <label class="wide">Disable required modifier IDs <input name="oppositionDisabledRequired"></label>
+              <label class="wide">Force optional modifier IDs <input name="oppositionForcedOptional"></label>
+              <label class="wide">Override reason <input name="oppositionOverrideReason"></label>
+            </fieldset>
+            {{/if}}
+          </div>
+          <p class="hint">Checks use the universal Check Builder. Current Luck is read-only; spending Luck requires a shared revisioned debit/refund transaction.</p>
+        {{/if}}
+        {{#if isHarm}}
+          <div class="gm-hub-grid">
+            <label>Damage source <select name="damageSourceKind"><option value="fixed">Fixed</option><option value="dice">Dice</option><option value="fixedPlusDice">Fixed + dice</option>{{#if isIncomingHarm}}<option value="weaponBacked">Equipped Weapon</option><option value="existingCombatResult">Existing combat result</option>{{/if}}</select></label>
+            <label>Fixed Damage <input name="damage" type="number" min="0" step="1" value="0"></label>
+            <label>Dice count <input name="diceCount" type="number" min="0" step="1" value="0"></label>
+            <label>Die faces <input name="dieFaces" type="number" min="1" step="1" value="6"></label>
+            <label class="wide">Attacker Actor UUID <input name="attackerActorUuid"></label>
+            <label class="wide">Equipped Weapon Item UUID <input name="weaponItemUuid"></label>
+            <label class="wide">Existing combat ChatMessage UUID <input name="workflowMessageUuid"></label>
+            <label>Location mode <select name="locationKind"><option value="general">General</option><option value="canonicalTarget">Canonical target</option><option value="randomGeneral">Random general</option><option value="randomSpecific">Random specific</option></select></label>
+            <label>Location <select name="location">{{#each locations}}<option value="{{id}}">{{label}}</option>{{/each}}</select></label>
+            <label>Location roll <select name="locationRollPolicy"><option value="perTarget">Per target</option><option value="shared">Shared</option></select></label>
+            <label>Weapon Battle Wear <input name="weaponWear" type="number" min="0" step="1" value="0"></label>
+            <label>Roll policy <select name="rollPolicy"><option value="shared">Shared roll</option><option value="perTarget">Per target</option></select></label>
+            <label>Independent Area radius (ft) <input name="areaRadiusFeet" type="number" min="0" max="500" step="5" value="0"></label>
+            <label class="wide">Armor Wear allocations <textarea name="armorWearAllocations" placeholder="Actor UUID | Armor Item UUID | torso | 1"></textarea></label>
+            <label class="wide">Canonical Injury target ID <input name="injuryTargetId" placeholder="e.g. left-eye"></label>
+            <label class="wide">GM bypass reason <textarea name="reason"></textarea></label>
+          </div>
+        {{/if}}
+        {{#if isWear}}
+          <div class="gm-hub-grid">
+            <label class="wide">Embedded Item UUID <input name="itemUuid" required></label>
+            <label>Wear <input name="wear" type="number" min="0" step="1" value="1"></label>
+            <label>Armor location <select name="location"><option value="">Weapon / none</option>{{#each locations}}<option value="{{id}}">{{label}}</option>{{/each}}</select></label>
+            <label class="wide">Correction reason <textarea name="reason"></textarea></label>
+          </div>
+        {{/if}}
+        {{#if isMob}}<p>Preview the selected Mob’s authoritative projection or current Rout checkpoint. These controls do not invent a Rout result.</p>{{/if}}
+        {{#unless provider.availability.enabled}}<div class="gm-hub-disabled">{{provider.availability.reason}}</div>{{/unless}}
+        <footer class="gm-hub-actions">
+          <label>Visibility <select name="visibility"><option value="public">Public</option><option value="gmOnly">GM only</option><option value="whisperAffectedOwners">Affected owners</option><option value="auditOnly">Audit only</option></select></label>
+          <button type="submit" data-action="prepare" {{#unless availability.available}}disabled{{/unless}} {{#unless provider.availability.enabled}}disabled{{/unless}}><i class="fa-solid fa-eye"></i> Prepare Preview</button>
+        </footer>
+      </section>
+    {{/if}}
+  </main>
+
+  {{#if preview}}
+    <aside class="gm-hub-preview" aria-live="polite">
+      <header><h2>{{preview.presentation.title}}</h2><strong>Prepared · revision {{preview.revision}}</strong></header>
+      <p>{{preview.presentation.summary}}</p>
+      {{#each preview.targetPlans}}<article class="{{#unless legal}}illegal{{/unless}}"><strong>{{actorUuid}}</strong>{{#each steps}}<div>{{label}}</div>{{/each}}{{#each warnings}}<p class="warning">{{this}}</p>{{/each}}</article>{{/each}}
+      {{#if preview.presentation.gmModified}}<strong class="gm-modified">GM Modified</strong>{{/if}}
+      <footer><button type="button" data-action="cancelPreview">Cancel</button><button type="button" data-action="apply"><i class="fa-solid {{#if isNavigation}}fa-arrow-up-right-from-square{{else}}fa-check{{/if}}"></i> {{applyLabel}}</button></footer>
+    </aside>
+  {{/if}}
+</form>

@@ -11,11 +11,13 @@ declare const game: {
     get(namespace: string, key: string): unknown;
     set(namespace: string, key: string, value: unknown): Promise<unknown>;
   };
+  i18n: { localize(key: string): string };
   user: FoundryUser;
   users: Iterable<FoundryUser> & { get(id: string): FoundryUser | undefined };
   messages?: Iterable<FoundryChatMessageDocument>;
   actors?: Iterable<FoundryActorDocument> & { get(id: string): FoundryActorDocument | undefined };
   items?: Iterable<FoundryItemDocument>;
+  journal?: Iterable<FoundryJournalEntryDocument>;
   scenes?: Iterable<{ tokens: Iterable<{ actor?: FoundryActorDocument | null }> }>;
   socket: { on(channel: string, callback: (payload: any) => void): void; emit(channel: string, payload: any): void };
 };
@@ -152,7 +154,18 @@ interface FoundryChatMessageDocument {
   update(changes: Record<string, unknown>): Promise<unknown>;
 }
 
-declare function fromUuid(uuid: string): Promise<FoundryActorDocument | FoundryItemDocument | FoundryChatMessageDocument | null>;
+interface FoundryJournalEntryDocument {
+  documentName: "JournalEntry";
+  id: string;
+  uuid: string;
+  name: string;
+  flags: { witchIron?: { gmHubStore?: boolean; gmHubState?: import("@witch-iron/contracts").GmHubWorldStateV1 } };
+  update(changes: Record<string, unknown>, options?: Record<string, unknown>): Promise<unknown>;
+  delete?(options?: Record<string, unknown>): Promise<unknown>;
+  sheet?: { close(options?: Record<string, unknown>): Promise<unknown> | unknown };
+}
+
+declare function fromUuid(uuid: string): Promise<FoundryActorDocument | FoundryItemDocument | FoundryChatMessageDocument | FoundryJournalEntryDocument | null>;
 
 declare const Item: {
   create(data: Record<string, unknown>, options?: { parent?: FoundryActorDocument }): Promise<FoundryItemDocument>;
@@ -167,6 +180,10 @@ declare const ChatMessage: {
   create(data: Record<string, unknown>): Promise<FoundryChatMessageDocument>;
 };
 
+declare const JournalEntry: {
+  create(data: Record<string, unknown>, options?: Record<string, unknown>): Promise<FoundryJournalEntryDocument>;
+};
+
 declare const canvas: {
   tokens: { controlled: Array<{ actor?: FoundryActorDocument }>; placeables: Array<{ actor?: FoundryActorDocument; isTargeted?: boolean; [key: string]: any }> };
   grid?: { size?: number };
@@ -178,5 +195,6 @@ declare const ui: {
   chat?: { render(options?: { force?: boolean }): Promise<unknown> | unknown };
   notifications: {
     error(message: string): void;
+    info(message: string): void;
   };
 };

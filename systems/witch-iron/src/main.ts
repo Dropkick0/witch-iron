@@ -10,6 +10,8 @@ import { registerEffectStateGuards } from "./effect-state.ts";
 import { registerMobFormationRenderer } from "./formation-renderer.ts";
 import { registerCampaignStateSetting } from "./campaign-state.ts";
 import { registerCampaignClock } from "./campaign-clock.ts";
+import { registerGmHubStoreGuards } from "./gm-hub-store.ts";
+import { registerGmOperationsHub } from "./gm-hub-app.ts";
 
 Hooks.once("init", () => {
   game.settings.register("witch-iron", "encumbranceMultiplier", {
@@ -58,6 +60,8 @@ Hooks.once("init", () => {
   registerEffectStateGuards();
   registerMobFormationRenderer();
   registerCampaignClock();
+  registerGmHubStoreGuards();
+  registerGmOperationsHub();
   const api = createSystemApi();
 
   game.witchIron = Object.freeze({ api });

@@ -13,7 +13,7 @@ import {
 import { ATTACK_MANEUVERS, RESPONSE_MANEUVERS } from "./combat-maneuvers.ts";
 import { CANONICAL_INJURY_REGISTRY, injuryTargetLabel, resolveWeaponQualities } from "@witch-iron/rules";
 
-export interface CheckAssemblyUser { isGM: boolean }
+export interface CheckAssemblyUser { isGM: boolean; disabledRequiredModifierIds?: readonly string[] }
 export interface CanonicalCalledShotOption {
   targetId: InjuryTargetId;
   generalLocation: HitLocation;
@@ -62,7 +62,10 @@ export function assembleCheck(actor: FoundryActorDocument, context: CheckContext
   if (context.situationalModifiers?.length && !user.isGM) throw new Error("Only a GM may add situational Check modifiers.");
   const selectedIds = [...new Set(selection.selectedModifierIds)];
   const required = preview.options.filter((option) => option.selection === "required");
-  for (const option of required) if (!selectedIds.includes(option.id)) throw new Error(`${option.label} is a required Check effect.`);
+  const disabledRequired = new Set(user.disabledRequiredModifierIds ?? []);
+  if (disabledRequired.size && !user.isGM) throw new Error("Only a GM may override a required Check effect.");
+  for (const id of disabledRequired) if (!required.some((option) => option.id === id)) throw new Error(`Required Check override is no longer legal: ${id}`);
+  for (const option of required) if (!disabledRequired.has(option.id) && !selectedIds.includes(option.id)) throw new Error(`${option.label} is a required Check effect.`);
   const selected = selectedIds.map((id) => {
     const option = preview.options.find((candidate) => candidate.id === id);
     if (!option) throw new Error(`Check modifier is no longer legal: ${id}`);

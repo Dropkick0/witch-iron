@@ -5,6 +5,7 @@ import {
   type AppliedEffectContribution,
   type EffectCommandReceipt,
   type InjuryData,
+  type GmHubManualEffectSourceInputV1,
   type RatedCondition,
 } from "@witch-iron/contracts";
 import { HUMANOID_ANATOMY_PROFILE, buildActorEffectProjections } from "@witch-iron/rules";
@@ -138,7 +139,14 @@ export function completeReceipt(state: ActorEffectState, commandId: string, resu
   return next;
 }
 
-export function manualConditionContribution(id: string, condition: RatedCondition, sourceType: "manual" | "legacy", occurredAt: number): AppliedEffectContribution {
+export function manualConditionContribution(
+  id: string,
+  condition: RatedCondition,
+  sourceType: "manual" | "legacy",
+  occurredAt: number,
+  source?: GmHubManualEffectSourceInputV1,
+  authoredByUserId?: string,
+): AppliedEffectContribution {
   return {
     id,
     sourceUuid: `ActorEffect.${id}`,
@@ -146,11 +154,27 @@ export function manualConditionContribution(id: string, condition: RatedConditio
     effectIndex: 0,
     lifecycle: "active",
     occurredAt,
+    ...(sourceType === "manual" ? {
+      manualSource: {
+        kind: source?.kind ?? "gmManual",
+        label: source?.label?.trim() || "GM Manual",
+        sourceUuid: `ActorEffect.${id}`,
+        authoredByUserId: authoredByUserId ?? "migration",
+        reversible: true as const,
+      },
+    } : {}),
     effect: { effectIndex: 0, definition: { type: "ratedCondition", conditionId: condition.id, rating: condition.rating, ...(condition.location ? { location: condition.location } : {}) }, targetInstanceIds: [], resolution: "resolved" },
   };
 }
 
-export function manualConditionAdjustment(id: string, condition: Pick<RatedCondition, "id" | "location">, delta: number, occurredAt: number): AppliedEffectContribution {
+export function manualConditionAdjustment(
+  id: string,
+  condition: Pick<RatedCondition, "id" | "location">,
+  delta: number,
+  occurredAt: number,
+  source?: GmHubManualEffectSourceInputV1,
+  authoredByUserId?: string,
+): AppliedEffectContribution {
   if (!Number.isInteger(delta) || delta === 0) throw new Error("Condition adjustment must be a non-zero integer.");
   return {
     id,
@@ -159,8 +183,53 @@ export function manualConditionAdjustment(id: string, condition: Pick<RatedCondi
     effectIndex: 0,
     lifecycle: "active",
     occurredAt,
+    manualSource: {
+      kind: source?.kind ?? "gmManual",
+      label: source?.label?.trim() || "GM Manual",
+      sourceUuid: `ActorEffect.${id}`,
+      authoredByUserId: authoredByUserId ?? "migration",
+      reversible: true,
+    },
     effect: { effectIndex: 0, definition: { type: "conditionAdjustment", conditionId: condition.id, delta, ...(condition.location ? { location: condition.location } : {}) }, targetInstanceIds: [], resolution: "resolved" },
   };
+}
+
+export function deactivateManualContribution(state: ActorEffectState, contributionId: string): ActorEffectState {
+  const next = structuredClone(state);
+  const contribution = next.manualContributions.find((entry) => entry.id === contributionId);
+  if (!contribution || contribution.sourceType !== "manual" || contribution.lifecycle !== "active" || contribution.manualSource?.reversible !== true) {
+    throw new Error("Only an active reversible manual contribution may be removed.");
+  }
+  contribution.lifecycle = "inactive";
+  return next;
+}
+
+export function deactivateReversibleConditionContributions(
+  state: ActorEffectState,
+  conditionId: RatedCondition["id"],
+  location?: RatedCondition["location"],
+): { state: ActorEffectState; contributionIds: string[] } {
+  const next = structuredClone(state);
+  const ids: string[] = [];
+  for (const contribution of next.manualContributions) {
+    const definition = contribution.effect.definition;
+    if (contribution.sourceType !== "manual" || contribution.lifecycle !== "active" || contribution.manualSource?.reversible !== true) continue;
+    if (definition.type !== "ratedCondition" && definition.type !== "conditionAdjustment") continue;
+    if (definition.conditionId !== conditionId || (definition.location ?? undefined) !== location) continue;
+    contribution.lifecycle = "inactive";
+    ids.push(contribution.id);
+  }
+  if (!ids.length) throw new Error("No active reversible manual contributions match this Condition.");
+  return { state: next, contributionIds: ids };
+}
+
+export function acknowledgeInstruction(state: ActorEffectState, contributionId: string): ActorEffectState {
+  const next = structuredClone(state);
+  const record = next.instructions.find((entry) => entry.contributionId === contributionId);
+  if (!record) throw new Error("Immediate instruction not found.");
+  if (record.state === "historical") throw new Error("Historical immediate instructions cannot be acknowledged.");
+  record.state = "acknowledged";
+  return next;
 }
 
 export function emptyLegacyAnatomyProjection() {

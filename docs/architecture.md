@@ -62,6 +62,8 @@ Non-GM card actions use the native `system.witch-iron` socket. Exactly one activ
 
 The same socket carries typed `campaign.*` and `line.*` commands. Narrative Lineage proposals may originate with an owner, but the active GM remains authoritative for attestations, Project contributions, resources, members, relationships, Elders, and Campaign time. The API returns redacted copied/frozen projections and never exposes mutable Foundry documents.
 
+Version 1.1 adds the GM Operations Hub as orchestration, not a second rules engine. One protected JournalEntry stores immutable previews, exact execution plans, random receipts, atomic batches, compensation/recovery records, and history. The active GM resolves all targets and revisions and delegates mutations only to typed domain commands. Effect dice are recorded in the committing batch before the first domain write. Chat is optional presentation; deleting or rerendering it cannot change Hub state. The detailed boundary is recorded in `docs/1.1.0-gm-operations-hub-contract.md`.
+
 Actor sheet buttons also use this boundary. A Check names an actor stat (`muscle`, `robustness`, and so on, or NPC `score`); the command executor resolves the stored target from the Actor rather than trusting a caller-provided number.
 
 ## Foundry presentation layer
