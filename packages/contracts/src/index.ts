@@ -17,16 +17,18 @@ import type {
   WeaponUseState,
   WitchIronInventoryApiV1,
 } from "./inventory.ts";
+import type { CommerceCommand, WitchIronCommerceApiV1 } from "./commerce.ts";
 
 export * from "./gm-hub.ts";
 export * from "./inventory.ts";
+export * from "./commerce.ts";
 
-export const WITCH_IRON_API_VERSION = "1.2.0" as const;
+export const WITCH_IRON_API_VERSION = "1.3.0" as const;
 export const EQUIPMENT_SCHEMA_VERSION = 5 as const;
 export const INJURY_SCHEMA_VERSION = 2 as const;
 export const ACTOR_EFFECT_SCHEMA_VERSION = 2 as const;
 export const ACTOR_ANATOMY_SCHEMA_VERSION = 1 as const;
-export const WORLD_SCHEMA_VERSION = 10 as const;
+export const WORLD_SCHEMA_VERSION = 11 as const;
 export const COMBAT_WORKFLOW_SCHEMA_VERSION = 2 as const;
 export const COMBAT_INSTINCT_SCHEMA_VERSION = 1 as const;
 export const CHECK_SETUP_SCHEMA_VERSION = 2 as const;
@@ -1522,6 +1524,7 @@ export type WitchIronCommand =
   | LineElderTransitionCommand
   | LineElderRecordAnnualUseCommand
   | InventoryCommand
+  | CommerceCommand
   | GmHubCommand;
 
 export interface WitchIronEvent {
@@ -1612,6 +1615,7 @@ export interface WitchIronSystemApi {
   lineages: { list(): readonly LineageDefinition[]; get(lineageId: string): LineageDefinition | undefined; };
   projects: { list(): readonly ProjectDefinition[]; get(projectId: string): ProjectDefinition | undefined; getNextRatingCost(projectId: string, currentRating: number): number | null; };
   inventory: WitchIronInventoryApiV1;
+  commerce: WitchIronCommerceApiV1;
   gmHub: WitchIronGmHubApiV1;
   commands: {
     execute(command: WitchIronCommand): Promise<CommandResult>;

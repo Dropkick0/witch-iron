@@ -1,6 +1,6 @@
 export const INVENTORY_SCHEMA_VERSION = 1 as const;
 export const CATALOG_SCHEMA_VERSION = 1 as const;
-export const CATALOG_CONTENT_VERSION = "1.2.0" as const;
+export const CATALOG_CONTENT_VERSION = "1.3.0" as const;
 
 export type TrappingItemType = "weapon" | "ammunition" | "armor" | "concoction" | "trapping" | "service";
 export type InventoryLocation = "carried" | "stored";

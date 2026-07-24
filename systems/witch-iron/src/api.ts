@@ -21,6 +21,8 @@ import { buildLineDashboard, elderEntitlement, legacySpendPreviews, lineLegalAct
 import { LEGACY_SPENDS, LINEAGES, PROJECTS, getLineage, getProject, projectSilverCost, replacementPreview } from "@witch-iron/rules";
 import { createFoundryGmHubService } from "./gm-hub-foundry.ts";
 import { buildActorInventoryProjection } from "./inventory-state.ts";
+import { buildSellableInventory, COMMERCE_SETTING, commerceTransactionVisible, normalizeCommerceState, ownedCommerceActorUuids, transactionLegalActions } from "./commerce-state.ts";
+import { previewTrappingsShop } from "@witch-iron/rules";
 
 export function createSystemApi(): WitchIronSystemApi {
   const executeLocal = createCommandExecutor();
@@ -30,7 +32,7 @@ export function createSystemApi(): WitchIronSystemApi {
       ? (game.user.isGM && deterministicActiveGm()?.id !== game.user.id
         ? executeCombatThroughSocket(command)
         : gmHub.executeCommand(command as import("@witch-iron/contracts").GmHubCommand))
-      : (command.type.startsWith("combat.") || command.type.startsWith("mob.") || command.type.startsWith("line.") || command.type.startsWith("campaign.")) && !game.user.isGM
+      : (command.type.startsWith("combat.") || command.type.startsWith("mob.") || command.type.startsWith("line.") || command.type.startsWith("campaign.") || command.type.startsWith("commerce.")) && !game.user.isGM
       ? executeCombatThroughSocket(command)
       : executeLocal(command);
   const lookupEnvironment = {
@@ -185,6 +187,66 @@ export function createSystemApi(): WitchIronSystemApi {
       },
       async getWallet(actorUuid: string, userId?: string) { return (await this.get(actorUuid, userId)).wallet; },
       async getLegalActions(actorUuid: string, userId?: string) { return (await this.get(actorUuid, userId)).legalActions; },
+    }),
+    commerce: Object.freeze({
+      catalog: () => freezeDeep(structuredClone(CANONICAL_TRAPPINGS_CATALOG)),
+      async previewShop(cart: import("@witch-iron/contracts").ShopCart, userId?: string) {
+        const document = await fromUuid(cart.actorUuid);
+        if (!document || document.documentName !== "Actor") throw new Error(`Actor not found: ${cart.actorUuid}`);
+        const user = userId ? game.users.get(userId) : game.user;
+        if (!user || (!user.isGM && document.testUserPermission?.(user, "OWNER") !== true)) throw new Error("Actor Shop access denied.");
+        return previewTrappingsShop({
+          cart,
+          inventory: buildActorInventoryProjection(document, { id: user.id, isGM: user.isGM }),
+          catalog: CANONICAL_TRAPPINGS_CATALOG,
+          gmPriceAuthorized: user.isGM,
+        });
+      },
+      async getSellableInventory(actorUuid: string, userId?: string) {
+        const document = await fromUuid(actorUuid);
+        if (!document || document.documentName !== "Actor") throw new Error(`Actor not found: ${actorUuid}`);
+        const user = userId ? game.users.get(userId) : game.user;
+        if (!user || (!user.isGM && document.testUserPermission?.(user, "OWNER") !== true)) throw new Error("Actor Shop access denied.");
+        return buildSellableInventory(document);
+      },
+      async getTransaction(transactionId: string, userId?: string) {
+        const user = userId ? game.users.get(userId) : game.user;
+        if (!user) throw new Error("USER_NOT_FOUND");
+        const owned = ownedCommerceActorUuids(user, game.actors ?? [], canvas?.tokens?.placeables ?? []);
+        const transaction = normalizeCommerceState(game.settings.get("witch-iron", COMMERCE_SETTING)).transactions.find((value) => value.transactionId === transactionId);
+        return transaction && commerceTransactionVisible(transaction, owned, user) ? freezeDeep(structuredClone(transaction)) : undefined;
+      },
+      async listTransactions(actorUuid?: string, userId?: string) {
+        const user = userId ? game.users.get(userId) : game.user;
+        if (!user) throw new Error("USER_NOT_FOUND");
+        const owned = ownedCommerceActorUuids(user, game.actors ?? [], canvas?.tokens?.placeables ?? []);
+        return freezeDeep(normalizeCommerceState(game.settings.get("witch-iron", COMMERCE_SETTING)).transactions
+          .filter((value) => (!actorUuid || value.participants.includes(actorUuid)) && commerceTransactionVisible(value, owned, user))
+          .map((value) => structuredClone(value)));
+      },
+      async getHiredServices(actorUuid: string, userId?: string) {
+        const actor = await fromUuid(actorUuid);
+        const user = userId ? game.users.get(userId) : game.user;
+        if (!actor || actor.documentName !== "Actor" || !user || (!user.isGM && actor.testUserPermission?.(user, "OWNER") !== true)) throw new Error("Actor service access denied.");
+        return freezeDeep(normalizeCommerceState(game.settings.get("witch-iron", COMMERCE_SETTING)).hiredServices
+          .filter((value) => value.hiringActorUuid === actorUuid || value.benefitingActorUuid === actorUuid)
+          .map((value) => structuredClone(value)));
+      },
+      async getLegalTradeActions(transactionId: string, userId?: string) {
+        const user = userId ? game.users.get(userId) : game.user;
+        if (!user) return [];
+        const transaction = normalizeCommerceState(game.settings.get("witch-iron", COMMERCE_SETTING)).transactions.find((value) => value.transactionId === transactionId);
+        if (!transaction) return [];
+        const owned = ownedCommerceActorUuids(user, game.actors ?? [], canvas?.tokens?.placeables ?? []);
+        return transactionLegalActions(transaction, owned, user.isGM);
+      },
+      async getActorInventory(actorUuid: string, userId?: string) {
+        const document = await fromUuid(actorUuid);
+        if (!document || document.documentName !== "Actor") throw new Error(`Actor not found: ${actorUuid}`);
+        const user = userId ? game.users.get(userId) : game.user;
+        if (!user || (!user.isGM && document.testUserPermission?.(user, "OWNER") !== true)) throw new Error("Actor inventory access denied.");
+        return buildActorInventoryProjection(document, { id: user.id, isGM: user.isGM });
+      },
     }),
     gmHub: Object.freeze({
       ...gmHub,

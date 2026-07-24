@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { access, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { extractPack } from "@foundryvtt/foundryvtt-cli";
 
 const hooks = new Map();
@@ -93,9 +93,12 @@ Object.assign(globalThis, {
   Item: { async create() { throw new Error("not used"); } },
 });
 
-await import(`../dist/scripts/witch-iron.js?smoke=${Date.now()}`);
+const distRoot = process.env.WITCH_IRON_BUILD_OUT
+  ? pathToFileURL(`${resolve(process.env.WITCH_IRON_BUILD_OUT)}\\`)
+  : new URL("../dist/", import.meta.url);
+await import(`${new URL("scripts/witch-iron.js", distRoot).href}?smoke=${Date.now()}`);
 await hooks.get("init")?.();
-const manifest = JSON.parse(await readFile(new URL("../dist/system.json", import.meta.url), "utf8"));
+const manifest = JSON.parse(await readFile(new URL("system.json", distRoot), "utf8"));
 assert.deepEqual(manifest.packs.map((pack) => pack.name), ["witch-iron-trappings", "witch-iron-services", "witch-iron-qualities"]);
 const expectedPackCounts = {
   "witch-iron-trappings": 152,
@@ -103,7 +106,7 @@ const expectedPackCounts = {
   "witch-iron-qualities": 42,
 };
 for (const pack of manifest.packs) {
-  const packUrl = new URL(`../dist/${pack.path}/`, import.meta.url);
+  const packUrl = new URL(`${pack.path}/`, distRoot);
   await access(packUrl);
   if (expectedPackCounts[pack.name]) {
     const extracted = await mkdtemp(resolve(tmpdir(), `witch-iron-smoke-${pack.name}-`));
@@ -116,7 +119,7 @@ for (const pack of manifest.packs) {
   }
 }
 
-assert.equal(game.witchIron.api.version, "1.2.0");
+assert.equal(game.witchIron.api.version, "1.3.0");
 assert.equal(typeof game.witchIron.api.combat.workflowForMessage, "function");
 assert.equal(typeof game.witchIron.api.combat.legalActionsForWorkflow, "function");
 assert.equal(typeof game.witchIron.api.combat.resolveDamagePreview, "function");

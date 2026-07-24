@@ -100,6 +100,7 @@ function itemView(item: FoundryItemDocument): InventoryItemView {
   const data = normalizeInventoryItemData(item);
   const warnings = [
     ...(data.configurationStatus === "needsConfiguration" ? ["Needs configuration."] : []),
+    ...((item.system.traitIds ?? []).some((id: string) => id === "built-in" || id.startsWith("built-in:")) ? ["Built-In Items cannot be separated from parent Armor."] : []),
     ...(data.inventoryLocation === "stored" && data.equipped ? ["Stored Item cannot remain equipped."] : []),
     ...(data.inventoryLocation === "stored" && data.instantAccess ? ["Stored Item cannot be Instant Access."] : []),
   ];

@@ -11,6 +11,7 @@ import {
   type GmHubTargetMode,
 } from "@witch-iron/contracts";
 import { createCommandId } from "./ids.ts";
+import { openTrappingsShop } from "./commerce-app.ts";
 
 const Base = foundry.applications.api.HandlebarsApplicationMixin(foundry.applications.api.ApplicationV2);
 const SETTING = "gmHubClientState";
@@ -54,6 +55,11 @@ export class GmOperationsHub extends Base {
         void this.persistClientState(); void this.render(true);
       },
       async refreshHistory(this: GmOperationsHub) { this.history = await api().gmHub.getHistory({ limit: 100 }); void this.render(true); },
+      openShop() {
+        const actor = canvas.tokens.controlled[0]?.actor;
+        if (!actor) return ui.notifications.warn("Select one Actor Token before opening the Shop.");
+        openTrappingsShop(actor.uuid);
+      },
     },
   };
   static PARTS = { main: { template: "systems/witch-iron/templates/gm-hub/gm-hub.hbs", scrollable: [".gm-hub-body", ".gm-hub-preview"] } };

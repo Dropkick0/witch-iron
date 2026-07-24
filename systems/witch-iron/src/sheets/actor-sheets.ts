@@ -16,6 +16,7 @@ import { combatInstinctChoices, normalizeCombatInstinctProfile } from "../combat
 import { buildMobProjection, normalizeMobState } from "../mob-state.ts";
 import { LINEAGES, elderContactQuality } from "@witch-iron/rules";
 import { openTrappingsCatalog } from "../trappings-catalog-app.ts";
+import { openTrappingsShop } from "../commerce-app.ts";
 import { buildActorInventoryProjection } from "../inventory-state.ts";
 
 const ActorSheetBase = foundry.applications.api.HandlebarsApplicationMixin(
@@ -217,6 +218,7 @@ async function inventoryInstantAccess(this: WitchIronActorSheet, event: PointerE
 }
 
 function openCatalog(this: WitchIronActorSheet): void { openTrappingsCatalog(this.actor.uuid); }
+function openShop(this: WitchIronActorSheet): void { openTrappingsShop(this.actor.uuid); }
 
 async function startAttack(
   this: WitchIronActorSheet,
@@ -519,6 +521,7 @@ abstract class WitchIronActorSheet extends ActorSheetBase {
       inventoryMove,
       inventoryInstantAccess,
       openCatalog,
+      openShop,
       startAttack,
       configureMob,
       correctMobBodies,

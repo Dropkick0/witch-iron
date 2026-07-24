@@ -35,6 +35,23 @@ test("the GM socket executes once as the represented active user", async () => {
   assert.equal(executions, 1); assert.equal(representedId, "player"); assert.match(result.error ?? "", /Stale/);
 });
 
+test("the GM socket returns an executor failure instead of leaving the requesting player to time out", async () => {
+  const factory: any = () => async () => { throw new Error("Actor ownership is required."); };
+  const request: SocketRequest = {
+    kind: "combatCommandRequest", requestId: "commerce-request", commandId: "commerce-command", userId: "player",
+    command: {
+      type: "commerce.shop.commit",
+      commandId: "commerce-command",
+      expectedCommerceRevision: 0,
+      cart: { actorUuid: "Actor.player", actorInventoryRevision: 0, buys: [], sells: [], services: [] },
+    },
+  };
+  const represented: any = { id: "player", active: true, isGM: false, targets: new Set() };
+  const result = await executeRepresentedSocketCommand(request, represented, factory);
+  assert.equal(result.ok, false);
+  assert.match(result.error ?? "", /ownership/);
+});
+
 test("the active-GM socket accepts Mob commands without broadening to unrelated mutations", async () => {
   let receivedType = "";
   const factory: any = () => async (command: any) => {

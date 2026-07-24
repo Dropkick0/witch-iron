@@ -17,6 +17,7 @@ import { defaultMobState, normalizeMobState } from "./mob-state.ts";
 import { CAMPAIGN_SETTING, emptyCampaignState } from "./campaign-state.ts";
 import { ensureGmHubStore, foundryGmHubStoreEnvironment } from "./gm-hub-store.ts";
 import { defaultInventoryState, normalizeInventoryState } from "./inventory-state.ts";
+import { COMMERCE_SETTING, defaultCommerceState, normalizeCommerceState } from "./commerce-state.ts";
 
 const SETTING = "worldSchemaVersion";
 
@@ -31,9 +32,20 @@ export async function runWorldMigrations(): Promise<void> {
   if (!game.user.isGM || deterministicActiveGm()?.id !== game.user.id) return;
   for (const actor of collectMigratableActors(game.actors ?? [], game.scenes ?? [])) await migrateActorFrom060(actor);
   await migrateCampaignFoundation();
+  await migrateCommerceFoundation();
   await ensureGmHubStore(foundryGmHubStoreEnvironment());
   await game.settings.set("witch-iron", SETTING, WORLD_SCHEMA_VERSION);
   Hooks.callAll("witchIron.migrated", { worldSchemaVersion: WORLD_SCHEMA_VERSION });
+}
+
+export async function migrateCommerceFoundation(): Promise<void> {
+  const raw = game.settings.get("witch-iron", COMMERCE_SETTING);
+  if (!raw || typeof raw !== "object") {
+    await game.settings.set("witch-iron", COMMERCE_SETTING, defaultCommerceState());
+    return;
+  }
+  const state = normalizeCommerceState(raw);
+  await game.settings.set("witch-iron", COMMERCE_SETTING, state);
 }
 
 export async function migrateCampaignFoundation(): Promise<void> {
@@ -162,7 +174,7 @@ export async function migrateInventoryFoundation(actor: FoundryActorDocument): P
   }
   for (const item of actor.items) {
     if (!["weapon", "ammunition", "armor", "concoction", "trapping"].includes(item.type)) continue;
-    if (Number(item.system.schemaVersion ?? 0) >= EQUIPMENT_SCHEMA_VERSION && item.system.catalogVersion === "1.2.0") continue;
+    if (Number(item.system.schemaVersion ?? 0) >= EQUIPMENT_SCHEMA_VERSION && item.system.catalogVersion === "1.3.0") continue;
     const candidates = CANONICAL_TRAPPINGS_CATALOG.filter((entry) => entry.type === item.type && normalizeName(entry.name) === normalizeName(item.name));
     const exact = candidates.length === 1 && highConfidenceMechanicalMatch(item, candidates[0]!);
     const entry = exact ? candidates[0] : undefined;
@@ -170,7 +182,7 @@ export async function migrateInventoryFoundation(actor: FoundryActorDocument): P
     const patch: Record<string, unknown> = {
       schemaVersion: EQUIPMENT_SCHEMA_VERSION,
       catalogId: entry?.id ?? String(item.system.catalogId ?? ""),
-      catalogVersion: entry ? "1.2.0" : String(item.system.catalogVersion ?? ""),
+      catalogVersion: entry ? "1.3.0" : String(item.system.catalogVersion ?? ""),
       configurationStatus: entry ? "configured" : "needsConfiguration",
       mechanicalValueMode: entry ? "canonicalListed" : item.system.configurationStatus === "configured" ? "legacyPreQuality" : "needsConfiguration",
       quantity: positiveInteger(item.system.quantity, 1),

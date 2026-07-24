@@ -22,7 +22,7 @@ function connect(api: WitchIronSystemApi): void {
     version: api.version, checks: api.checks, quarrels: api.quarrels, combat: api.combat,
     combatInstincts: api.combatInstincts, anatomy: api.anatomy, mobs: api.mobs,
     campaign: api.campaign, lines: api.lines, lineages: api.lineages, projects: api.projects,
-    inventory: api.inventory,
+    inventory: api.inventory, commerce: api.commerce,
     gmHub: Object.freeze({
       getAvailability: api.gmHub.getAvailability,
       getProcedureRegistry: api.gmHub.getProcedureRegistry,
@@ -39,7 +39,7 @@ function connect(api: WitchIronSystemApi): void {
     },
     tools: Object.freeze({
       async submitProposal(command: import("@witch-iron/contracts").WitchIronCommand) {
-        if (command.type !== "line.lineage.proposeUnlock") throw new Error("AI_GM_MUTATION_NOT_ALLOWED");
+        if (command.type !== "line.lineage.proposeUnlock" && command.type !== "commerce.trade.propose") throw new Error("AI_GM_MUTATION_NOT_ALLOWED");
         return api.commands.execute(command);
       },
       async previewGmOperation(command: import("@witch-iron/contracts").GmHubPreviewPrepareCommand) {
@@ -89,6 +89,18 @@ function connect(api: WitchIronSystemApi): void {
       },
       async inventory(actorUuid: string, userId?: string) {
         return readOnlyCopy(await api.inventory.get(actorUuid, userId));
+      },
+      async shopPreview(cart: import("@witch-iron/contracts").ShopCart, userId?: string) {
+        return readOnlyCopy(await api.commerce.previewShop(cart, userId));
+      },
+      async sellableInventory(actorUuid: string, userId?: string) {
+        return readOnlyCopy(await api.commerce.getSellableInventory(actorUuid, userId));
+      },
+      async commerceTransactions(actorUuid?: string, userId?: string) {
+        return readOnlyCopy(await api.commerce.listTransactions(actorUuid, userId));
+      },
+      async hiredServices(actorUuid: string, userId?: string) {
+        return readOnlyCopy(await api.commerce.getHiredServices(actorUuid, userId));
       },
       async gmHubAvailability() {
         return readOnlyCopy(await api.gmHub.getAvailability());

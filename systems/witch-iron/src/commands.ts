@@ -52,6 +52,8 @@ import { CAMPAIGN_SETTING, executeCampaignCommand, normalizeCampaignState } from
 import { executeLineCommand } from "./line-commands.ts";
 import { deterministicActiveGm } from "./socket.ts";
 import { executeInventoryCommand } from "./inventory-commands.ts";
+import { executeCommerceCommand } from "./commerce-commands.ts";
+import { COMMERCE_SETTING } from "./commerce-state.ts";
 
 export interface CommandEnvironment {
   resolveActor(uuid: string): Promise<FoundryActorDocument | null>;
@@ -68,6 +70,8 @@ export interface CommandEnvironment {
   createActor?(data: Record<string, unknown>): Promise<FoundryActorDocument>;
   readCampaign?(): unknown;
   writeCampaign?(state: import("@witch-iron/contracts").CampaignStateV1): Promise<void>;
+  readCommerce?(): unknown;
+  writeCommerce?(state: import("@witch-iron/contracts").CommerceWorldStateV1): Promise<void>;
   activeGmId?(): string | undefined;
 }
 
@@ -85,7 +89,7 @@ export function createCommandExecutor(
     createId: createCommandId,
     createDocumentId,
     now: () => Date.now(),
-    user: () => ({ id: game.user.id, isGM: game.user.isGM }),
+    user: () => game.user,
     resolveMessage: async (uuid) => {
       const document = await fromUuid(uuid);
       return document?.documentName === "ChatMessage" ? document : null;
@@ -95,6 +99,8 @@ export function createCommandExecutor(
     createActor: async (data) => await Actor.create(data),
     readCampaign: () => game.settings.get("witch-iron", CAMPAIGN_SETTING),
     writeCampaign: async (state) => { await game.settings.set("witch-iron", CAMPAIGN_SETTING, structuredClone(state)); },
+    readCommerce: () => game.settings.get("witch-iron", COMMERCE_SETTING),
+    writeCommerce: async (state) => { await game.settings.set("witch-iron", COMMERCE_SETTING, structuredClone(state)); },
     activeGmId: () => deterministicActiveGm()?.id,
     ...overrides,
   };
@@ -102,14 +108,14 @@ export function createCommandExecutor(
   return async (command) => {
     try {
       if (command.type.startsWith("campaign.")) {
-        return executeCampaignCommand(command as Extract<WitchIronCommand, { type: `campaign.${string}` }>, {
+        return await executeCampaignCommand(command as Extract<WitchIronCommand, { type: `campaign.${string}` }>, {
           user: environment.user!, activeGmId: environment.activeGmId!, read: environment.readCampaign!,
           write: environment.writeCampaign!, createId: environment.createId, now: environment.now,
           emit: (createdEvent) => environment.emit({ id: createdEvent.eventId, type: createdEvent.type, timestamp: createdEvent.timestamp, contractVersion: WITCH_IRON_API_VERSION, revision: createdEvent.revisionAfter, actingUserId: createdEvent.userId, payload: createdEvent.payload }),
         });
       }
       if (command.type.startsWith("line.")) {
-        return executeLineCommand(command as Extract<WitchIronCommand, { type: `line.${string}` }>, {
+        return await executeLineCommand(command as Extract<WitchIronCommand, { type: `line.${string}` }>, {
           user: environment.user!, activeGmId: environment.activeGmId!, resolveActor: environment.resolveActor,
           createActor: environment.createActor!, campaign: () => normalizeCampaignState(environment.readCampaign!()),
           listActors: () => game.actors ?? [],
@@ -119,7 +125,7 @@ export function createCommandExecutor(
         });
       }
       if (command.type.startsWith("combat.")) {
-        return executeCombatCommand(command as Extract<WitchIronCommand, { type: `combat.${string}` }>, {
+        return await executeCombatCommand(command as Extract<WitchIronCommand, { type: `combat.${string}` }>, {
           user: environment.user!,
           resolveActor: environment.resolveActor,
           resolveMessage: environment.resolveMessage!,
@@ -131,7 +137,7 @@ export function createCommandExecutor(
         });
       }
       if (command.type.startsWith("mob.")) {
-        return executeMobCommand(command as Extract<WitchIronCommand, { type: `mob.${string}` }>, {
+        return await executeMobCommand(command as Extract<WitchIronCommand, { type: `mob.${string}` }>, {
           user: environment.user!,
           resolveActor: environment.resolveActor,
           resolveMessage: environment.resolveMessage!,
@@ -143,9 +149,30 @@ export function createCommandExecutor(
         });
       }
       if (command.type.startsWith("inventory.")) {
-        return executeInventoryCommand(command as import("@witch-iron/contracts").InventoryCommand, {
+        return await executeInventoryCommand(command as import("@witch-iron/contracts").InventoryCommand, {
           user: environment.user!, resolveActor: environment.resolveActor,
           createId: environment.createId, now: environment.now, emit: environment.emit,
+        });
+      }
+      if (command.type.startsWith("commerce.")) {
+        return await executeCommerceCommand(command as import("@witch-iron/contracts").CommerceCommand, {
+          user: environment.user!,
+          resolveActor: environment.resolveActor,
+          resolveCheckReceipt: async (uuid: string) => {
+            const document = await fromUuid(uuid);
+            const check = document?.documentName === "ChatMessage" ? (document.flags as any)?.witchIron : undefined;
+            if (!check || check.type !== "check") return null;
+            const result = structuredClone(check.result ?? {}) as Record<string, unknown>;
+            const hits = Number(result.hits);
+            return Number.isFinite(hits) ? { hits, outcome: String(result.outcome ?? ""), snapshot: result } : null;
+          },
+          read: environment.readCommerce!,
+          write: environment.writeCommerce!,
+          createId: environment.createId,
+          now: environment.now,
+          worldTime: () => Number((game as any).time?.worldTime ?? 0),
+          campaignRevision: () => normalizeCampaignState(environment.readCampaign!()).revision,
+          emit: environment.emit,
         });
       }
       switch (command.type) {

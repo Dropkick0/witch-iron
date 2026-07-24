@@ -13,7 +13,7 @@ test("missing Groq credentials fail before any network request", async () => {
   } finally { globalThis.fetch = previous; }
 });
 
-test("compatible 1.2.0 contracts enable the isolated AI boundary", async () => {
+test("compatible 1.3.0 contracts enable the isolated AI boundary", async () => {
   const hooks = new Map<string, (...args: any[]) => unknown>();
   const sourceCover = { phase: "awaitingCoverReview", proposals: [{ proposalId: "proposal-1" }] };
   const sourceProfile = { executionMode: "propose", coverPolicy: { mode: "none" } };
@@ -22,8 +22,9 @@ test("compatible 1.2.0 contracts enable the isolated AI boundary", async () => {
   const sourceFormation = { layoutId: "wedge", representativeCap: 24 };
   const sourceCampaign = { campaignId: "campaign-1", revision: 1, year: 12, season: "winter", phase: "betweenAdventures", events: [{ gmAuditNote: "secret" }], receipts: [] };
   const sourceLine = { actorUuid: "Actor.line", state: { heirs: 2, unlockedLineages: [{ lineageId: "witch", gmAuditNote: "secret" }] }, legalActions: [] };
+  const sourceShop = { actorUuid: "Actor.pc", valid: true, lines: [{ lineId: "buy", gmAuditNote: "secret" }] };
   const api: any = {
-    version: "1.2.0",
+    version: "1.3.0",
     combat: { workflowForMessage() {}, legalActionsForWorkflow() {}, async coverViewForWorkflow() { return sourceCover; } },
     combatInstincts: { async profileForActor() { return sourceProfile; }, async proposalForWorkflow() { return sourceProposal; } },
     anatomy: { profileForActor() {}, legalActionsForActor() {} },
@@ -34,6 +35,13 @@ test("compatible 1.2.0 contracts enable the isolated AI boundary", async () => {
       async getFormation() { return sourceFormation; },
     },
     campaign: { getState() { return sourceCampaign; } },
+    inventory: { async get() { return {}; } },
+    commerce: {
+      async previewShop() { return sourceShop; },
+      async getSellableInventory() { return { actorUuid: "Actor.pc", items: [] }; },
+      async listTransactions() { return [{ transactionId: "trade", gmAuditNote: "secret" }]; },
+      async getHiredServices() { return [{ serviceRecordId: "service", gmAuditNote: "secret" }]; },
+    },
     lines: {
       async listVisible() { return [sourceLine]; }, async getDashboard() { return sourceLine; },
       async previewReplacement() { return { mode: "properHeir", candidateCount: 2 }; },
@@ -54,7 +62,7 @@ test("compatible 1.2.0 contracts enable the isolated AI boundary", async () => {
   await import(`../src/main.ts?compatible=${Date.now()}`);
   hooks.get("ready")?.();
   const boundary: any = (globalThis as any).game.witchIronAiGm;
-  assert.equal(boundary.version, "1.2.0"); assert.equal(boundary.compatible, true);
+  assert.equal(boundary.version, "1.3.0"); assert.equal(boundary.compatible, true);
   assert.equal(boundary.mutationToolsEnabled, true); assert.notEqual(boundary.system, api);
   assert.equal(boundary.system.commands, undefined);
   assert.equal(typeof boundary.system.combat.workflowForMessage, "function");
@@ -66,6 +74,7 @@ test("compatible 1.2.0 contracts enable the isolated AI boundary", async () => {
   const formation = await boundary.views.mobFormation("Actor.mob");
   const campaign = await boundary.views.campaign();
   const lines = await boundary.views.visibleLines();
+  const shop = await boundary.views.shopPreview({ actorUuid: "Actor.pc" });
   assert.notEqual(cover, sourceCover); assert.equal(Object.isFrozen(cover), true); assert.equal(Object.isFrozen(cover.proposals), true);
   assert.notEqual(profile, sourceProfile); assert.equal(Object.isFrozen(profile), true);
   assert.notEqual(proposal, sourceProposal); assert.equal(Object.isFrozen(proposal), true);
@@ -75,9 +84,13 @@ test("compatible 1.2.0 contracts enable the isolated AI boundary", async () => {
   assert.equal(campaign.events[0].gmAuditNote, undefined);
   assert.notEqual(lines[0], sourceLine); assert.equal(Object.isFrozen(lines), true); assert.equal(Object.isFrozen(lines[0].state), true);
   assert.equal(lines[0].state.unlockedLineages[0].gmAuditNote, undefined);
+  assert.notEqual(shop, sourceShop); assert.equal(Object.isFrozen(shop), true); assert.equal(shop.lines[0].gmAuditNote, undefined);
   await assert.rejects(() => boundary.tools.submitProposal({ type: "line.legacy.correct" }), /AI_GM_MUTATION_NOT_ALLOWED/);
+  await assert.rejects(() => boundary.tools.submitProposal({ type: "commerce.shop.commit" }), /AI_GM_MUTATION_NOT_ALLOWED/);
   const proposalResult = await boundary.tools.submitProposal({ type: "line.lineage.proposeUnlock", commandId: "p", lineActorUuid: "Actor.line", expectedRevision: 0, lineageId: "academic" });
   assert.equal(proposalResult.ok, true);
+  const tradeProposal = await boundary.tools.submitProposal({ type: "commerce.trade.propose", commandId: "trade" });
+  assert.equal(tradeProposal.ok, true);
 });
 
 test("incompatible contracts expose a clear error with mutation tools disabled", async () => {
@@ -93,6 +106,6 @@ test("incompatible contracts expose a clear error with mutation tools disabled",
     hooks.get("ready")?.();
     const boundary: any = (globalThis as any).game.witchIronAiGm;
     assert.equal(boundary.compatible, false); assert.equal(boundary.mutationToolsEnabled, false);
-    assert.match(boundary.compatibilityError, /requires API 1.2.0/); assert.equal(errors.length, 1);
+    assert.match(boundary.compatibilityError, /requires API 1.3.0/); assert.equal(errors.length, 1);
   } finally { console.error = previous; }
 });

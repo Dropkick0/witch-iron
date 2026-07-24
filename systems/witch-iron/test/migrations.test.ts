@@ -3,6 +3,25 @@ import assert from "node:assert/strict";
 import { collectMigratableActors, migrateActorFrom060, migrateCampaignFoundation, migrateInventoryFoundation, migrateLegacyInjuryData, migrateLegacyMobState, migrateLegacyWeaponData } from "../src/migrations.ts";
 import { emptyActorEffectState, manualConditionContribution } from "../src/effect-state.ts";
 import { defaultCombatInstinctProfile, normalizeCombatInstinctProfile } from "../src/combat-instincts.ts";
+import { defaultCommerceState, normalizeCommerceState } from "../src/commerce-state.ts";
+
+test("1.2 worlds migrate to an empty fail-closed 1.3 Commerce ledger without inventing history", () => {
+  assert.deepEqual(normalizeCommerceState(undefined), defaultCommerceState());
+  const migrated = normalizeCommerceState({
+    schemaVersion: 0,
+    revision: 3,
+    transactions: [{ transactionId: "legacy-review", status: "needsRecovery" }],
+    hiredServices: [],
+    events: [],
+    receipts: [],
+    migrationWarnings: ["GM review required"],
+  });
+  assert.equal(migrated.schemaVersion, 1);
+  assert.equal(migrated.revision, 3);
+  assert.equal(migrated.transactions.length, 1);
+  assert.deepEqual(migrated.hiredServices, []);
+  assert.deepEqual(migrated.migrationWarnings, ["GM review required"]);
+});
 
 test("Combat Instinct profiles fail closed on unknown policy IDs", () => {
   const valid = defaultCombatInstinctProfile();

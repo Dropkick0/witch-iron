@@ -69,3 +69,4 @@ export {
 export * from "./campaign.ts";
 export * from "./trappings-catalog.ts";
 export * from "./inventory.ts";
+export * from "./commerce.ts";

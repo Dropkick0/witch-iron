@@ -176,3 +176,26 @@ test("Mob UI exposes derived state, validated controls, linked workflows, and vi
   assert.match(renderer, /formationOffsets/);
   assert.doesNotMatch(renderer, /Token\.create|Tile\.create|createEmbeddedDocuments/);
 });
+
+test("Commerce UI is a responsive two-panel book with cart, restrictions, services, and trade lifecycle controls", async () => {
+  const template = await readFile(new URL("../templates/commerce/shop.hbs", import.meta.url), "utf8");
+  const app = await readFile(new URL("../src/commerce-app.ts", import.meta.url), "utf8");
+  const css = await readFile(new URL("../styles/witch-iron.css", import.meta.url), "utf8");
+  assert.match(template, /wi-commerce-sell/);
+  assert.match(template, /wi-commerce-buy/);
+  assert.match(template, /data-commerce-search/);
+  assert.match(template, /data-commerce-subgroup/);
+  assert.match(template, /data-action="resolveRestriction"/);
+  assert.match(template, /data-action="selectService"/);
+  assert.match(template, /Confirm Atomic Transaction/);
+  assert.match(template, /data-action="amendTrade"/);
+  assert.match(template, /data-action="acceptTrade"/);
+  assert.match(template, /data-action="rejectTrade"/);
+  assert.match(template, /data-action="cancelTrade"/);
+  assert.doesNotMatch(template, /json|finite stock|restock/i);
+  assert.match(app, /commerce\.shop\.commit/);
+  assert.match(app, /commerce\.trade\.propose/);
+  assert.match(app, /commerce\.trade\.amend/);
+  assert.match(css, /\.wi-commerce-book\s*\{[^}]*grid-template-columns:/);
+  assert.match(css, /@media \(max-width: 820px\)/);
+});
