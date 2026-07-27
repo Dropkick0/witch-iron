@@ -4,6 +4,7 @@ import {
   HIT_LOCATIONS,
   INJURY_SCHEMA_VERSION,
   INJURY_TARGET_IDS,
+  DISEASE_SCHEMA_VERSION,
   type ArmorData,
   type HitLocation,
   type InventoryItemDataV1,
@@ -230,6 +231,8 @@ export class InjuryDataModel extends foundry.abstract.TypeDataModel {
   declare failedAfterCare: string;
   declare stabilized: boolean;
   declare treated: boolean;
+  declare active: boolean;
+  declare revision: number;
   declare resolvedEffects: InjuryData["resolvedEffects"];
   declare treatment: InjuryData["treatment"];
   declare legacy?: InjuryData["legacy"];
@@ -261,8 +264,37 @@ export class InjuryDataModel extends foundry.abstract.TypeDataModel {
       failedAfterCare: new StringField({ required: true, nullable: false, initial: "" }),
       stabilized: new BooleanField({ required: true, nullable: false, initial: false }),
       treated: new BooleanField({ required: true, nullable: false, initial: false }),
+      active: new BooleanField({ required: true, nullable: false, initial: true }),
+      revision: new NumberField({ required: true, nullable: false, integer: true, min: 0, initial: 0 }),
       resolvedEffects: new ArrayField(new ObjectField(), { initial: [] }),
       treatment: new ObjectField({ required: true, nullable: false, initial: { requirement: "none" } }),
+      legacy: new ObjectField({ required: false, nullable: true, initial: null }),
+    };
+  }
+}
+
+export class DiseaseDataModel extends foundry.abstract.TypeDataModel {
+  static defineSchema(): Record<string, unknown> {
+    return {
+      schemaVersion: new NumberField({ required: true, nullable: false, integer: true, min: 1, max: DISEASE_SCHEMA_VERSION, initial: DISEASE_SCHEMA_VERSION }),
+      // Legacy worlds must be able to hydrate unknown prose IDs long enough for the
+      // migration to preserve them as fail-closed legacyUnmapped data.
+      diseaseId: new StringField({ required: true, nullable: false, initial: "trench-bite" }),
+      registryVersion: new StringField({ required: true, nullable: false, initial: "1.4.0" }),
+      state: new StringField({ required: true, nullable: false, choices: ["active", "broken", "cured", "needsGmRuling"], initial: "active" }),
+      baselineHits: new NumberField({ required: true, nullable: false, integer: true, min: 0, initial: 2 }),
+      currentHits: new NumberField({ required: true, nullable: false, integer: true, min: 0, initial: 2 }),
+      nextNightId: new StringField({ required: false, nullable: true, initial: null }),
+      lastNightId: new StringField({ required: false, nullable: true, initial: null }),
+      source: new ObjectField({ required: true, nullable: false, initial: {} }),
+      sourceLinks: new ArrayField(new ObjectField(), { initial: [] }),
+      treatment: new ObjectField({ required: false, nullable: true, initial: null }),
+      nightlyHistory: new ArrayField(new ObjectField(), { initial: [] }),
+      symptomContributionIds: idArrayField(),
+      temporaryDeprivations: new ArrayField(new ObjectField(), { initial: [] }),
+      exposureReceipts: idArrayField(),
+      revision: new NumberField({ required: true, nullable: false, integer: true, min: 0, initial: 0 }),
+      receipts: new ArrayField(new ObjectField(), { initial: [] }),
       legacy: new ObjectField({ required: false, nullable: true, initial: null }),
     };
   }

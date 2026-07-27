@@ -1,0 +1,70 @@
+<div class="wi-sheet-content wi-sheet-tab tab scrollable{{#if tab.active}} active{{/if}}" data-group="{{tab.group}}" data-tab="{{tab.id}}">
+  <section class="wi-panel wi-medicine-panel">
+    <h2>Injuries &amp; Treatment</h2>
+    {{#each medicine.injuries}}
+      <article class="wi-medical-row">
+        <button type="button" class="wi-link-button" data-action="openItem" data-item-id="{{itemId}}"><strong>{{name}}</strong></button>
+        <span>{{specificLocationLabel}} · Severity {{damage}}</span>
+        <span>{{canonicalTreatment.requirement}}{{#if treatmentPhase}} · {{treatmentPhase}}{{/if}}</span>
+        {{#if treatmentProviderActorUuid}}<a class="content-link" data-uuid="{{treatmentProviderActorUuid}}">Provider</a>{{/if}}
+        {{#if ../editable}}<div class="wi-medical-actions">
+          {{#if canMedicalAid}}<button type="button" data-action="startMedicalTreatment" data-kind="medicalAid" data-item-uuid="{{itemUuid}}">Medical Aid</button>{{/if}}
+          {{#if canStandardSurgery}}<button type="button" data-action="startMedicalTreatment" data-kind="standardSurgery" data-item-uuid="{{itemUuid}}">Surgery</button>{{/if}}
+          {{#if canAdvancedSurgery}}<button type="button" data-action="startMedicalTreatment" data-kind="advancedSurgery" data-item-uuid="{{itemUuid}}">Advanced</button>{{/if}}
+        </div>{{/if}}
+      </article>
+    {{else}}<p class="wi-empty">No active Injuries.</p>{{/each}}
+  </section>
+  <section class="wi-panel wi-medicine-panel">
+    <h2>Diseases</h2>
+    {{#if medicalGm}}<button type="button" data-action="createItem" data-item-type="disease"><i class="fa-solid fa-virus"></i> Assign Disease</button>{{/if}}
+    {{#each medicine.diseases}}
+      <article class="wi-medical-row">
+        <button type="button" class="wi-link-button" data-action="openItem" data-item-id="{{itemId}}"><strong>{{name}}</strong></button>
+        <span>{{currentHits}} Hits · {{state}}</span>
+        <span>Next {{nextNightId}}{{#unless nextNightId}}not scheduled{{/unless}}</span>
+        {{#if treatment}}<span>Treatment prepared for {{treatment.appliesToNightId}}</span>{{/if}}
+        {{#if ../editable}}<div class="wi-medical-actions">
+          <button type="button" data-action="applyDiseaseTreatment" data-item-uuid="{{itemUuid}}">Treat</button>
+          <button type="button" data-action="resolveDiseaseNight" data-item-uuid="{{itemUuid}}">Resolve Night</button>
+        </div>{{/if}}
+      </article>
+    {{else}}<p class="wi-empty">No canonical Diseases.</p>{{/each}}
+  </section>
+  <section class="wi-panel wi-medicine-panel">
+    <h2>Condition Care</h2>
+    {{#each medicine.conditions}}
+      <article class="wi-medical-row"><strong>{{id}}</strong><span>Rating {{rating}}</span>
+        {{#if ../editable}}
+          {{#if canCare}}<button type="button" data-action="careForCondition" data-condition-id="{{id}}">Care…</button>{{/if}}
+          {{#if canRecoverTrauma}}<button type="button" data-action="proposeTraumaRecovery">Propose Recover Trauma</button>{{/if}}
+        {{/if}}
+      </article>
+    {{else}}<p class="wi-empty">No rated Conditions require care.</p>{{/each}}
+  </section>
+  <section class="wi-panel">
+    <h2>Active Treatment Cases</h2>
+    {{#each medicine.activeTreatmentCases}}
+      <article class="wi-medical-row"><strong>{{kind}}</strong><span>{{phase}}</span><span>Target {{targetHits}} Hits</span>
+        {{#if (eq phase "awaitingPrimaryCheck")}}
+          <button type="button" data-action="continuePrimaryMedicalTreatment" data-case-id="{{caseId}}">Begin Treatment Check</button>
+          <button type="button" data-action="cancelMedicalTreatment" data-case-id="{{caseId}}">Cancel Case</button>
+        {{/if}}
+        {{#if (eq phase "awaitingAfterCare")}}<button type="button" data-action="continueMedicalTreatment" data-case-id="{{caseId}}">Begin After Care</button>{{/if}}
+        {{#if ../medicalGm}}
+          {{#if (eq phase "proposed")}}<button type="button" data-action="attestMedicalTreatment" data-case-id="{{caseId}}">Approve evidence</button>{{/if}}
+          {{#if (eq phase "needsGmRuling")}}<button type="button" data-action="ruleMedicalTreatment" data-case-id="{{caseId}}">Record ruling</button>{{/if}}
+          {{#if (eq phase "compensated")}}<button type="button" data-action="recoverMedicalTreatment" data-case-id="{{caseId}}">Recover without reroll</button>{{/if}}
+          {{#if (eq phase "needsRecovery")}}<button type="button" data-action="recoverMedicalTreatment" data-case-id="{{caseId}}">Recover without reroll</button>{{/if}}
+        {{/if}}
+      </article>
+    {{else}}<p class="wi-empty">No pending treatment.</p>{{/each}}
+  </section>
+  {{#if medicine.historicalInjuries.length}}<details class="wi-panel"><summary>Historical Injuries ({{medicine.historicalInjuries.length}})</summary>
+    {{#each medicine.historicalInjuries}}<button type="button" class="wi-link-button" data-action="openItem" data-item-id="{{itemId}}">{{name}} · {{specificLocationLabel}}</button>{{/each}}
+  </details>{{/if}}
+  {{#if medicine.historicalDiseases.length}}<details class="wi-panel"><summary>Broken/Cured Diseases ({{medicine.historicalDiseases.length}})</summary>
+    {{#each medicine.historicalDiseases}}<button type="button" class="wi-link-button" data-action="openItem" data-item-id="{{itemId}}">{{name}} · {{state}}</button>{{/each}}
+  </details>{{/if}}
+  {{#if medicine.mortalityTotal}}<section class="wi-panel wi-warning"><h2>End-round Mortality</h2><p>Aflame + Bleed + Poison: <strong>{{medicine.mortalityTotal}}</strong></p></section>{{/if}}
+</div>

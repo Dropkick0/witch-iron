@@ -17,13 +17,16 @@ export class CheckBuilderDialog extends ApplicationBase {
   preview?: CheckPreview;
   rolling = false;
   selectedManeuverIds = new Set<string>();
+  initialModifierIds = new Set<string>();
   selectedCalledShotValue = "head:1";
 
-  constructor(readonly checkContext: CheckContext, readonly checkLabel: string, initialManeuverIds: readonly string[], readonly onConfirm: Confirm) { super({}); this.selectedManeuverIds = new Set(initialManeuverIds); }
+  constructor(readonly checkContext: CheckContext, readonly checkLabel: string, initialManeuverIds: readonly string[], readonly onConfirm: Confirm, initialModifierIds: readonly string[] = []) {
+    super({}); this.selectedManeuverIds = new Set(initialManeuverIds); this.initialModifierIds = new Set(initialModifierIds);
+  }
 
   async _prepareContext(): Promise<Record<string, unknown>> {
     this.preview = await api().checks.preview(this.checkContext);
-    const defaults = new Set(this.preview.defaultModifierIds);
+    const defaults = new Set([...this.preview.defaultModifierIds, ...this.initialModifierIds]);
     return {
       checkLabel: this.checkLabel, baseTarget: this.preview.baseTarget, finalTarget: this.preview.finalTarget,
       hitsDelta: signed(this.preview.hitsDelta + this.preview.legalManeuvers.filter((option) => this.selectedManeuverIds.has(option.id)).reduce((sum, option) => sum + option.hitsDelta, 0)), options: this.preview.options.map((option) => ({ ...option,
@@ -55,15 +58,17 @@ export class CheckBuilderDialog extends ApplicationBase {
     const targetDelta = Number(root.querySelector<HTMLInputElement>('[name="gmTargetDelta"]')?.value ?? 0);
     const hitsDelta = Number(root.querySelector<HTMLInputElement>('[name="gmHitsDelta"]')?.value ?? 0);
     const context = structuredClone(this.checkContext);
+    let sourceRevision = this.preview.sourceRevision;
     if (game.user.isGM && (targetDelta || hitsDelta)) {
       context.situationalModifiers = [{ id: `gm-${targetDelta}-${hitsDelta}`, label: "GM Situational Modifier", targetDelta, hitsDelta }];
       this.preview = await api().checks.preview(context);
+      sourceRevision = this.preview.sourceRevision;
       selected.push(...this.preview.options.filter((option) => option.sourceType === "situational").map((option) => option.id));
     }
     this.rolling = true; await this.render(true);
     try {
       const calledShot = maneuvers.includes("calledShot") ? parseCalledShot(root.querySelector<HTMLSelectElement>('[name="calledShot"]')?.value ?? this.selectedCalledShotValue) : undefined;
-      await this.onConfirm(context, { sourceRevision: this.preview.sourceRevision, selectedModifierIds: [...new Set(selected)], selectedManeuverIds: maneuvers, ...(calledShot ? { calledShot } : {}) });
+      await this.onConfirm(context, { sourceRevision, selectedModifierIds: [...new Set(selected)], selectedManeuverIds: maneuvers, ...(calledShot ? { calledShot } : {}) });
       await this.close();
     } catch (error) {
       this.rolling = false; await this.render(true); ui.notifications.error(error instanceof Error ? error.message : String(error));
@@ -71,8 +76,8 @@ export class CheckBuilderDialog extends ApplicationBase {
   }
 }
 
-export function openCheckBuilder(context: CheckContext, label: string, maneuverIds: string | readonly string[] | undefined, onConfirm: Confirm): CheckBuilderDialog {
-  const dialog = new CheckBuilderDialog(context, label, typeof maneuverIds === "string" ? [maneuverIds] : maneuverIds ?? [], onConfirm); void dialog.render(true); return dialog;
+export function openCheckBuilder(context: CheckContext, label: string, maneuverIds: string | readonly string[] | undefined, onConfirm: Confirm, initialModifierIds: readonly string[] = []): CheckBuilderDialog {
+  const dialog = new CheckBuilderDialog(context, label, typeof maneuverIds === "string" ? [maneuverIds] : maneuverIds ?? [], onConfirm, initialModifierIds); void dialog.render(true); return dialog;
 }
 function api(): WitchIronSystemApi { const value = game.witchIron?.api; if (!value) throw new Error("Witch Iron API is not ready."); return value; }
 function signed(value: number): string { return value >= 0 ? `+${value}` : String(value); }

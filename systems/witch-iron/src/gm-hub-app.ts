@@ -2,6 +2,7 @@ import {
   HIT_LOCATIONS,
   RATED_CONDITION_IDS,
   type ActorCheckStatId,
+  type CheckContext,
   type GmHubClientStateV1,
   type GmHubPreviewV1,
   type GmHubProcedureRequestV1,
@@ -12,6 +13,7 @@ import {
 } from "@witch-iron/contracts";
 import { createCommandId } from "./ids.ts";
 import { openTrappingsShop } from "./commerce-app.ts";
+import { openCheckBuilder } from "./check-builder-dialog.ts";
 
 const Base = foundry.applications.api.HandlebarsApplicationMixin(foundry.applications.api.ApplicationV2);
 const SETTING = "gmHubClientState";
@@ -60,6 +62,68 @@ export class GmOperationsHub extends Base {
         if (!actor) return ui.notifications.warn("Select one Actor Token before opening the Shop.");
         openTrappingsShop(actor.uuid);
       },
+      openMedicine() {
+        const actor = canvas.tokens.controlled[0]?.actor;
+        if (!actor) return ui.notifications.warn("Select one Actor Token before opening Medicine.");
+        actor.sheet?.render(true);
+      },
+      async resolveMedicalRest(this: GmOperationsHub) {
+        const actors = await requestMedicalTargets("Resolve Rest / Night");
+        if (!actors?.length) return;
+        const nightId = await requestMedicalValue("Resolve Rest / Night", "Stable night ID", "Resolve Rest");
+        if (!nightId) return;
+        const rest = await requestMedicalRestDetails();
+        if (!rest) return;
+        if (!await confirmMedicalTargets("Resolve Rest", actors)) return;
+        for (const actor of actors) {
+          const profile = await api().medical.getActorProfile(actor.uuid);
+          const result = await api().commands.execute({
+            type: "medical.rest.resolve", commandId: createCommandId(), expectedMedicalRevision: profile.medicalRevision,
+            expectedActorRevisions: [medicalActorExpectation(profile)],
+              actorUuid: actor.uuid, nightId, quality: rest.quality,
+              evidence: rest.evidence ? [{ type: "declared", note: rest.evidence }] : [],
+          });
+          if (!result.ok) return ui.notifications.error(result.error ?? `Rest failed for ${actor.name}.`);
+        }
+        void this.render(true);
+      },
+      async recoverMedicalTrauma(this: GmOperationsHub) {
+        const actors = await requestMedicalTargets("Recover Trauma");
+        if (!actors?.length) return;
+        if (!await confirmMedicalTargets("Recover Trauma (Major Seasonal Action)", actors)) return;
+        const recoveryId = createCommandId();
+        for (const actor of actors) {
+          const roll = await (new (globalThis as any).Roll("1d6")).evaluate();
+          const profile = await api().medical.getActorProfile(actor.uuid);
+          const recovery = await api().medical.getRecoveryState(actor.uuid);
+          const proposal = ((recovery as any).traumaRecoveryProposals ?? []).find((entry: any) => entry.state === "pending");
+          const result = await api().commands.execute({
+            type: "medical.trauma.recover", commandId: createCommandId(), expectedMedicalRevision: profile.medicalRevision,
+            expectedActorRevisions: [medicalActorExpectation(profile)],
+            actorUuid: actor.uuid, recoveryId: `${recoveryId}:${actor.uuid}`, amount: Number(roll.total),
+            ...(proposal ? { proposalId: proposal.proposalId, sourceContributionId: proposal.sourceContributionId } : {}),
+          });
+          if (!result.ok) return ui.notifications.error(result.error ?? `Trauma recovery failed for ${actor.name}.`);
+        }
+          void this.render(true);
+      },
+      async resolveMedicalContagion(this: GmOperationsHub) {
+        const selected = selectedActors();
+        const sources = selected.flatMap((actor) => [...actor.items]
+          .filter((item) => item.type === "disease" && item.system.state === "active")
+          .map((item) => ({ actor, item })));
+        if (!sources.length) return ui.notifications.warn("Select at least one infected source Actor Token.");
+        const actors = await requestMedicalTargets("Choose explicit contagion contacts");
+        if (!actors?.length) return;
+        const values = await requestContagionFields(sources, actors);
+        if (!values) return;
+        const source = sources.find(({ actor, item }) => `${actor.uuid}|${item.uuid}` === values.source);
+        if (!source) return ui.notifications.error("The selected source Disease is no longer available.");
+        const contacts = actors.filter((actor) => actor.uuid !== source.actor.uuid);
+        if (!contacts.length) return ui.notifications.warn("Choose at least one contact other than the infected source.");
+        if (!await confirmMedicalTargets(`Resolve ${source.item.name} contagion`, contacts)) return;
+        openNextContagionCheck(this, source, contacts, values, [], 0);
+      },
     },
   };
   static PARTS = { main: { template: "systems/witch-iron/templates/gm-hub/gm-hub.hbs", scrollable: [".gm-hub-body", ".gm-hub-preview"] } };
@@ -77,11 +141,14 @@ export class GmOperationsHub extends Base {
     const tabProviders = this.providers.filter((provider) => provider.tab === this.clientState.activeTab);
     if (!tabProviders.some((provider) => provider.id === this.providerId)) this.providerId = tabProviders.find((provider) => provider.availability.enabled)?.id ?? tabProviders[0]?.id ?? "condition.apply";
     if (this.clientState.activeTab === "history" && !this.history.length) this.history = await api().gmHub.getHistory({ limit: 100 });
+    const selectedMedicalActor = canvas.tokens.controlled[0]?.actor;
+    const medicalProfile = selectedMedicalActor ? await api().medical.getActorProfile(selectedMedicalActor.uuid) : undefined;
     return {
       availability,
       state: this.clientState,
       tabs: [
         ["conditions", "Conditions", "fa-heart-pulse"],
+        ["medicine", "Medicine", "fa-kit-medical"],
         ["quarrels", "Quarrels", "fa-scale-balanced"],
         ["harm", "Harm & Wear", "fa-burst"],
         ["world", "World", "fa-earth-americas"],
@@ -111,6 +178,10 @@ export class GmOperationsHub extends Base {
           ? "Open Rout Checkpoint"
           : "Apply Atomic Batch",
       isNavigation: this.providerId.startsWith("mob."),
+      medicalProfile,
+      medicalActorName: selectedMedicalActor?.name,
+      medicalProcedures: api().medical.procedures.list(),
+      medicalDiseases: api().medical.diseases.list(),
     };
   }
 
@@ -210,6 +281,190 @@ export class GmOperationsHub extends Base {
   private async persistClientState(): Promise<void> {
     await game.settings.set("witch-iron", SETTING, JSON.stringify(this.clientState));
   }
+}
+
+function selectedActors(): FoundryActorDocument[] {
+  return [...new Map(canvas.tokens.controlled.flatMap((token) => token.actor ? [[token.actor.uuid, token.actor] as const] : [])).values()];
+}
+
+async function requestMedicalTargets(title: string): Promise<FoundryActorDocument[] | undefined> {
+  const selected = selectedActors();
+  const playerCharacters = [...new Map([...(game.users ?? [])]
+    .filter((user: any) => !user.isGM && user.character?.documentName === "Actor")
+    .map((user: any) => [user.character.uuid, user.character as FoundryActorDocument])).values()];
+  const DialogV2 = (foundry.applications.api as any).DialogV2;
+  const value = await DialogV2.wait({
+    window: { title },
+    content: `<fieldset><legend>Targeting</legend>
+      <label><input type="radio" name="mode" value="selected" checked> Selected tokens (${selected.length})</label>
+      <label><input type="radio" name="mode" value="chosen"> Chosen player characters</label>
+      <label><input type="radio" name="mode" value="all"> All player characters (${playerCharacters.length})</label>
+      <div class="wi-medical-target-list">${playerCharacters.map((actor) =>
+        `<label><input type="checkbox" name="actorUuid" value="${escapeHtml(actor.uuid)}"> ${escapeHtml(actor.name)}</label>`).join("")}</div>
+      </fieldset>`,
+    buttons: [
+      { action: "confirm", label: "Review Targets", default: true, callback: (_event: Event, button: HTMLButtonElement) => {
+        const form = button.closest(".dialog")?.querySelector("form") ?? button.closest("form");
+        const data = new FormData(form as HTMLFormElement);
+        return { mode: String(data.get("mode") ?? "selected"), actorUuids: data.getAll("actorUuid").map(String) };
+      } },
+      { action: "cancel", label: "Cancel" },
+    ],
+  });
+  if (!value || typeof value !== "object") return undefined;
+  if (value.mode === "selected") return selected;
+  if (value.mode === "all") return playerCharacters;
+  const chosen = new Set(value.actorUuids);
+  return playerCharacters.filter((actor) => chosen.has(actor.uuid));
+}
+
+async function requestMedicalValue(title: string, label: string, action: string): Promise<string | undefined> {
+  const DialogV2 = (foundry.applications.api as any).DialogV2;
+  const value = await DialogV2.wait({
+    window: { title }, content: `<label>${label} <input name="value" required maxlength="80"></label>`,
+    buttons: [
+      { action: "confirm", label: action, default: true, callback: (_event: Event, button: HTMLButtonElement) =>
+        button.closest("form")?.querySelector<HTMLInputElement>('[name="value"]')?.value.trim() },
+      { action: "cancel", label: "Cancel", callback: () => undefined },
+    ],
+  });
+  return typeof value === "string" && value ? value : undefined;
+}
+
+async function requestMedicalRestDetails(): Promise<{ quality: "good" | "poor" | "interrupted"; evidence: string } | undefined> {
+  const DialogV2 = (foundry.applications.api as any).DialogV2;
+  const value = await DialogV2.wait({
+    window: { title: "Rest Evidence" },
+    content: `<label>Rest quality <select name="quality"><option value="good">Good night's rest</option><option value="poor">Poor</option><option value="interrupted">Interrupted</option></select></label>
+      <label>Shelter / bedding evidence <textarea name="evidence" placeholder="Clean Bedding, shelter, camp record, or GM declaration"></textarea></label>
+      <p class="hint">Poor or interrupted rest records the declaration but invents no penalty.</p>`,
+    buttons: [
+      { action: "confirm", label: "Continue", default: true, callback: (_event: Event, button: HTMLButtonElement) => {
+        const form = button.closest(".dialog")?.querySelector("form") ?? button.closest("form");
+        const data = new FormData(form as HTMLFormElement);
+        return { quality: String(data.get("quality")) as "good" | "poor" | "interrupted", evidence: String(data.get("evidence") ?? "").trim() };
+      } },
+      { action: "cancel", label: "Cancel" },
+    ],
+  });
+  return value && typeof value === "object" ? value : undefined;
+}
+
+async function requestContagionFields(
+  sources: readonly { actor: FoundryActorDocument; item: FoundryItemDocument }[],
+  actors: readonly FoundryActorDocument[],
+): Promise<{ source: string; nightId: string; exposureId: string; stats: Record<string, ActorCheckStatId> } | undefined> {
+  const DialogV2 = (foundry.applications.api as any).DialogV2;
+  const sourceOptions = sources.map(({ actor, item }) =>
+    `<option value="${escapeHtml(`${actor.uuid}|${item.uuid}`)}">${escapeHtml(actor.name)} · ${escapeHtml(item.name)} · ${Number(item.system.currentHits ?? 0)} Hits</option>`).join("");
+  const checkRows = actors.map((actor) =>
+    `<label>${escapeHtml(actor.name)} Hardship Ability <select name="stat:${escapeHtml(actor.uuid)}">${hardshipStats(actor)
+      .map((id) => `<option value="${id}">${escapeHtml(label(id))}</option>`).join("")}</select></label>`).join("");
+  const value = await DialogV2.wait({
+    window: { title: "Resolve Contagion" },
+    content: `<p>Only explicitly selected Actors are candidates. The chosen source Actor is excluded automatically.</p>
+      <label>Source Disease <select name="source">${sourceOptions}</select></label>
+      <label>Night ID <input name="nightId" required maxlength="80"></label>
+      <label>Exposure ID <input name="exposureId" required maxlength="120"></label>
+      <fieldset><legend>Hardship Checks</legend>${checkRows}</fieldset>
+      <p class="hint">Each explicit contact receives the universal Check Builder before contagion is committed.</p>`,
+    buttons: [
+      { action: "confirm", label: "Review Contacts", default: true, callback: (_event: Event, button: HTMLButtonElement) => {
+        const form = button.closest(".dialog")?.querySelector("form") ?? button.closest("form");
+        const data = new FormData(form as HTMLFormElement);
+        return {
+          source: String(data.get("source") ?? ""),
+          nightId: String(data.get("nightId") ?? "").trim(),
+          exposureId: String(data.get("exposureId") ?? "").trim(),
+          stats: Object.fromEntries(actors.map((actor) =>
+            [actor.uuid, String(data.get(`stat:${actor.uuid}`) ?? "robustness") as ActorCheckStatId])),
+        };
+      } },
+      { action: "cancel", label: "Cancel" },
+    ],
+  });
+  if (!value || typeof value !== "object" || !value.nightId || !value.exposureId) return undefined;
+  return value;
+}
+
+function hardshipStats(actor: FoundryActorDocument): readonly ActorCheckStatId[] {
+  return actor.type === "npc"
+    ? ["score"]
+    : ["robustness", "willpower", "muscle", "agility", "quickness", "finesse", "intelligence", "personality"];
+}
+
+function openNextContagionCheck(
+  hub: GmOperationsHub,
+  source: { actor: FoundryActorDocument; item: FoundryItemDocument },
+  contacts: readonly FoundryActorDocument[],
+  values: { source: string; nightId: string; exposureId: string; stats: Record<string, ActorCheckStatId> },
+  checks: readonly { actorUuid: string; checkReceiptUuid: string }[],
+  index: number,
+): void {
+  if (index >= contacts.length) {
+    void commitContagion(hub, source, contacts, values, checks);
+    return;
+  }
+  const actor = contacts[index]!;
+  const statId = values.stats[actor.uuid] ?? hardshipStats(actor)[0]!;
+  const context: CheckContext = { actorUuid: actor.uuid, statId, purpose: "quarrel", tags: ["treatment", "physical"] };
+  openCheckBuilder(context, `${actor.name} Exposure · Hardship`, undefined, async (assembledContext, setup) => {
+    const check = await api().commands.execute({
+      type: "check.roll", actorUuid: actor.uuid, statId, label: `${actor.name} Exposure · Hardship`,
+      request: {}, context: assembledContext, setup, createChatMessage: false,
+    });
+    if (!check.ok || !check.data) throw new Error(check.error ?? `The Hardship Check failed for ${actor.name}.`);
+    const message = await createContagionCheckMessage(actor, check.data as Readonly<Record<string, unknown>>);
+    openNextContagionCheck(hub, source, contacts, values,
+      [...checks, { actorUuid: actor.uuid, checkReceiptUuid: message.uuid }], index + 1);
+  });
+}
+
+async function commitContagion(
+  hub: GmOperationsHub,
+  source: { actor: FoundryActorDocument; item: FoundryItemDocument },
+  contacts: readonly FoundryActorDocument[],
+  values: { nightId: string; exposureId: string },
+  checks: readonly { actorUuid: string; checkReceiptUuid: string }[],
+): Promise<void> {
+  const profiles = await Promise.all([source.actor, ...contacts].map((actor) => api().medical.getActorProfile(actor.uuid)));
+  const sourceProfile = profiles[0]!;
+  const result = await api().commands.execute({
+    type: "medical.disease.resolveExposure", commandId: createCommandId(),
+    expectedMedicalRevision: sourceProfile.medicalRevision,
+    expectedActorRevisions: profiles.map(medicalActorExpectation),
+    expectedItemRevisions: [{ itemUuid: source.item.uuid, revision: Number(source.item.system.revision ?? 0) }],
+    sourceActorUuid: source.actor.uuid, diseaseItemUuid: source.item.uuid,
+    exposureId: values.exposureId, nightId: values.nightId, targets: [...checks],
+  });
+  if (!result.ok) return ui.notifications.error(result.error ?? "Contagion resolution failed.");
+  void hub.render(true);
+}
+
+async function createContagionCheckMessage(
+  actor: FoundryActorDocument, result: Readonly<Record<string, unknown>>,
+): Promise<FoundryChatMessageDocument> {
+  return await ChatMessage.create({
+    speaker: ChatMessage.getSpeaker({ actor }),
+    content: `<article class="witch-iron chat-card check-card"><header><strong>Exposure · Hardship Check</strong></header><p>Hits: <strong>${Number((result as any).hits)}</strong></p></article>`,
+    flags: { "witch-iron": { type: "check", result: structuredClone(result) } },
+  }) as FoundryChatMessageDocument;
+}
+
+async function confirmMedicalTargets(action: string, actors: readonly FoundryActorDocument[]): Promise<boolean> {
+  const DialogV2 = (foundry.applications.api as any).DialogV2;
+  return Boolean(await DialogV2.confirm({
+    window: { title: action },
+    content: `<p>This will affect:</p><ul>${actors.map((actor) => `<li>${escapeHtml(actor.name)}</li>`).join("")}</ul>`,
+    yes: { label: action }, no: { label: "Cancel" },
+  }));
+}
+
+function escapeHtml(value: string): string {
+  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#39;");
+}
+function medicalActorExpectation(profile: import("@witch-iron/contracts").MedicalActorProfile) {
+  return { actorUuid: profile.actorUuid, effectRevision: profile.effectRevision, inventoryRevision: profile.inventoryRevision };
 }
 
 export function registerGmOperationsHub(): void {

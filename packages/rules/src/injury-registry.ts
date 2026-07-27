@@ -38,25 +38,25 @@ const damagedLost = (partId: import("@witch-iron/contracts").AnatomyPartId, side
 const missing = (partId: import("@witch-iron/contracts").AnatomyPartId, side?: BodySide, descendants = false): InjuryEffectDefinition => anatomy(partId, side, { integrity: "missing", function: "lost", permanence: "permanent" }, descendants);
 
 const surgeryPlans: Readonly<Record<string, InjuryTreatmentDefinition>> = {
-  "Bent & Broken Nose": surgeryPlan("nasalRealignment", 2, "permanent", "cleanUp", 1, "trenchBite", [1]),
+  "Bent & Broken Nose": surgeryPlan("nasalRealignment", 2, "permanent", "cleanUp", 1, "trench-bite", [1]),
   "Mangled Nose": surgeryPlan("nasalReconstruction", 4, "permanent", "closeUp", 2, "corpseblight", [0]),
   "Popped Out Eye": surgeryPlan("eyeReinsertion", 6, "permanent", "cleanUp", 3, "consumption", [0]),
-  "Broken Jaw": surgeryPlan("jawboneSetting", 2, "permanent", "cleanUp", 1, "trenchBite", [1]),
+  "Broken Jaw": surgeryPlan("jawboneSetting", 2, "permanent", "cleanUp", 1, "trench-bite", [1]),
   "Detached Jaw": surgeryPlan("jawboneReattachment", 4, "permanent", "cleanUp", 2, "corpseblight", [0]),
-  "Larynx Shut": surgeryPlan("airwayClearance", 2, "fatal", "closeUp", 1, "trenchBite"),
+  "Larynx Shut": surgeryPlan("airwayClearance", 2, "fatal", "closeUp", 1, "trench-bite"),
   "Broken Neck": surgeryPlan("cervicalAlignment", 4, "fatal", "cleanUp", 2, "corpseblight"),
-  Tinnitus: surgeryPlan("earCanalClearance", 2, "permanent", "cleanUp", 1, "trenchBite", [1]),
+  Tinnitus: surgeryPlan("earCanalClearance", 2, "permanent", "cleanUp", 1, "trench-bite", [1]),
   "Hearing Loss": surgeryPlan("innerEarRepair", 4, "permanent", "cleanUp", 2, "corpseblight", [1]),
   "Brain Damage": surgeryPlan("brainPressureRelief", 6, "fatal", "cleanUp", 3, "consumption"),
   "Skull Fracture": surgeryPlan("skullMending", 6, "fatal", "closeUp", 3, "consumption"),
   "Shattered Shoulder": surgeryPlan("shoulderReconstruction", 4, "permanent", "closeUp", 2, "corpseblight", [0]),
   "Shattered Pelvis": surgeryPlan("pelvicBoneMending", 6, "permanent", "closeUp", 3, "consumption", [0]),
   "Severed Spine": surgeryPlan("spinalStabilization", 6, "fatal", "closeUp", 3, "consumption"),
-  "Ripped Abs": surgeryPlan("abdominalStitching", 2, "permanent", "closeUp", 1, "trenchBite"),
-  "Mangled Hand": surgeryPlan("handRebuilding", 2, "permanent", "closeUp", 1, "trenchBite", [0]),
+  "Ripped Abs": { ...surgeryPlan("abdominalStitching", 2, "permanent", "closeUp", 1, "trench-bite"), medicalAidEligible: true },
+  "Mangled Hand": surgeryPlan("handRebuilding", 2, "permanent", "closeUp", 1, "trench-bite", [0]),
   "Rent Forearm": surgeryPlan("forearmBoneSetting", 4, "permanent", "cleanUp", 2, "corpseblight", [0]),
   "Maimed Arm": surgeryPlan("totalArmReconstruction", 6, "permanent", "closeUp", 3, "consumption", [0]),
-  "Mangled Foot": surgeryPlan("footRebuilding", 2, "permanent", "closeUp", 1, "trenchBite", [0]),
+  "Mangled Foot": surgeryPlan("footRebuilding", 2, "permanent", "closeUp", 1, "trench-bite", [0]),
   "Mutilated Shin": surgeryPlan("shinBoneSetting", 4, "permanent", "cleanUp", 2, "corpseblight", [0]),
   "Maimed Thigh": surgeryPlan("totalLegReconstruction", 6, "permanent", "closeUp", 3, "consumption", [0]),
 };
@@ -128,7 +128,6 @@ const limb = (partId: "hand" | "forearm" | "upperArm" | "foot" | "shin" | "thigh
     o(treatmentName, `Lost ${lostPart === "arm" ? "Arm" : lostPart === "leg" ? "Leg" : partId.replace(/^./, (v) => v.toUpperCase())}; Bleed ${partId === "hand" || partId === "foot" ? 2 : partId === "forearm" || partId === "shin" ? 3 : 4}`, [damagedLost(lostPart, side, true), c("bleed", partId === "hand" || partId === "foot" ? 2 : partId === "forearm" || partId === "shin" ? 3 : 4)], "surgery"),
     o(names[9]!, `Lost ${lostPart === "arm" ? "Arm" : lostPart === "leg" ? "Leg" : partId.replace(/^./, (v) => v.toUpperCase())}; Bleed ${partId === "hand" || partId === "foot" ? 3 : partId === "forearm" || partId === "shin" ? 4 : 5}`, [missing(lostPart, side, true), c("bleed", partId === "hand" || partId === "foot" ? 3 : partId === "forearm" || partId === "shin" ? 4 : 5)]),
   ];
-  if (!arm) for (const index of [0, 3, 4, 5]) rows[index] = unresolved();
   return rows;
 };
 

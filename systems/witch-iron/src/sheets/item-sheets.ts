@@ -1,5 +1,7 @@
 import { ABILITY_IDS, HIT_LOCATIONS, type ArmorData, type HitLocation, type WeaponData } from "@witch-iron/contracts";
-import { armorDurability, weaponDurability } from "@witch-iron/rules";
+import { armorDurability, procedureForInjuryId, weaponDurability } from "@witch-iron/rules";
+import { DISEASES } from "@witch-iron/rules";
+import { createCommandId } from "../ids.ts";
 
 const ItemSheetBase = foundry.applications.api.HandlebarsApplicationMixin(
   foundry.applications.sheets.ItemSheetV2,
@@ -117,9 +119,26 @@ export class ArmorSheet extends WitchIronItemSheet {
 }
 
 export class InjurySheet extends WitchIronItemSheet {
+  static DEFAULT_OPTIONS = {
+    classes: ["witch-iron", "item-sheet"],
+    position: { width: 620, height: 680 },
+    tag: "form",
+    form: { closeOnSubmit: false, submitOnChange: true },
+    actions: {
+      openParentMedicine(this: InjurySheet) {
+        const parent = this.item.parent;
+        if (parent?.documentName === "Actor") parent.sheet?.render(true);
+      },
+    },
+  };
   static PARTS = { main: { template: "systems/witch-iron/templates/item/injury.hbs" } };
 
   async _prepareContext(options: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const parent = this.item.parent;
+    const cases = parent?.documentName === "Actor"
+      ? await game.witchIron!.api.medical.listCases(parent.uuid)
+      : [];
+    const procedure = procedureForInjuryId(String(this.item.system.canonicalEntryId ?? ""));
     return {
       ...await super._prepareContext(options),
       locations: HIT_LOCATIONS.map((id) => ({ id, label: label(id) })),
@@ -130,12 +149,75 @@ export class InjurySheet extends WitchIronItemSheet {
         { id: "surgery", label: "Surgery" },
         { id: "chirurgy", label: "Surgery (Legacy)" },
       ],
+      procedure,
+      treatmentCases: cases.filter((entry) => entry.injuryItemUuid === this.item.uuid),
+      activeEffects: (this.item.system.resolvedEffects ?? []).filter((entry: any) => entry.lifecycle === "active"),
+      permanentEffects: (this.item.system.resolvedEffects ?? []).filter((entry: any) => entry.lifecycle === "preservedPermanent"),
+      resolvedEffectsJson: JSON.stringify(this.item.system.resolvedEffects ?? [], null, 2),
     };
   }
 }
 
 export class TrappingSheet extends WitchIronItemSheet {
   static PARTS = { main: { template: "systems/witch-iron/templates/item/trapping.hbs" } };
+}
+
+export class DiseaseSheet extends WitchIronItemSheet {
+  static DEFAULT_OPTIONS = {
+    classes: ["witch-iron", "item-sheet"],
+    position: { width: 620, height: 680 },
+    tag: "form",
+    form: { closeOnSubmit: false, submitOnChange: true },
+    actions: {
+      openParentMedicine(this: DiseaseSheet) {
+        const parent = this.item.parent;
+        if (parent?.documentName !== "Actor") return;
+        parent.sheet?.render(true);
+      },
+      async resolveDeprivationDay(this: DiseaseSheet, _event: Event, target: HTMLElement) {
+        const parent = this.item.parent;
+        if (parent?.documentName !== "Actor" || !game.user.isGM) return;
+        const effectId = target.dataset.effectId;
+        if (!effectId) return;
+        const profile = await game.witchIron!.api.medical.getActorProfile(parent.uuid);
+        await game.witchIron!.api.commands.execute({
+          type: "medical.deprivation.resolveDay",
+          commandId: createCommandId(),
+          expectedMedicalRevision: profile.medicalRevision,
+          expectedActorRevisions: [{
+            actorUuid: parent.uuid,
+            effectRevision: profile.effectRevision,
+            inventoryRevision: profile.inventoryRevision,
+          }],
+          expectedItemRevisions: [{
+            itemUuid: this.item.uuid,
+            revision: Number(this.item.system.revision ?? 0),
+          }],
+          actorUuid: parent.uuid,
+          diseaseItemUuid: this.item.uuid,
+          effectId,
+          reason: "GM confirmed one day elapsed.",
+        });
+        (this as any).render();
+      },
+    },
+  };
+  static PARTS = { main: { template: "systems/witch-iron/templates/item/disease.hbs" } };
+  async _prepareContext(options: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const definition = DISEASES.find((entry) => entry.id === this.item.system.diseaseId);
+    const parent = this.item.parent;
+    const owner = parent?.documentName === "Actor"
+      && (game.user.isGM || parent.testUserPermission?.(game.user, "OWNER") === true);
+    return {
+      ...await super._prepareContext(options),
+      definition,
+      owner,
+      gm: game.user.isGM,
+      sourceJson: JSON.stringify(this.item.system.source ?? {}, null, 2),
+      sourceLinksJson: JSON.stringify(this.item.system.sourceLinks ?? [], null, 2),
+      treatmentJson: JSON.stringify(this.item.system.treatment ?? {}, null, 2),
+    };
+  }
 }
 
 export function registerItemSheets(): void {
@@ -158,5 +240,8 @@ export function registerItemSheets(): void {
     types: ["ammunition", "concoction", "trapping", "service"],
     makeDefault: true,
     label: "Witch Iron Trapping",
+  });
+  foundry.documents.collections.Items.registerSheet("witch-iron", DiseaseSheet, {
+    types: ["disease"], makeDefault: true, label: "Witch Iron Disease",
   });
 }

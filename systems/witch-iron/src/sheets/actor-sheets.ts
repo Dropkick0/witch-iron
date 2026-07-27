@@ -7,6 +7,7 @@ import {
   type WitchIronSystemApi,
   type CheckContext,
   type LineageId,
+  type MedicalTreatmentCaseV1,
   type ProjectId,
 } from "@witch-iron/contracts";
 import { buildActorCombatProfile } from "../combat-profile.ts";
@@ -14,10 +15,11 @@ import { openCheckBuilder } from "../check-builder-dialog.ts";
 import { createCommandId } from "../ids.ts";
 import { combatInstinctChoices, normalizeCombatInstinctProfile } from "../combat-instincts.ts";
 import { buildMobProjection, normalizeMobState } from "../mob-state.ts";
-import { LINEAGES, elderContactQuality } from "@witch-iron/rules";
+import { DISEASES, LINEAGES, elderContactQuality } from "@witch-iron/rules";
 import { openTrappingsCatalog } from "../trappings-catalog-app.ts";
 import { openTrappingsShop } from "../commerce-app.ts";
 import { buildActorInventoryProjection } from "../inventory-state.ts";
+import { defaultDiseaseData } from "../medical-state.ts";
 
 const ActorSheetBase = foundry.applications.api.HandlebarsApplicationMixin(
   foundry.applications.sheets.ActorSheetV2,
@@ -31,6 +33,12 @@ const HIT_LOCATIONS: HitLocation[] = [
   "leftLeg",
   "rightLeg",
 ];
+const MEDICAL_CHECK_STAT_IDS: readonly ActorCheckStatId[] = ["score", ...ABILITY_IDS];
+
+function medicalStatOptions(defaultId: ActorCheckStatId): string {
+  return MEDICAL_CHECK_STAT_IDS.map((id) =>
+    `<option value="${id}"${id === defaultId ? " selected" : ""}>${label(id)}</option>`).join("");
+}
 
 const LABELS: Record<string, string> = {
   leftArm: "Left Arm",
@@ -54,7 +62,15 @@ function api(): WitchIronSystemApi {
 }
 
 async function report(result: Awaited<ReturnType<WitchIronSystemApi["commands"]["execute"]>>): Promise<void> {
-  if (!result.ok) ui.notifications.error(result.error ?? "The Witch Iron command failed.");
+  if (result.ok) return;
+  const message = result.error ?? "The Witch Iron command failed.";
+  if (isPermissionRejection(message)) ui.notifications.warn(message);
+  else ui.notifications.error(message);
+}
+
+function isPermissionRejection(message: string): boolean {
+  return /(?:PERMISSION_DENIED|GM_ATTESTATION_REQUIRED|GM_ONLY|ONLY_GM)/iu.test(message)
+    || /(?:only (?:an? )?(?:active )?GM|do not own|not own)/iu.test(message);
 }
 
 async function reportInventoryCommand(command: Parameters<WitchIronSystemApi["commands"]["execute"]>[0]): Promise<void> {
@@ -176,11 +192,587 @@ async function createItem(
 ): Promise<void> {
   event.preventDefault();
   const type = target.dataset.itemType;
-  if (!type || !["weapon", "armor", "injury"].includes(type)) {
+  if (!type || !["weapon", "armor", "injury", "disease"].includes(type)) {
     return ui.notifications.error("Choose a supported Item type.");
+  }
+  if (type === "disease") {
+    if (!game.user.isGM) return ui.notifications.warn("Only a GM may assign a canonical Disease.");
+    const values = await requestFields("Assign Canonical Disease",
+      `<label>Disease <select name="diseaseId">${DISEASES.map((entry) =>
+        `<option value="${escapeHtml(entry.id)}">${escapeHtml(entry.name)} · ${entry.baselineHits} Hits</option>`).join("")}</select></label>`,
+      "Assign Disease");
+    const diseaseId = values?.diseaseId;
+    const definition = DISEASES.find((entry) => entry.id === diseaseId);
+    if (!definition) return;
+    const duplicate = [...this.actor.items].some((entry) =>
+      entry.type === "disease" && entry.system.diseaseId === definition.id && entry.system.state === "active");
+    if (duplicate) return ui.notifications.warn(`${definition.name} is already active on ${this.actor.name}.`);
+    const item = await Item.create({
+      name: definition.name,
+      type: "disease",
+      system: defaultDiseaseData(definition.id, { type: "gm" }),
+    }, { parent: this.actor });
+    item.sheet.render(true);
+    return;
   }
   const item = await Item.create({ name: `New ${label(type)}`, type }, { parent: this.actor });
   item.sheet.render(true);
+}
+
+async function startMedicalTreatment(
+  this: WitchIronActorSheet, event: PointerEvent, target: HTMLElement,
+): Promise<void> {
+  event.preventDefault();
+  const injuryItemUuid = target.dataset.itemUuid;
+  const kind = target.dataset.kind as import("@witch-iron/contracts").TreatmentKind;
+  if (!injuryItemUuid || !["medicalAid", "standardSurgery", "advancedSurgery"].includes(kind)) return;
+  const profile = await api().medical.getActorProfile(this.actor.uuid);
+  const injury = profile.injuries.find((value: any) => value.itemUuid === injuryItemUuid);
+  if (!injury) return ui.notifications.error("The Injury is no longer available.");
+  const canonicalEntryId = String((injury as any).canonicalEntryId ?? "");
+  const legalTreatmentKinds = ((injury as any).legalTreatmentKinds ?? []) as string[];
+  if (!legalTreatmentKinds.includes(kind)) return ui.notifications.warn("That treatment is not legal for this canonical Injury.");
+  const procedure = api().medical.procedures.list().find((entry) =>
+    entry.canonicalInjuryEntryIds.includes(canonicalEntryId));
+  if (kind === "advancedSurgery" && !procedure) return ui.notifications.warn("This Injury has no canonical Advanced Surgery procedure.");
+  const practitioners = [...(game.actors ?? [])].filter((candidate) =>
+    candidate.type !== "line" && (game.user.isGM || candidate.testUserPermission?.(game.user, "OWNER") === true));
+  if (!practitioners.length) return ui.notifications.error("No owned practitioner is available.");
+  const actorOptions = practitioners.map((candidate) =>
+    `<option value="${escapeHtml(candidate.uuid)}"${candidate.uuid === this.actor.uuid ? " selected" : ""}>${escapeHtml(candidate.name)}</option>`).join("");
+  const statOptions = medicalStatOptions(this.actor.type === "npc" ? "score" : "intelligence");
+  const surgeryControls = kind !== "medicalAid"
+    ? `<fieldset><legend>Team</legend><label><input type="radio" name="team" value="none" checked> None</label><label><input type="radio" name="team" value="extraHands"> Extra Hands</label><label><input type="radio" name="team" value="trainedTeam"> Trained Team</label>
+         <label>Helper Actor <select name="helperActorUuid"><option value="">Choose when using Extra Hands</option>${actorOptions}</select></label>
+         <label>Team evidence <textarea name="teamEvidence" placeholder="Actor, Follower/service record, or GM attestation"></textarea></label></fieldset>
+       ${kind === "advancedSurgery" ? `<fieldset><legend>After Care Environment</legend><label><input type="radio" name="environment" value="none" checked> None</label><label><input type="radio" name="environment" value="washed"> Washed</label><label><input type="radio" name="environment" value="sterile"> Actually Sterile</label>
+         <label>Environment evidence <textarea name="environmentEvidence" placeholder="Soap and clean water, sterile space, Scene/Journal, or GM attestation"></textarea></label></fieldset>
+         <label><input type="checkbox" name="breakTools" value="true"> Break Surgery Tools for +1 Hit</label>` : ""}`
+    : "";
+  const fields = await requestFields("Prepare Treatment",
+    `<div class="wi-medical-dialog"><p><strong>${escapeHtml(String((injury as any).name))}</strong></p>
+      <label>Practitioner <select name="practitionerActorUuid">${actorOptions}</select></label>
+      <label>Check Ability <select name="statId">${statOptions}</select></label>
+      <label>Declared duration (optional) <input name="declaredDuration" maxlength="120"></label>
+      <label>Audit note (optional) <textarea name="auditNote" maxlength="500"></textarea></label>
+      ${surgeryControls}</div>`, "Preview Treatment");
+  if (!fields) return;
+  const practitioner = practitioners.find((candidate) => candidate.uuid === fields.practitionerActorUuid);
+  if (!practitioner) return ui.notifications.error("The selected practitioner is no longer available.");
+  const statId = fields.statId as ActorCheckStatId;
+  if (!MEDICAL_CHECK_STAT_IDS.includes(statId)) return ui.notifications.error("Choose a valid Check stat.");
+  const modifiers = {
+    extraHands: fields.team === "extraHands", trainedTeam: fields.team === "trainedTeam",
+    washed: fields.environment === "washed", sterile: fields.environment === "sterile",
+    breakSurgeryTools: fields.breakTools === "true",
+  };
+  const modifierEvidence: import("@witch-iron/contracts").MedicalModifierEvidenceV1[] = [];
+  if (modifiers.extraHands) {
+    if (!fields.helperActorUuid || fields.helperActorUuid === practitioner.uuid) {
+      return ui.notifications.error("Extra Hands requires a different helper Actor.");
+    }
+    modifierEvidence.push({
+      evidenceId: createCommandId(), phase: "surgery", modifier: "extraHands", type: "actor",
+      actorUuid: fields.helperActorUuid,
+      ...(fields.teamEvidence?.trim() ? { note: fields.teamEvidence.trim() } : {}),
+      proposedByUserId: game.user.id,
+    });
+  }
+  if (modifiers.trainedTeam) {
+    if (!fields.teamEvidence?.trim()) return ui.notifications.error("Trained Team requires evidence.");
+    modifierEvidence.push({
+      evidenceId: createCommandId(), phase: "surgery", modifier: "trainedTeam", type: "gmAttestation",
+      note: fields.teamEvidence.trim(), proposedByUserId: game.user.id,
+    });
+  }
+  if (modifiers.washed || modifiers.sterile) {
+    if (!fields.environmentEvidence?.trim()) return ui.notifications.error("The After Care environment requires evidence.");
+    modifierEvidence.push({
+      evidenceId: createCommandId(), phase: "afterCare", modifier: modifiers.sterile ? "sterile" : "washed",
+      type: "gmAttestation", note: fields.environmentEvidence.trim(), proposedByUserId: game.user.id,
+    });
+  }
+  const practitionerProfile = practitioner.uuid === profile.actorUuid
+    ? profile
+    : await api().medical.getActorProfile(practitioner.uuid);
+  const helper = modifierEvidence.find((entry) => entry.actorUuid)?.actorUuid;
+  const helperProfile = helper && helper !== profile.actorUuid && helper !== practitionerProfile.actorUuid
+    ? await api().medical.getActorProfile(helper)
+    : undefined;
+  const surgeryTools = kind === "advancedSurgery"
+    ? [...practitioner.items].find((item) =>
+      item.type === "trapping"
+      && item.system.catalogId === "trapping.surgery-tools"
+      && item.system.inventoryLocation !== "stored"
+      && Number(item.system.quantity ?? 1) > 0)
+    : undefined;
+  if (kind === "advancedSurgery" && !surgeryTools) return ui.notifications.error("Advanced Surgery requires carried Surgery Tools.");
+  const command: import("@witch-iron/contracts").MedicalTreatmentProposeCommand = {
+    type: "medical.treatment.propose", commandId: createCommandId(), expectedMedicalRevision: profile.medicalRevision,
+    expectedActorRevisions: medicalActorExpectations(profile, practitionerProfile, ...(helperProfile ? [helperProfile] : [])),
+    expectedItemRevisions: [
+      { itemUuid: injuryItemUuid, revision: Number((injury as any).revision ?? 0) },
+      ...(surgeryTools ? [{ itemUuid: surgeryTools.uuid, revision: Number(surgeryTools.system.revision ?? 0) }] : []),
+    ],
+    caseId: createCommandId(), kind, patientActorUuid: this.actor.uuid, practitionerActorUuid: practitioner.uuid,
+    injuryItemUuid, ...(procedure && kind === "advancedSurgery" ? { procedureId: procedure.id } : {}),
+    modifiers, modifierEvidence, consentUserId: game.user.id,
+    ...(fields.declaredDuration?.trim() ? { declaredDuration: fields.declaredDuration.trim() } : {}),
+    ...(fields.auditNote?.trim() ? { auditNote: fields.auditNote.trim() } : {}),
+  };
+  const preview = await api().medical.previewTreatment(command);
+  const DialogV2 = (foundry.applications.api as any).DialogV2;
+  const accepted = await DialogV2.confirm({
+    window: { title: `Begin ${kind === "medicalAid" ? "Medical Aid" : kind === "standardSurgery" ? "Surgery" : procedure?.name}` },
+    content: `<p><strong>${escapeHtml(String((injury as any).name))}</strong></p><p>Target: <strong>${Number((preview as any).targetHits)} Hits</strong></p><p>The resulting Check will be persisted through the universal Check Builder.</p>`,
+    yes: { label: "Create Treatment Case" }, no: { label: "Cancel" },
+  });
+  if (!accepted) return;
+  const proposed = await api().commands.execute(command);
+  await report(proposed);
+  if (!proposed.ok) return;
+  const treatment = await api().medical.getCase(command.caseId);
+  if (treatment?.phase === "awaitingPrimaryCheck") {
+    openMedicalCheck(treatment, practitioner, statId, false, () => void (this as any).render());
+  }
+  else if (treatment?.phase === "proposed") ui.notifications.info("Treatment proposed. GM confirmation is required before the Check.");
+  void (this as any).render();
+}
+
+async function continueMedicalTreatment(
+  this: WitchIronActorSheet, event: PointerEvent, target: HTMLElement,
+): Promise<void> {
+  event.preventDefault();
+  const caseId = target.dataset.caseId;
+  if (!caseId) return;
+  const treatment = await api().medical.getCase(caseId);
+  if (!treatment || treatment.phase !== "awaitingAfterCare") return ui.notifications.warn("This Treatment Case is not awaiting After Care.");
+  const practitioners = [...(game.actors ?? [])].filter((candidate) =>
+    candidate.type !== "line" && (game.user.isGM || candidate.testUserPermission?.(game.user, "OWNER") === true));
+  const options = practitioners.map((candidate) =>
+    `<option value="${escapeHtml(candidate.uuid)}"${candidate.uuid === treatment.practitionerActorUuid ? " selected" : ""}>${escapeHtml(candidate.name)}</option>`).join("");
+  const defaultPractitioner = practitioners.find((candidate) => candidate.uuid === treatment.practitionerActorUuid);
+  const statOptions = medicalStatOptions(defaultPractitioner?.type === "npc" ? "score" : "intelligence");
+  const fields = await requestFields("Prepare After Care",
+    `<label>Provider <select name="practitionerActorUuid">${options}</select></label><label>Check Ability <select name="statId">${statOptions}</select></label>`,
+    "Begin After Care");
+  if (!fields) return;
+  const practitioner = practitioners.find((candidate) => candidate.uuid === fields.practitionerActorUuid);
+  const statId = fields.statId as ActorCheckStatId;
+  if (!practitioner || !MEDICAL_CHECK_STAT_IDS.includes(statId)) return ui.notifications.error("Choose a valid provider and Check stat.");
+  openMedicalCheck(treatment, practitioner, statId, true, () => void (this as any).render());
+}
+
+async function continuePrimaryMedicalTreatment(
+  this: WitchIronActorSheet, event: PointerEvent, target: HTMLElement,
+): Promise<void> {
+  event.preventDefault();
+  const caseId = target.dataset.caseId;
+  if (!caseId) return;
+  const treatment = await api().medical.getCase(caseId);
+  if (!treatment || treatment.phase !== "awaitingPrimaryCheck") {
+    return ui.notifications.warn("This Treatment Case is not awaiting its primary Check.");
+  }
+  const practitioner = await fromUuid(treatment.practitionerActorUuid) as FoundryActorDocument | null;
+  if (!practitioner || (!game.user.isGM && practitioner.testUserPermission?.(game.user, "OWNER") !== true)) {
+    return ui.notifications.error("Only the practitioner owner or GM may begin this Check.");
+  }
+  const fields = await requestFields("Begin Treatment Check",
+    `<label>Check Ability <select name="statId">${medicalStatOptions(practitioner.type === "npc" ? "score" : "intelligence")}</select></label>`,
+    "Begin Check");
+  if (!fields) return;
+  const statId = fields.statId as ActorCheckStatId;
+  if (!MEDICAL_CHECK_STAT_IDS.includes(statId)) return ui.notifications.error("Choose a valid Check stat.");
+  openMedicalCheck(treatment, practitioner, statId, false, () => void (this as any).render());
+}
+
+async function cancelMedicalTreatment(
+  this: WitchIronActorSheet, event: PointerEvent, target: HTMLElement,
+): Promise<void> {
+  event.preventDefault();
+  const caseId = target.dataset.caseId;
+  if (!caseId) return;
+  const treatment = await api().medical.getCase(caseId);
+  if (!treatment || treatment.phase !== "awaitingPrimaryCheck") {
+    return ui.notifications.warn("Only a Treatment Case awaiting its primary Check may be cancelled.");
+  }
+  const DialogV2 = (foundry.applications.api as any).DialogV2;
+  const accepted = await DialogV2.confirm({
+    window: { title: "Cancel Treatment Case" },
+    content: "<p>Cancel this Treatment Case before any primary outcome is committed?</p>",
+    yes: { label: "Cancel Treatment" }, no: { label: "Keep Case" },
+  });
+  if (!accepted) return;
+  const expectations = await medicalCaseExpectations(treatment);
+  await report(await api().commands.execute({
+    type: "medical.treatment.cancel", commandId: createCommandId(),
+    expectedMedicalRevision: expectations.medicalRevision,
+    expectedActorRevisions: expectations.actors,
+    expectedItemRevisions: expectations.items,
+    caseId,
+  }));
+  void (this as any).render();
+}
+
+async function attestMedicalTreatment(
+  this: WitchIronActorSheet, event: PointerEvent, target: HTMLElement,
+): Promise<void> {
+  event.preventDefault();
+  if (!game.user.isGM) return;
+  const caseId = target.dataset.caseId;
+  if (!caseId) return;
+  const treatment = await api().medical.getCase(caseId);
+  if (!treatment || treatment.phase !== "proposed") return ui.notifications.warn("This Treatment Case is not awaiting GM confirmation.");
+  const reason = await requestReason("Confirm Treatment Evidence", "Approve Treatment");
+  if (!reason) return;
+  const expectations = await medicalCaseExpectations(treatment);
+  await report(await api().commands.execute({
+    type: "medical.treatment.gmAttest", commandId: createCommandId(),
+    expectedMedicalRevision: expectations.medicalRevision,
+    expectedActorRevisions: expectations.actors,
+    expectedItemRevisions: expectations.items,
+    caseId, decision: "approve", reason,
+  }));
+  void (this as any).render();
+}
+
+async function ruleMedicalTreatment(
+  this: WitchIronActorSheet, event: PointerEvent, target: HTMLElement,
+): Promise<void> {
+  event.preventDefault();
+  if (!game.user.isGM) return;
+  const caseId = target.dataset.caseId;
+  if (!caseId) return;
+  const treatment = await api().medical.getCase(caseId);
+  if (!treatment || treatment.phase !== "needsGmRuling") return ui.notifications.warn("This Treatment Case is not awaiting a ruling.");
+  const fields = await requestFields("Resolve Medical Ruling",
+    `<label>Consequence <select name="decision"><option value="permanent">Permanent</option><option value="fatal">Fatal</option></select></label>
+     <label>Audit reason <textarea name="reason" maxlength="500" required></textarea></label>`,
+    "Record Ruling");
+  if (!fields?.reason?.trim() || typeof fields.decision !== "string"
+    || !["permanent", "fatal"].includes(fields.decision)) return;
+  const expectations = await medicalCaseExpectations(treatment);
+  await report(await api().commands.execute({
+    type: "medical.treatment.gmAttest", commandId: createCommandId(),
+    expectedMedicalRevision: expectations.medicalRevision,
+    expectedActorRevisions: expectations.actors,
+    expectedItemRevisions: expectations.items,
+    caseId, decision: fields.decision as "permanent" | "fatal", reason: fields.reason.trim(),
+  }));
+  void (this as any).render();
+}
+
+async function recoverMedicalTreatment(
+  this: WitchIronActorSheet, event: PointerEvent, target: HTMLElement,
+): Promise<void> {
+  event.preventDefault();
+  if (!game.user.isGM) return;
+  const caseId = target.dataset.caseId;
+  if (!caseId) return;
+  const treatment = await api().medical.getCase(caseId);
+  const failedCommandId = String((treatment?.recovery as any)?.failedCommandId ?? "");
+  if (!treatment || !["compensated", "needsRecovery"].includes(treatment.phase) || !failedCommandId) {
+    return ui.notifications.warn("This Treatment Case has no recoverable compensated command.");
+  }
+  const reason = await requestReason("Recover Treatment Case", "Retry without reroll");
+  if (!reason) return;
+  const expectations = await medicalCaseExpectations(treatment);
+  await report(await api().commands.execute({
+    type: "medical.treatment.recover", commandId: createCommandId(),
+    expectedMedicalRevision: expectations.medicalRevision,
+    expectedActorRevisions: expectations.actors,
+    expectedItemRevisions: expectations.items,
+    caseId, failedCommandId, reason,
+  }));
+  void (this as any).render();
+}
+
+async function medicalCaseExpectations(treatment: MedicalTreatmentCaseV1): Promise<{
+  medicalRevision: number;
+  actors: ReturnType<typeof medicalActorExpectations>;
+  items: { itemUuid: string; revision: number }[];
+}> {
+  const actorUuids = [...new Set([
+    treatment.patientActorUuid,
+    treatment.practitionerActorUuid,
+    ...treatment.modifierEvidence.map((entry) => entry.actorUuid).filter((uuid): uuid is string => Boolean(uuid)),
+  ])];
+  const profiles = await Promise.all(actorUuids.map((uuid) => api().medical.getActorProfile(uuid)));
+  const itemUuids = [...new Set([
+    treatment.injuryItemUuid,
+    ...(treatment.toolItemUuid ? [treatment.toolItemUuid] : []),
+    ...profiles[0]!.diseases.map((entry) => String(entry.itemUuid)),
+    ...treatment.modifierEvidence.map((entry) => entry.itemUuid).filter((uuid): uuid is string => Boolean(uuid)),
+  ])];
+  const items = (await Promise.all(itemUuids.map((uuid) => fromUuid(uuid))))
+    .filter((item): item is FoundryItemDocument => Boolean(item?.documentName === "Item"))
+    .map((item) => ({ itemUuid: item.uuid, revision: Number(item.system.revision ?? 0) }));
+  if (profiles.length !== actorUuids.length || items.length !== itemUuids.length) {
+    throw new Error("A Treatment Case source document is no longer available.");
+  }
+  return {
+    medicalRevision: profiles[0]!.medicalRevision,
+    actors: medicalActorExpectations(...profiles),
+    items,
+  };
+}
+
+async function applyDiseaseTreatment(
+  this: WitchIronActorSheet, event: PointerEvent, target: HTMLElement,
+): Promise<void> {
+  event.preventDefault();
+  const diseaseItemUuid = target.dataset.itemUuid;
+  if (!diseaseItemUuid) return;
+  const profile = await api().medical.getActorProfile(this.actor.uuid);
+  const disease = profile.diseases.find((entry: any) => entry.itemUuid === diseaseItemUuid) as any;
+  if (!disease) return ui.notifications.error("The Disease is no longer available.");
+  const practitioners = [...(game.actors ?? [])].filter((candidate) =>
+    candidate.type !== "line" && (game.user.isGM || candidate.testUserPermission?.(game.user, "OWNER") === true));
+  const practitionerOptions = practitioners.map((candidate) =>
+    `<option value="${escapeHtml(candidate.uuid)}"${candidate.uuid === this.actor.uuid ? " selected" : ""}>${escapeHtml(candidate.name)}</option>`).join("");
+  const evidenceItems = [...this.actor.items]
+    .filter((item) => item.type === "trapping")
+    .map((item) => ({ actor: this.actor, item }));
+  const evidenceOptions = [
+    `<option value="">No referenced Item</option>`,
+    ...evidenceItems.map(({ actor, item }) =>
+      `<option value="${escapeHtml(item.uuid)}">${escapeHtml(actor.name)} · ${escapeHtml(item.name)}</option>`),
+  ].join("");
+  const attestation = game.user.isGM
+    ? `<label>GM treatment attestation <textarea name="attestation" placeholder="Describe the canonical remedy and evidence"></textarea></label>`
+    : `<p class="hint">${disease.diseaseId === "rotfever"
+      ? "Rotfever may use a carried Plague Mask. Other evidence requires GM attestation."
+      : "This canonical remedy requires a GM attestation."}</p>`;
+  const values = await requestFields("Prepare Disease Treatment",
+    `<p><strong>${escapeHtml(String(disease.name))}</strong> · ${Number(disease.currentHits)} Hits</p>
+     <label>Night ID <input name="nightId" required maxlength="80"></label>
+     <label>Practitioner <select name="practitionerActorUuid">${practitionerOptions}</select></label>
+     <label>Evidence Item <select name="itemUuid">${evidenceOptions}</select></label>${attestation}`, "Apply Treatment");
+  if (!values?.nightId?.trim()) return;
+  const nightId = values.nightId.trim();
+  const practitioner = practitioners.find((candidate) => candidate.uuid === values.practitionerActorUuid);
+  if (!practitioner) return ui.notifications.error("The practitioner is no longer available.");
+  const practitionerProfile = practitioner.uuid === profile.actorUuid ? profile : await api().medical.getActorProfile(practitioner.uuid);
+  await report(await api().commands.execute({
+    type: "medical.disease.applyTreatment", commandId: createCommandId(), expectedMedicalRevision: profile.medicalRevision,
+    expectedActorRevisions: medicalActorExpectations(profile, practitionerProfile),
+    expectedItemRevisions: [
+      { itemUuid: diseaseItemUuid, revision: medicalItemRevision(profile, diseaseItemUuid) },
+      ...(values.itemUuid ? [{ itemUuid: values.itemUuid, revision: Number(evidenceItems.find(({ item }) => item.uuid === values.itemUuid)?.item.system.revision ?? 0) }] : []),
+    ],
+    patientActorUuid: this.actor.uuid, practitionerActorUuid: practitioner.uuid,
+    diseaseItemUuid, nightId, ...(values.itemUuid ? { itemUuid: values.itemUuid } : {}),
+    ...(game.user.isGM && values.attestation?.trim() ? { gmAttestation: { reason: values.attestation.trim() } } : {}),
+  }));
+  void (this as any).render();
+}
+
+async function resolveDiseaseNight(
+  this: WitchIronActorSheet, event: PointerEvent, target: HTMLElement,
+): Promise<void> {
+  event.preventDefault();
+  const diseaseItemUuid = target.dataset.itemUuid;
+  if (!diseaseItemUuid) return;
+  const values = await requestFields("Resolve Disease Night",
+    `<label>Night ID <input name="nightId" required maxlength="80"></label><label>Hardship Ability <select name="statId">${ABILITY_IDS.map((id) => `<option value="${id}"${id === "robustness" ? " selected" : ""}>${label(id)}</option>`).join("")}</select></label>`,
+    "Begin Nightly Check");
+  if (!values?.nightId?.trim()) return;
+  const nightId = values.nightId.trim();
+  const statId = values.statId as ActorCheckStatId;
+  if (!(ABILITY_IDS as readonly string[]).includes(statId)) return;
+  const preflightProfile = await api().medical.getActorProfile(this.actor.uuid);
+  const disease = [...preflightProfile.diseases, ...preflightProfile.historicalDiseases]
+    .find((entry: any) => entry.itemUuid === diseaseItemUuid) as any;
+  if (!disease) return ui.notifications.warn("The Disease is no longer available.");
+  if (Array.isArray(disease.nightlyHistory)
+    && disease.nightlyHistory.some((entry: any) => entry?.nightId === nightId)) {
+    return ui.notifications.warn(`Night ${nightId} has already been resolved for ${disease.name}.`);
+  }
+  const context: CheckContext = { actorUuid: this.actor.uuid, statId, purpose: "quarrel", tags: ["treatment", "physical"] };
+  openCheckBuilder(context, "Disease Night · Hardship", undefined, async (assembledContext, setup) => {
+    const check = await api().commands.execute({
+      type: "check.roll", actorUuid: this.actor.uuid, statId, label: "Disease Night · Hardship",
+      request: {}, context: assembledContext, setup, createChatMessage: false,
+    });
+    if (!check.ok || !check.data) throw new Error(check.error ?? "The Disease Check failed.");
+    const message = await createMedicalCheckMessage(this.actor, "Disease Night · Hardship", check.data as Record<string, unknown>);
+    const profile = await api().medical.getActorProfile(this.actor.uuid);
+    await report(await api().commands.execute({
+      type: "medical.disease.resolveNight", commandId: createCommandId(), expectedMedicalRevision: profile.medicalRevision,
+      expectedActorRevisions: medicalActorExpectations(profile),
+      expectedItemRevisions: [{ itemUuid: diseaseItemUuid, revision: medicalItemRevision(profile, diseaseItemUuid) }],
+      patientActorUuid: this.actor.uuid, diseaseItemUuid, nightId, checkReceiptUuid: message.uuid,
+    }));
+    void (this as any).render();
+  });
+}
+
+async function careForCondition(
+  this: WitchIronActorSheet, event: PointerEvent, target: HTMLElement,
+): Promise<void> {
+  event.preventDefault();
+  const conditionId = target.dataset.conditionId as RatedConditionId | undefined;
+  if (!conditionId || !(RATED_CONDITION_IDS as readonly string[]).includes(conditionId)) return;
+  const sourcePreview = await api().medical.previewConditionCare(this.actor.uuid, conditionId);
+  const sourceOptions = [
+    `<option value="">Automatic · temporary/manual, then oldest reversible</option>`,
+    ...((sourcePreview as any).contributions ?? []).filter((entry: any) => entry.reversible).map((entry: any) =>
+      `<option value="${escapeHtml(String(entry.id))}">${escapeHtml(String(entry.sourceType))} · ${Number(entry.rating)} Rating · ${escapeHtml(String(entry.id))}</option>`),
+  ].join("");
+  const compatible: Record<string, string[]> = {
+    aflame: ["trapping.waterskin"], bleed: ["trapping.bandages"], poison: ["trapping.leech-jar"],
+    pain: ["trapping.rum-bottle"], stun: ["trapping.smelling-salts"], fatigue: ["trapping.switchel"],
+  };
+  const tools = [...this.actor.items].filter((item) =>
+    compatible[conditionId]?.includes(String(item.system.catalogId ?? ""))
+    && item.system.inventoryLocation !== "stored"
+    && Number(item.system.quantity ?? 1) > 0);
+  const values = await requestFields(`Care for ${label(conditionId)}`,
+    `<label>Method <select name="method"><option value="direct">Action · reduce by 2</option><option value="check">Suitable Check · reduce 1 per Hit</option></select></label>
+     <label>Medical tool <select name="toolItemUuid"><option value="">No Item</option>${tools.map((item) =>
+       `<option value="${escapeHtml(item.uuid)}">${escapeHtml(item.name)}</option>`).join("")}</select></label>
+     <label>Condition source <select name="sourceContributionId">${sourceOptions}</select></label>
+     ${conditionId === "fatigue" ? '<label>Stable day ID <input name="intervalId" maxlength="80"></label>' : ""}
+     <label>Check Ability <select name="statId">${ABILITY_IDS.map((id) => `<option value="${id}"${id === "intelligence" ? " selected" : ""}>${label(id)}</option>`).join("")}</select></label>`,
+    "Continue");
+  if (!values) return;
+  const execute = async (checkReceiptUuid?: string) => {
+    const profile = await api().medical.getActorProfile(this.actor.uuid);
+    const tool = tools.find((item) => item.uuid === values.toolItemUuid);
+    await report(await api().commands.execute({
+      type: "medical.condition.care", commandId: createCommandId(), expectedMedicalRevision: profile.medicalRevision,
+      expectedActorRevisions: medicalActorExpectations(profile),
+      expectedItemRevisions: tool ? [{ itemUuid: tool.uuid, revision: Number(tool.system.revision ?? 0) }] : [],
+      actorUuid: this.actor.uuid, conditionId,
+      ...(checkReceiptUuid ? { checkReceiptUuid } : { amount: tool?.system.catalogId === "trapping.switchel" ? 1 : 2 }),
+      ...(tool ? { toolItemUuid: tool.uuid } : {}), ...(values.intervalId?.trim() ? { intervalId: values.intervalId.trim() } : {}),
+      ...(values.sourceContributionId ? { sourceContributionId: values.sourceContributionId } : {}),
+    }));
+    void (this as any).render();
+  };
+  if (values.method !== "check") return execute();
+  const statId = values.statId as ActorCheckStatId;
+  if (!(ABILITY_IDS as readonly string[]).includes(statId)) return ui.notifications.error("Choose a valid Check Ability.");
+  const context: CheckContext = { actorUuid: this.actor.uuid, statId, purpose: "general", tags: ["treatment"] };
+  openCheckBuilder(context, `${label(conditionId)} Care`, undefined, async (assembledContext, setup) => {
+    const check = await api().commands.execute({
+      type: "check.roll", actorUuid: this.actor.uuid, statId, label: `${label(conditionId)} Care`,
+      request: {}, context: assembledContext, setup, createChatMessage: false,
+    });
+    if (!check.ok || !check.data) throw new Error(check.error ?? "The care Check failed.");
+    const message = await createMedicalCheckMessage(this.actor, `${label(conditionId)} Care`, check.data as Record<string, unknown>);
+    await execute(message.uuid);
+  });
+}
+
+async function proposeTraumaRecovery(
+  this: WitchIronActorSheet, event: PointerEvent, target: HTMLElement,
+): Promise<void> {
+  event.preventDefault();
+  const profile = await api().medical.getActorProfile(this.actor.uuid);
+  const preview = await api().medical.previewConditionCare(this.actor.uuid, "trauma");
+  const sources = ((preview as any).contributions ?? []).filter((entry: any) => entry.reversible);
+  if (!sources.length) return ui.notifications.warn("No reversible Trauma source is available.");
+  const values = await requestFields("Propose Recover Trauma",
+    `<p>Recover Trauma is a future Major Seasonal Action. This proposal does not spend a Seasonal Action.</p>
+     <label>Trauma source <select name="sourceContributionId"><option value="">Automatic source-aware allocation</option>${sources.map((entry: any) =>
+       `<option value="${escapeHtml(String(entry.id))}">${escapeHtml(String(entry.sourceType))} · ${Number(entry.rating)} Rating</option>`).join("")}</select></label>`,
+    "Send Proposal");
+  if (!values) return;
+  const result = await api().commands.execute({
+    type: "medical.trauma.propose", commandId: createCommandId(), expectedMedicalRevision: profile.medicalRevision,
+    expectedActorRevisions: medicalActorExpectations(profile),
+    actorUuid: this.actor.uuid, proposalId: createCommandId(),
+    ...(values.sourceContributionId ? { sourceContributionId: values.sourceContributionId } : {}),
+  });
+  await report(result);
+  void (this as any).render();
+}
+
+function openMedicalCheck(
+  treatment: Readonly<MedicalTreatmentCaseV1>, practitioner: FoundryActorDocument,
+  statId: ActorCheckStatId, afterCare: boolean, onComplete?: () => void,
+): void {
+  const purpose = afterCare ? "after-care" : treatment.kind === "medicalAid" ? "medical-aid" : "surgery";
+  const context: CheckContext = {
+    actorUuid: practitioner.uuid, statId, purpose,
+    tags: ["treatment", ...(treatment.kind === "advancedSurgery" && !afterCare ? ["advanced-surgery" as const] : [])],
+  };
+  const initialModifiers = treatment.modifiers.breakSurgeryTools && treatment.toolItemUuid && !afterCare
+    ? [`medical-tool-break:${treatment.toolItemUuid.split(".").at(-1)}`]
+    : [];
+  openCheckBuilder(context, afterCare ? "After Care" : treatment.kind === "medicalAid" ? "Medical Aid" : "Surgery", undefined,
+    async (assembledContext, setup) => {
+      const check = await api().commands.execute({
+        type: "check.roll", actorUuid: practitioner.uuid, statId,
+        label: afterCare ? "After Care" : treatment.kind === "medicalAid" ? "Medical Aid" : "Surgery",
+        request: {}, context: assembledContext, setup, createChatMessage: false,
+      });
+      if (!check.ok || !check.data) throw new Error(check.error ?? "The medical Check failed.");
+      const result = structuredClone(check.data) as Record<string, unknown>;
+      const message = await createMedicalCheckMessage(practitioner, afterCare ? "After Care" : "Treatment", result);
+      const profile = await api().medical.getActorProfile(treatment.patientActorUuid);
+      const practitionerProfile = practitioner.uuid === profile.actorUuid
+        ? profile
+        : await api().medical.getActorProfile(practitioner.uuid);
+      const evidenceActorUuids = [...new Set(treatment.modifierEvidence
+        .map((entry) => entry.actorUuid)
+        .filter((uuid): uuid is string => Boolean(uuid))
+        .filter((uuid) => uuid !== profile.actorUuid && uuid !== practitionerProfile.actorUuid))];
+      const evidenceActorProfiles = await Promise.all(evidenceActorUuids.map((uuid) =>
+        api().medical.getActorProfile(uuid)));
+      const evidenceItems = (await Promise.all(treatment.modifierEvidence
+        .map((entry) => entry.itemUuid)
+        .filter((uuid): uuid is string => Boolean(uuid))
+        .map((uuid) => fromUuid(uuid)))).filter((item): item is FoundryItemDocument =>
+          Boolean(item?.documentName === "Item"));
+      const resolution = await api().commands.execute(afterCare
+        ? { type: "medical.treatment.afterCare.resolve", commandId: createCommandId(), expectedMedicalRevision: profile.medicalRevision,
+          expectedActorRevisions: medicalActorExpectations(profile, practitionerProfile, ...evidenceActorProfiles),
+          expectedItemRevisions: [
+            { itemUuid: treatment.injuryItemUuid, revision: treatment.injuryRevision },
+            ...profile.diseases.map((disease: any) => ({
+              itemUuid: String(disease.itemUuid), revision: Number(disease.revision ?? 0),
+            })),
+            ...evidenceItems.map((item) => ({ itemUuid: item.uuid, revision: Number(item.system.revision ?? 0) })),
+          ],
+          caseId: treatment.caseId, checkReceiptUuid: message.uuid, practitionerActorUuid: practitioner.uuid }
+        : { type: "medical.treatment.primary.resolve", commandId: createCommandId(), expectedMedicalRevision: profile.medicalRevision,
+          expectedActorRevisions: medicalActorExpectations(profile, practitionerProfile, ...evidenceActorProfiles),
+          expectedItemRevisions: [
+            { itemUuid: treatment.injuryItemUuid, revision: treatment.injuryRevision },
+            ...(treatment.toolItemUuid ? [{ itemUuid: treatment.toolItemUuid, revision: treatment.toolRevision ?? 0 }] : []),
+            ...evidenceItems.map((item) => ({ itemUuid: item.uuid, revision: Number(item.system.revision ?? 0) })),
+          ],
+          caseId: treatment.caseId, checkReceiptUuid: message.uuid });
+      await report(resolution);
+      onComplete?.();
+    }, initialModifiers);
+}
+
+async function createMedicalCheckMessage(
+  actor: FoundryActorDocument, labelText: string, result: Readonly<Record<string, unknown>>,
+): Promise<FoundryChatMessageDocument> {
+  return await ChatMessage.create({
+    speaker: ChatMessage.getSpeaker({ actor }),
+    content: `<article class="witch-iron chat-card check-card"><header><strong>${escapeHtml(labelText)} Check</strong></header><p>Hits: <strong>${Number((result as any).hits)}</strong></p></article>`,
+    flags: { "witch-iron": { type: "check", result: structuredClone(result) } },
+  }) as FoundryChatMessageDocument;
+}
+
+function medicalActorExpectations(...profiles: readonly import("@witch-iron/contracts").MedicalActorProfile[]) {
+  return [...new Map(profiles.map((profile) => [profile.actorUuid, {
+    actorUuid: profile.actorUuid, effectRevision: profile.effectRevision, inventoryRevision: profile.inventoryRevision,
+  }])).values()];
+}
+
+function medicalItemRevision(profile: import("@witch-iron/contracts").MedicalActorProfile, itemUuid: string): number {
+  const item = [
+    ...profile.injuries, ...profile.historicalInjuries,
+    ...profile.diseases, ...profile.historicalDiseases,
+  ].find((entry: any) => entry.itemUuid === itemUuid) as any;
+  if (!item) throw new Error(`Medical Item is no longer visible: ${itemUuid}`);
+  return Number(item.revision ?? 0);
 }
 
 async function toggleEquipped(
@@ -523,6 +1115,17 @@ abstract class WitchIronActorSheet extends ActorSheetBase {
       openCatalog,
       openShop,
       startAttack,
+      startMedicalTreatment,
+      continueMedicalTreatment,
+      continuePrimaryMedicalTreatment,
+      cancelMedicalTreatment,
+      attestMedicalTreatment,
+      ruleMedicalTreatment,
+      recoverMedicalTreatment,
+      applyDiseaseTreatment,
+      resolveDiseaseNight,
+      careForCondition,
+      proposeTraumaRecovery,
       configureMob,
       correctMobBodies,
       updateMobFormation,
@@ -537,6 +1140,7 @@ abstract class WitchIronActorSheet extends ActorSheetBase {
       tabs: [
         { id: "overview", icon: "fa-solid fa-user", label: "Overview" },
         { id: "equipment", icon: "fa-solid fa-shield-halved", label: "Combat & Gear" },
+        { id: "medicine", icon: "fa-solid fa-kit-medical", label: "Medicine" },
       ],
       initial: "overview",
     },
@@ -591,6 +1195,8 @@ abstract class WitchIronActorSheet extends ActorSheetBase {
         trappings: inventory.groups.carried.filter((item) => item.type === "trapping"),
         stored: inventory.groups.stored,
       },
+      medicine: await api().medical.getActorProfile(this.actor.uuid),
+      medicalGm: game.user.isGM,
     };
   }
 
@@ -612,6 +1218,7 @@ export class DescendantSheet extends WitchIronActorSheet {
     tabs: { template: "templates/generic/tab-navigation.hbs" },
     overview: { template: "systems/witch-iron/templates/actor/descendant.hbs", scrollable: [""] },
     equipment: { template: "systems/witch-iron/templates/actor/parts/equipment.hbs", scrollable: [""] },
+    medicine: { template: "systems/witch-iron/templates/actor/parts/medicine.hbs", scrollable: [""] },
   };
 
   async _prepareContext(options: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -637,6 +1244,7 @@ export class NpcSheet extends WitchIronActorSheet {
     tabs: { template: "templates/generic/tab-navigation.hbs" },
     overview: { template: "systems/witch-iron/templates/actor/npc.hbs", scrollable: [""] },
     equipment: { template: "systems/witch-iron/templates/actor/parts/equipment.hbs", scrollable: [""] },
+    medicine: { template: "systems/witch-iron/templates/actor/parts/medicine.hbs", scrollable: [""] },
   };
 
   async _prepareContext(options: Record<string, unknown>): Promise<Record<string, unknown>> {

@@ -1,7 +1,7 @@
 import { DescendantDataModel } from "./descendant.ts";
 import { NpcDataModel } from "./npc.ts";
 import { LineDataModel } from "./line.ts";
-import { AmmunitionDataModel, ArmorDataModel, ConcoctionDataModel, InjuryDataModel, ServiceDataModel, TrappingDataModel, WeaponDataModel } from "./items.ts";
+import { AmmunitionDataModel, ArmorDataModel, ConcoctionDataModel, DiseaseDataModel, InjuryDataModel, ServiceDataModel, TrappingDataModel, WeaponDataModel } from "./items.ts";
 
 export function registerDataModels(): void {
   CONFIG.Actor.dataModels.descendant = DescendantDataModel;
@@ -14,4 +14,5 @@ export function registerDataModels(): void {
   CONFIG.Item.dataModels.trapping = TrappingDataModel;
   CONFIG.Item.dataModels.service = ServiceDataModel;
   CONFIG.Item.dataModels.injury = InjuryDataModel;
+  CONFIG.Item.dataModels.disease = DiseaseDataModel;
 }

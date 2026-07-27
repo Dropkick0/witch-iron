@@ -1,9 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { collectMigratableActors, migrateActorFrom060, migrateCampaignFoundation, migrateInventoryFoundation, migrateLegacyInjuryData, migrateLegacyMobState, migrateLegacyWeaponData } from "../src/migrations.ts";
+import { collectMigratableActors, migrateActorFrom060, migrateCampaignFoundation, migrateInventoryFoundation, migrateLegacyInjuryData, migrateLegacyMobState, migrateLegacyWeaponData, migrateMedicalFoundation } from "../src/migrations.ts";
 import { emptyActorEffectState, manualConditionContribution } from "../src/effect-state.ts";
 import { defaultCombatInstinctProfile, normalizeCombatInstinctProfile } from "../src/combat-instincts.ts";
 import { defaultCommerceState, normalizeCommerceState } from "../src/commerce-state.ts";
+import { defaultMedicalState } from "../src/medical-state.ts";
 
 test("1.2 worlds migrate to an empty fail-closed 1.3 Commerce ledger without inventing history", () => {
   assert.deepEqual(normalizeCommerceState(undefined), defaultCommerceState());
@@ -21,6 +22,81 @@ test("1.2 worlds migrate to an empty fail-closed 1.3 Commerce ledger without inv
   assert.equal(migrated.transactions.length, 1);
   assert.deepEqual(migrated.hiredServices, []);
   assert.deepEqual(migrated.migrationWarnings, ["GM review required"]);
+});
+
+test("1.3 medical migration initializes an empty ledger and migrates world and embedded Diseases without healing or inference", async () => {
+  const update = async function(this: any, patch: Record<string, unknown>) {
+    for (const [key, value] of Object.entries(patch)) {
+      if (key === "system.legacy") this.system.legacy = structuredClone(value);
+      else if (key === "system.state") this.system.state = structuredClone(value);
+      else if (key.startsWith("system.")) this.system[key.slice(7)] = structuredClone(value);
+    }
+  };
+  const worldDisease: any = {
+    documentName: "Item", uuid: "Item.trench", type: "disease",
+    system: { diseaseId: "trenchBite", legacyNote: "preserve source" }, update,
+  };
+  const embeddedUnknown: any = {
+    documentName: "Item", uuid: "Actor.patient.Item.unknown", type: "disease",
+    system: { diseaseId: "Homebrew Fever", description: "Unknown prose remains inert." }, update,
+  };
+  const injurySystem = {
+    canonicalEntryId: "head.eye.left.8", treated: false, active: true,
+    resolvedEffects: [{ lifecycle: "active", definition: { type: "ratedCondition", condition: { id: "blind", rating: 1 } } }],
+  };
+  const injury: any = {
+    documentName: "Item", uuid: "Actor.patient.Item.injury", type: "injury",
+    system: structuredClone(injurySystem), update,
+  };
+  const actor: any = {
+    documentName: "Actor", uuid: "Actor.patient",
+    system: {
+      conditions: [{ id: "blind", rating: 1 }],
+      effects: { schemaVersion: 2, revision: 17, anatomy: { schemaVersion: 1, profileId: "humanoid", revision: 9, parts: {} } },
+      commerceMarker: { preserved: true },
+    },
+    items: [embeddedUnknown, injury],
+  };
+  const settings = new Map<string, unknown>();
+  const priorGame = (globalThis as any).game;
+  (globalThis as any).game = {
+    settings: {
+      get: (_scope: string, key: string) => settings.get(key),
+      set: async (_scope: string, key: string, value: unknown) => { settings.set(key, structuredClone(value)); },
+    },
+    items: [worldDisease],
+    actors: [actor],
+    scenes: [],
+  };
+  try {
+    const protectedActorState = structuredClone(actor.system);
+    await migrateMedicalFoundation();
+    assert.deepEqual(settings.get("medicalState"), defaultMedicalState());
+    assert.equal(worldDisease.system.diseaseId, "trench-bite");
+    assert.equal(worldDisease.system.currentHits, 2);
+    assert.equal(embeddedUnknown.system.state, "needsGmRuling");
+    assert.equal(embeddedUnknown.system.legacy.unmapped, true);
+    assert.equal(embeddedUnknown.system.diseaseId, "Homebrew Fever");
+    assert.deepEqual(actor.system, protectedActorState);
+    assert.deepEqual(injury.system, injurySystem);
+    const first = structuredClone({
+      medical: settings.get("medicalState"),
+      worldDisease: worldDisease.system,
+      unknownDisease: embeddedUnknown.system,
+      actor: actor.system,
+      injury: injury.system,
+    });
+    await migrateMedicalFoundation();
+    assert.deepEqual({
+      medical: settings.get("medicalState"),
+      worldDisease: worldDisease.system,
+      unknownDisease: embeddedUnknown.system,
+      actor: actor.system,
+      injury: injury.system,
+    }, first);
+  } finally {
+    (globalThis as any).game = priorGame;
+  }
 });
 
 test("Combat Instinct profiles fail closed on unknown policy IDs", () => {

@@ -32,6 +32,25 @@ test("preview discovers only applicable required Conditions, equipped Items, and
   assert.ok(preview.options.every((option) => option.selection === "required"));
 });
 
+test("medical Check purposes discover carried tools and Advanced Surgery fails closed without Surgery Tools", () => {
+  const value = actor();
+  const blade = value.items.get("blade");
+  const tools: any = { id: "tools", uuid: "Actor.test.Item.tools", name: "Surgery Tools", type: "trapping", system: { catalogId: "trapping.surgery-tools", inventoryLocation: "carried" } };
+  value.items = { get: (id: string) => id === "tools" ? tools : id === "blade" ? blade : undefined, *[Symbol.iterator]() { yield blade; yield tools; } } as any;
+  const medical: CheckContext = { actorUuid: value.uuid, statId: "intelligence", purpose: "surgery", tags: ["mental", "treatment", "advanced-surgery"] };
+  value.system.abilities.intelligence = { value: 50, bonus: 5 };
+  const preview = previewCheck(value, medical);
+  assert.ok(preview.defaultModifierIds.includes("medical-tool:tools"));
+  assert.equal(preview.options.find((entry) => entry.id === "medical-tool-break:tools")?.hitsDelta, 1);
+  const setup = assembleCheck(value, medical, {
+    sourceRevision: preview.sourceRevision,
+    selectedModifierIds: [...preview.defaultModifierIds, "medical-tool-break:tools"],
+  }, { isGM: false });
+  assert.equal(setup.hitsDelta, 1);
+  value.items = { get: (id: string) => id === "blade" ? blade : undefined, *[Symbol.iterator]() { yield blade; } } as any;
+  assert.throws(() => previewCheck(value, medical), /requires carried Surgery Tools/);
+});
+
 test("assembly rejects missing required sources and stale or unequipped previews", () => {
   const value = actor(); const preview = previewCheck(value, context());
   assert.throws(() => assembleCheck(value, context(), { sourceRevision: preview.sourceRevision, selectedModifierIds: [] }, { isGM: false }), /required/);

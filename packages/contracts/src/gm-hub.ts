@@ -15,7 +15,7 @@ export const GM_HUB_PROVIDER_SCHEMA_VERSION = 1 as const;
 export const DIRECT_HARM_SCHEMA_VERSION = 1 as const;
 export const EQUIPMENT_COMMAND_RECEIPT_VERSION = 1 as const;
 
-export type GmHubTabId = "conditions" | "quarrels" | "harm" | "world" | "campaign" | "history";
+export type GmHubTabId = "conditions" | "medicine" | "quarrels" | "harm" | "world" | "campaign" | "history";
 export type GmHubProviderId =
   | "condition.apply" | "condition.reduce" | "condition.removeContribution" | "condition.removeReversible"
   | "condition.acknowledgeInstruction" | "effect.reconcile"
@@ -131,7 +131,7 @@ export interface GmHubBatchV1 {
 
 export interface GmHubManualEffectSourceInputV1 { kind: "gmManual" | "environmental"; label: string }
 export interface GmHubManualEffectSourceV1 extends GmHubManualEffectSourceInputV1 {
-  sourceUuid: string; authoredByUserId: string; reversible: true;
+  sourceUuid: string; authoredByUserId: string; reversible: boolean;
 }
 export interface EquipmentCommandReceiptV1 {
   schemaVersion: 1; commandId: string; commandHash: string;
@@ -235,7 +235,7 @@ export type GmHubEventType =
   | "gmHub.presentationPosted" | "gmHub.presentationFailed" | "gmHub.presetSaved" | "gmHub.presetDeleted"
   | "gmHub.savedGroupSaved" | "gmHub.savedGroupDeleted";
 export interface GmHubEventV1 {
-  eventId: string; contractVersion: "1.3.0"; type: GmHubEventType; timestamp: number; actingUserId: string;
+  eventId: string; contractVersion: "1.4.0"; type: GmHubEventType; timestamp: number; actingUserId: string;
   hubRevision: number; commandId: string; batchId?: string; previewId?: string; targetId?: string;
   payload: Readonly<Record<string, unknown>>;
 }
@@ -245,7 +245,7 @@ export interface GmHubWorldStateV1 {
 }
 export interface GmHubProviderDescriptorV1 {
   id: GmHubProviderId; version: 1; tab: GmHubTabId; label: string; targetKinds: Array<"actor" | "mob">;
-  availability: { enabled: boolean; reason?: string }; inputSchemaId: string; requiredApiVersion: "1.3.0";
+  availability: { enabled: boolean; reason?: string }; inputSchemaId: string; requiredApiVersion: "1.4.0";
   supportsAtomicBatch: boolean; supportsGmOverride: boolean;
 }
 

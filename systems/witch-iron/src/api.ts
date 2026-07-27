@@ -23,6 +23,16 @@ import { createFoundryGmHubService } from "./gm-hub-foundry.ts";
 import { buildActorInventoryProjection } from "./inventory-state.ts";
 import { buildSellableInventory, COMMERCE_SETTING, commerceTransactionVisible, normalizeCommerceState, ownedCommerceActorUuids, transactionLegalActions } from "./commerce-state.ts";
 import { previewTrappingsShop } from "@witch-iron/rules";
+import {
+  CANONICAL_INJURY_REGISTRY,
+  DISEASES,
+  MEDICAL_PROCEDURES,
+  medicalAidDifficulty,
+  medicalDifficulty,
+  procedureForInjuryId,
+} from "@witch-iron/rules";
+import { buildMedicalActorProfile, MEDICAL_SETTING, normalizeMedicalState, visibleTreatmentCases } from "./medical-state.ts";
+import { injuryContributions, readActorEffectState } from "./effect-state.ts";
 
 export function createSystemApi(): WitchIronSystemApi {
   const executeLocal = createCommandExecutor();
@@ -32,7 +42,7 @@ export function createSystemApi(): WitchIronSystemApi {
       ? (game.user.isGM && deterministicActiveGm()?.id !== game.user.id
         ? executeCombatThroughSocket(command)
         : gmHub.executeCommand(command as import("@witch-iron/contracts").GmHubCommand))
-      : (command.type.startsWith("combat.") || command.type.startsWith("mob.") || command.type.startsWith("line.") || command.type.startsWith("campaign.") || command.type.startsWith("commerce.")) && !game.user.isGM
+      : (command.type.startsWith("combat.") || command.type.startsWith("mob.") || command.type.startsWith("line.") || command.type.startsWith("campaign.") || command.type.startsWith("commerce.") || command.type.startsWith("medical.")) && !game.user.isGM
       ? executeCombatThroughSocket(command)
       : executeLocal(command);
   const lookupEnvironment = {
@@ -246,6 +256,137 @@ export function createSystemApi(): WitchIronSystemApi {
         const user = userId ? game.users.get(userId) : game.user;
         if (!user || (!user.isGM && document.testUserPermission?.(user, "OWNER") !== true)) throw new Error("Actor inventory access denied.");
         return buildActorInventoryProjection(document, { id: user.id, isGM: user.isGM });
+      },
+    }),
+    medical: Object.freeze({
+      procedures: Object.freeze({
+        list: () => freezeDeep(structuredClone(MEDICAL_PROCEDURES)),
+        get: (id: string) => {
+          const value = MEDICAL_PROCEDURES.find((entry) => entry.id === id);
+          return value ? freezeDeep(structuredClone(value)) : undefined;
+        },
+      }),
+      diseases: Object.freeze({
+        list: () => freezeDeep(structuredClone(DISEASES)),
+        get: (id: string) => {
+          const value = DISEASES.find((entry) => entry.id === id);
+          return value ? freezeDeep(structuredClone(value)) : undefined;
+        },
+      }),
+      async getActorProfile(actorUuid: string, userId?: string) {
+        const document = await fromUuid(actorUuid);
+        if (!document || document.documentName !== "Actor") throw new Error(`Actor not found: ${actorUuid}`);
+        const user = userId ? game.users.get(userId) : game.user;
+        if (!user) throw new Error("USER_NOT_FOUND");
+        if (!user.isGM && (document as any).visible === false
+          && (document.testUserPermission as any)?.(user, "OBSERVER") !== true) throw new Error("ACTOR_MEDICAL_STATE_NOT_VISIBLE");
+        return buildMedicalActorProfile(document, normalizeMedicalState(game.settings.get("witch-iron", MEDICAL_SETTING)), user);
+      },
+      async getCase(caseId: string, userId?: string) {
+        const user = userId ? game.users.get(userId) : game.user;
+        if (!user) return undefined;
+        const visible = [...(game.actors ?? [])].filter((actor) => user.isGM || (actor as any).visible !== false
+          || (actor.testUserPermission as any)?.(user, "OBSERVER") === true).map((actor) => actor.uuid);
+        const value = visibleTreatmentCases(normalizeMedicalState(game.settings.get("witch-iron", MEDICAL_SETTING)), visible, user).find((entry) => entry.caseId === caseId);
+        return value ? freezeDeep(structuredClone(value)) : undefined;
+      },
+      async listCases(actorUuid?: string, userId?: string) {
+        const user = userId ? game.users.get(userId) : game.user;
+        if (!user) return [];
+        const visible = [...(game.actors ?? [])].filter((actor) => user.isGM || (actor as any).visible !== false
+          || (actor.testUserPermission as any)?.(user, "OBSERVER") === true).map((actor) => actor.uuid);
+        return freezeDeep(visibleTreatmentCases(normalizeMedicalState(game.settings.get("witch-iron", MEDICAL_SETTING)), visible, user)
+          .filter((entry) => !actorUuid || entry.patientActorUuid === actorUuid || entry.practitionerActorUuid === actorUuid)
+          .map((entry) => structuredClone(entry)));
+      },
+      async getLegalActions(actorUuid: string, userId?: string) {
+        return (await this.getActorProfile(actorUuid, userId)).legalActions;
+      },
+      async previewTreatment(command: import("@witch-iron/contracts").MedicalTreatmentProposeCommand) {
+        const patient = await fromUuid(command.patientActorUuid);
+        if (!patient || patient.documentName !== "Actor") throw new Error("PATIENT_NOT_FOUND");
+        const injury = [...patient.items].map((entry) => (Array.isArray(entry) ? entry[1] : entry) as FoundryItemDocument)
+          .find((entry) => entry.uuid === command.injuryItemUuid || entry.id === command.injuryItemUuid);
+        if (!injury || injury.type !== "injury") throw new Error("INJURY_NOT_FOUND");
+        const canonicalEntryId = String(injury.system.canonicalEntryId ?? "");
+        const canonical = CANONICAL_INJURY_REGISTRY.find((entry) => entry.id === canonicalEntryId);
+        if (!canonical || canonical.sourceStatus !== "resolved") throw new Error("CANONICAL_INJURY_REQUIRED");
+        if (command.kind === "medicalAid" && canonical.treatment.requirement !== "medicalAid"
+          && canonical.treatment.medicalAidEligible !== true) throw new Error("INJURY_NOT_ELIGIBLE_FOR_MEDICAL_AID");
+        if (command.kind !== "medicalAid" && canonical.treatment.requirement !== "surgery") {
+          throw new Error("INJURY_NOT_ELIGIBLE_FOR_SURGERY");
+        }
+        const procedure = command.procedureId
+          ? MEDICAL_PROCEDURES.find((entry) => entry.id === command.procedureId)
+          : procedureForInjuryId(canonicalEntryId);
+        if (command.kind === "advancedSurgery" && (!procedure || !procedure.canonicalInjuryEntryIds.includes(canonicalEntryId))) {
+          throw new Error("ADVANCED_SURGERY_PROCEDURE_MISMATCH");
+        }
+        const base = command.kind === "medicalAid" ? medicalAidDifficulty(Number(injury.system.damage ?? 0))
+          : command.kind === "advancedSurgery" ? procedure?.primaryDifficulty ?? 0 : Number(injury.system.damage ?? 0);
+        const targetHits = command.kind === "medicalAid"
+          ? base
+          : medicalDifficulty(base, command.modifiers ?? {}, "surgery");
+        return freezeDeep({
+          kind: command.kind, injuryItemUuid: injury.uuid, procedure, targetHits,
+          ...(procedure ? {
+            afterCareTargetHits: medicalDifficulty(procedure.afterCareDifficulty, command.modifiers ?? {}, "afterCare"),
+          } : {}),
+        });
+      },
+      async previewConditionCare(actorUuid: string, conditionId: import("@witch-iron/contracts").RatedConditionId, sourceContributionId?: string, userId?: string) {
+        const profile = await this.getActorProfile(actorUuid, userId);
+        const document = await fromUuid(actorUuid);
+        if (!document || document.documentName !== "Actor") throw new Error(`Actor not found: ${actorUuid}`);
+        const state = readActorEffectState(document);
+        const contributions = [...injuryContributions(document), ...state.manualContributions]
+          .filter((entry: any) => entry.lifecycle !== "inactive"
+            && entry.effect?.definition?.type === "ratedCondition"
+            && entry.effect.definition.conditionId === conditionId)
+          .map((entry: any) => ({
+            id: entry.id,
+            sourceType: entry.sourceType,
+            rating: Number(entry.effect.definition.rating ?? 0),
+            reversible: entry.lifecycle === "active"
+              && (entry.sourceType !== "manual" || entry.manualSource?.reversible === true),
+            selected: sourceContributionId === entry.id,
+            occurredAt: Number(entry.occurredAt ?? 0),
+          }))
+          .sort((left, right) => left.occurredAt - right.occurredAt);
+        return freezeDeep({
+          actorUuid, conditionId,
+          totalRating: profile.conditions.find((entry) => entry.id === conditionId)?.rating ?? 0,
+          contributions,
+          deterministicOrder: [
+            ...(sourceContributionId ? [sourceContributionId] : []),
+            ...contributions.filter((entry) => entry.reversible && entry.id !== sourceContributionId).map((entry) => entry.id),
+          ],
+        });
+      },
+      async getRecoveryState(actorUuid: string, userId?: string) {
+        const profile = await this.getActorProfile(actorUuid, userId);
+        const state = normalizeMedicalState(game.settings.get("witch-iron", MEDICAL_SETTING));
+        return freezeDeep({
+          actorUuid,
+          treatmentCases: profile.activeTreatmentCases,
+          activeDiseases: profile.diseases.filter((entry: any) => entry.state === "active"),
+          conditions: profile.conditions,
+          mortalityTotal: profile.mortalityTotal,
+          pendingAfterCare: profile.activeTreatmentCases.filter((entry) => entry.phase === "awaitingAfterCare").length,
+          needsRecovery: profile.activeTreatmentCases.filter((entry) =>
+            entry.phase === "needsRecovery" || entry.phase === "compensated").length,
+          traumaRecoveryProposals: state.traumaRecoveryProposals.filter((entry) => entry.actorUuid === actorUuid),
+        });
+      },
+      async publicEvents(actorUuid?: string, userId?: string) {
+        const user = userId ? game.users.get(userId) : game.user;
+        if (!user) return [];
+        const owned = [...(game.actors ?? [])].filter((actor) => user.isGM || (actor as any).visible !== false
+          || (actor.testUserPermission as any)?.(user, "OBSERVER") === true).map((actor) => actor.uuid);
+        return freezeDeep(normalizeMedicalState(game.settings.get("witch-iron", MEDICAL_SETTING)).events
+          .filter((entry) => user.isGM || entry.actorUuids.some((uuid) => owned.includes(uuid)))
+          .filter((entry) => !actorUuid || entry.actorUuids.includes(actorUuid))
+          .map((entry) => ({ id: entry.eventId, type: entry.type, timestamp: entry.timestamp, contractVersion: WITCH_IRON_API_VERSION, revision: entry.revisionAfter, actingUserId: entry.actingUserId, payload: structuredClone(entry.payload) })));
       },
     }),
     gmHub: Object.freeze({

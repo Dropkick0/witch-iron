@@ -3,6 +3,7 @@ import { buildActorCombatProfile } from "../combat-profile.ts";
 import { buildActorAnatomyProfile } from "../anatomy-profile.ts";
 import { buildMobProjection, normalizeMobState } from "../mob-state.ts";
 import { createCommandId } from "../ids.ts";
+import { MEDICAL_SETTING, normalizeMedicalState } from "../medical-state.ts";
 
 const ApplicationBase = foundry.applications.api.HandlebarsApplicationMixin(foundry.applications.api.ApplicationV2);
 const CONDITION_DETAILS: Record<string, { icon: string; tooltip: string }> = {
@@ -63,6 +64,16 @@ export function buildCombatHudView(actor: FoundryActorDocument, selectedWeaponIt
     weaponAmbiguous: profile.equippedWeapons.length > 1,
   });
   const anatomyProfile = buildActorAnatomyProfile(actor);
+  const diseases = [...actor.items].map((entry) => (Array.isArray(entry) ? entry[1] : entry) as FoundryItemDocument)
+    .filter((item) => item.type === "disease" && item.system.state === "active")
+    .map((item) => ({ itemId: item.id, name: item.name, hits: Number(item.system.currentHits ?? 0), treatmentPending: Boolean(item.system.treatment) }));
+  const medicalCases = normalizeMedicalState(game.settings.get("witch-iron", MEDICAL_SETTING)).treatmentCases
+    .filter((entry) => entry.patientActorUuid === actor.uuid);
+  const afterCarePending = medicalCases.filter((entry) => entry.phase === "awaitingAfterCare").length;
+  const permanentFailures = medicalCases.filter((entry) => entry.phase === "failedPermanent").length;
+  const mortalityTotal = (actor.system.conditions ?? [])
+    .filter((entry) => ["aflame", "bleed", "poison"].includes(entry.id))
+    .reduce((sum, entry) => sum + Number(entry.rating ?? 0), 0);
   return freezeDeep({
     actorUuid: actor.uuid, actorName: actor.name, actorImg: actor.img ?? "icons/svg/mystery-man.svg",
     weapon: weapon ? { name: weapon.name, effectiveDamage: weapon.effectiveDamage, wear: weapon.wearState.current, wearMaximum: weapon.wearState.maximum } : { name: "Unarmed", effectiveDamage: 0, wear: 0, wearMaximum: 0 },
@@ -72,6 +83,11 @@ export function buildCombatHudView(actor: FoundryActorDocument, selectedWeaponIt
     ...(cover ? { activeCover: { sourceLabel: cover.sourceLabel ?? "Cover", locations: HIT_LOCATIONS.filter((location) => cover.locations[location]).map(label) } } : {}),
     conditions: (actor.system.conditions ?? []).filter((condition) => condition.rating > 0).map(conditionView),
     injuries: profile.injuries.map((injury) => ({ itemId: injury.itemId, name: injury.name, location: injury.specificLocationLabel, severity: label(injury.severity), damage: injury.damage, effect: injury.effect })),
+    diseases,
+    diseaseSummary: diseases.length ? { count: diseases.length, highestHits: Math.max(...diseases.map((entry) => entry.hits)), pending: diseases.filter((entry) => entry.treatmentPending).length } : undefined,
+    medicalWarnings: (afterCarePending || permanentFailures || mortalityTotal)
+      ? { afterCarePending, permanentFailures, mortalityTotal }
+      : undefined,
   });
 }
 

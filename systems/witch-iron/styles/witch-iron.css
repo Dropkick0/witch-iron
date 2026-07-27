@@ -970,3 +970,24 @@
   .wi-commerce-page:first-child { border-right: 0; border-bottom: 2px solid #5f1c20; }
   .wi-commerce-list { overflow: visible; }
 }
+.wi-medical-row { display: grid; grid-template-columns: minmax(10rem, 1fr) auto; gap: .35rem .75rem; align-items: center; padding: .5rem; border-bottom: 1px solid var(--wi-line, #8d7c63); }
+.wi-medical-row:last-child { border-bottom: 0; }
+.wi-medical-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: .35rem; }
+.wi-medical-sheet .wi-item-book__header { display: grid; grid-template-columns: 4rem 1fr auto; align-items: center; gap: .75rem; }
+.wi-medical-sheet .wi-item-book__header img { width: 4rem; height: 4rem; object-fit: cover; }
+.wi-medical-hits { font-size: 1.35rem; color: var(--wi-red, #7f1d24); }
+.wi-medical-summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .5rem; }
+.wi-medical-summary div { border: 1px solid var(--wi-line, #8d7c63); padding: .4rem; }
+.wi-medical-summary dt { font-variant: small-caps; }
+.wi-medical-summary dd { margin: .15rem 0 0; font-weight: 700; }
+.witch-iron.medical-card { border-left: .25rem solid var(--wi-red, #7f1d24); padding: .5rem .65rem; }
+.witch-iron.medical-card h2 { margin: 0 0 .4rem; }
+.witch-iron.medical-card dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .2rem .75rem; margin: 0; }
+.witch-iron.medical-card dl div { display: flex; justify-content: space-between; gap: .5rem; }
+.witch-iron.medical-card dd { margin: 0; font-weight: 700; }
+.wi-card-receipt { margin: .4rem 0 0; opacity: .75; font-size: .85em; }
+@media (max-width: 560px) {
+  .wi-medical-row, .wi-medical-summary { grid-template-columns: 1fr; }
+  .wi-medical-sheet .wi-item-book__header { grid-template-columns: 3rem 1fr; }
+  .wi-medical-hits { grid-column: 1 / -1; }
+}

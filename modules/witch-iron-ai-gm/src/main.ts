@@ -22,7 +22,7 @@ function connect(api: WitchIronSystemApi): void {
     version: api.version, checks: api.checks, quarrels: api.quarrels, combat: api.combat,
     combatInstincts: api.combatInstincts, anatomy: api.anatomy, mobs: api.mobs,
     campaign: api.campaign, lines: api.lines, lineages: api.lineages, projects: api.projects,
-    inventory: api.inventory, commerce: api.commerce,
+    inventory: api.inventory, commerce: api.commerce, medical: api.medical,
     gmHub: Object.freeze({
       getAvailability: api.gmHub.getAvailability,
       getProcedureRegistry: api.gmHub.getProcedureRegistry,
@@ -37,11 +37,32 @@ function connect(api: WitchIronSystemApi): void {
     setSessionApiKey(value: string | undefined) {
       sessionApiKey = value;
     },
-    tools: Object.freeze({
+      tools: Object.freeze({
       async submitProposal(command: import("@witch-iron/contracts").WitchIronCommand) {
-        if (command.type !== "line.lineage.proposeUnlock" && command.type !== "commerce.trade.propose") throw new Error("AI_GM_MUTATION_NOT_ALLOWED");
-        return api.commands.execute(command);
-      },
+        if (command.type !== "line.lineage.proposeUnlock" && command.type !== "commerce.trade.propose"
+          && command.type !== "medical.treatment.propose") throw new Error("AI_GM_MUTATION_NOT_ALLOWED");
+        if (command.type === "medical.treatment.propose"
+          && (Object.values(command.modifiers ?? {}).some((value) => value === true || typeof value === "number" && value !== 0)
+            || (command.modifierEvidence?.length ?? 0) > 0)) {
+          throw new Error("AI_GM_MEDICAL_ATTESTATION_NOT_ALLOWED");
+        }
+          return api.commands.execute(command);
+        },
+        async proposeMedicalAction(proposal: {
+          kind: "medicalAid" | "standardSurgery" | "advancedSurgery" | "afterCare" | "diseaseTreatment" | "rest" | "contagionTargets";
+          actorUuids: readonly string[];
+          injuryItemUuid?: string;
+          diseaseItemUuid?: string;
+          note?: string;
+        }) {
+          const allowed = new Set(["medicalAid", "standardSurgery", "advancedSurgery", "afterCare", "diseaseTreatment", "rest", "contagionTargets"]);
+          if (!allowed.has(proposal.kind) || !proposal.actorUuids.length) throw new Error("AI_GM_MEDICAL_PROPOSAL_INVALID");
+          return readOnlyCopy({
+            proposalOnly: true,
+            requiresRepresentedUserOrGmConfirmation: true,
+            ...structuredClone(proposal),
+          });
+        },
       async previewGmOperation(command: import("@witch-iron/contracts").GmHubPreviewPrepareCommand) {
         if (!game.user.isGM || command.type !== "gmHub.preview.prepare") throw new Error("AI_GM_MUTATION_NOT_ALLOWED");
         return api.gmHub.preview(command);
@@ -101,6 +122,15 @@ function connect(api: WitchIronSystemApi): void {
       },
       async hiredServices(actorUuid: string, userId?: string) {
         return readOnlyCopy(await api.commerce.getHiredServices(actorUuid, userId));
+      },
+      async medicalProfile(actorUuid: string, userId?: string) {
+        return readOnlyCopy(await api.medical.getActorProfile(actorUuid, userId));
+      },
+      async medicalCases(actorUuid?: string, userId?: string) {
+        return readOnlyCopy(await api.medical.listCases(actorUuid, userId));
+      },
+      async medicalTreatmentPreview(command: import("@witch-iron/contracts").MedicalTreatmentProposeCommand) {
+        return readOnlyCopy(await api.medical.previewTreatment(command));
       },
       async gmHubAvailability() {
         return readOnlyCopy(await api.gmHub.getAvailability());

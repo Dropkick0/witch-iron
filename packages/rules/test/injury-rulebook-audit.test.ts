@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import test from "node:test";
 import { canonicalInjuryEntry, resolveInjury } from "../src/index.ts";
 import { mismatches } from "../scripts/audit-injury-registry.ts";
@@ -8,7 +9,11 @@ test("the independent rulebook fixture covers 27 targets and all 270 target/rank
   assert.equal(INJURY_RULEBOOK_TARGETS.length, 27);
   assert.equal(INJURY_RULEBOOK_FIXTURE.length, 270);
   assert.equal(new Set(INJURY_RULEBOOK_FIXTURE.map((entry) => `${entry.targetId}.${entry.damageRank}`)).size, 270);
-  assert.equal(INJURY_RULEBOOK_FIXTURE.filter((entry) => entry.sourceStatus === "unresolved").length, 24);
+  assert.equal(INJURY_RULEBOOK_FIXTURE.filter((entry) => entry.sourceStatus === "unresolved").length, 0);
+  assert.equal(
+    createHash("sha256").update(JSON.stringify(INJURY_RULEBOOK_FIXTURE)).digest("hex"),
+    "73b190fc7b8d6e651f59c8c6c28f979a6d88c16f2cd866c212c0e68456fc1126",
+  );
 });
 
 test("every resolved registry field matches the independent fixture", () => {
@@ -23,7 +28,7 @@ test("the ten authoritative Injury and Surgery spot checks remain exact", () => 
     ["head.nose", 8, "Mangled Nose", "nasalReconstruction", 4, "closeUp", 2, "corpseblight"],
     ["torso.ribCage", 9, "Severed Spine", "spinalStabilization", 6, "closeUp", 3, "consumption"],
     ["arm.hand.left", 8, "Cut", undefined, undefined, undefined, undefined, undefined],
-    ["arm.hand.right", 9, "Mangled Hand", "handRebuilding", 2, "closeUp", 1, "trenchBite"],
+    ["arm.hand.right", 9, "Mangled Hand", "handRebuilding", 2, "closeUp", 1, "trench-bite"],
     ["arm.upperArm.left", 9, "Maimed Arm", "totalArmReconstruction", 6, "closeUp", 3, "consumption"],
     ["leg.foot.right", 8, "Hacked", undefined, undefined, undefined, undefined, undefined],
     ["leg.thigh.left", 9, "Maimed Thigh", "totalLegReconstruction", 6, "closeUp", 3, "consumption"],
@@ -47,10 +52,10 @@ test("units zero selects position ten, damage caps at 10+, and absent units roll
   assert.equal(index, 2);
 });
 
-test("omitted leg rows fail closed instead of borrowing arm-table content", () => {
+test("the 24 formerly omitted leg rows are now canonical living-rulebook outcomes", () => {
   for (const location of ["leftLeg", "rightLeg"] as const) {
     for (const units of [1, 4, 8]) {
-      for (const rank of [1, 4, 5, 6]) assert.throws(() => resolveInjury(location, rank, { specificLocationRoll: units }), /rulebook does not define/i);
+      for (const rank of [1, 4, 5, 6]) assert.doesNotThrow(() => resolveInjury(location, rank, { specificLocationRoll: units }));
     }
   }
 });

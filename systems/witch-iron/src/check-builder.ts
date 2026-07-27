@@ -112,6 +112,34 @@ function discoverOptions(actor: FoundryActorDocument, context: CheckContext): Ch
     const option = conditionOption(condition, context);
     if (option) options.push(option);
   }
+  if (["medical-aid", "surgery", "after-care"].includes(context.purpose)) {
+    const medicalTools = new Set([
+      "trapping.bandages", "trapping.leech-jar", "trapping.rum-bottle", "trapping.smelling-salts",
+      "trapping.waterskin", "trapping.switchel", "trapping.soap-brick", "trapping.clean-bedding",
+      "trapping.plague-mask", "trapping.surgery-tools",
+    ]);
+    for (const item of [...actor.items].filter((entry) =>
+      entry.system.inventoryLocation !== "stored" && medicalTools.has(String(entry.system.catalogId ?? "")))) {
+      const required = context.purpose === "surgery" && context.tags.includes("advanced-surgery")
+        && item.system.catalogId === "trapping.surgery-tools";
+      options.push({
+        id: `medical-tool:${item.id}`, sourceType: "equipment", sourceUuid: item.uuid, label: item.name,
+        description: "Structured medical-tool evidence for this Check.", targetDelta: 0, hitsDelta: 0,
+        selection: required ? "required" : "optional",
+      });
+      if (required) options.push({
+        id: `medical-tool-break:${item.id}`, sourceType: "equipment", sourceUuid: item.uuid, label: "Break Surgery Tools",
+        description: "Optionally break Surgery Tools after the authoritative Surgery Check commits for +1 Hit.",
+        targetDelta: 0, hitsDelta: 1, selection: "optional",
+      });
+    }
+    if (context.purpose === "surgery" && context.tags.includes("advanced-surgery")
+      && !options.some((entry) => entry.id.startsWith("medical-tool:")
+        && entry.sourceUuid && [...actor.items].some((item) =>
+          item.uuid === entry.sourceUuid && item.system.catalogId === "trapping.surgery-tools"))) {
+      throw new Error("Advanced Surgery requires carried Surgery Tools.");
+    }
+  }
   if (context.weaponItemId) {
     const item = actor.items.get(context.weaponItemId);
     if (!item || item.type !== "weapon" || item.system.equipped !== true) throw new Error("The selected combat Weapon is missing or unequipped.");
@@ -188,7 +216,8 @@ function resolveStacking(options: CheckModifierOption[]): CheckModifierOption[] 
 
 function sourceRevision(actor: FoundryActorDocument, context: CheckContext): string {
   const items = [...actor.items].map((item) => [item.id, item.type, item.system.equipped, item.system.wear, item.system.baseDamage,
-    item.system.attackMode, item.system.checkStatId, item.system.configurationStatus, item.system.mechanicsSource, item.system.traitIds]).sort();
+    item.system.attackMode, item.system.checkStatId, item.system.configurationStatus, item.system.mechanicsSource, item.system.traitIds,
+    item.name, item.system.inventoryLocation, item.system.quantity, item.system.medicalUse]).sort();
   // Hash only inputs that can change the assembled modifiers. Target and
   // workflow UUIDs are transport identity and may normalize differently when
   // a player socket is resolved by the GM, but do not affect Check options.

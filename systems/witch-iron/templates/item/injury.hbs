@@ -9,24 +9,53 @@
 
 <section class="wi-section wi-form-grid">
   <h2>Injury</h2>
-  <label>General Location <select name="system.generalLocation" {{#unless editable}}disabled{{/unless}}>{{selectOptions locations selected=system.generalLocation valueAttr="id" labelAttr="label"}}</select></label>
+  <label>Canonical ID <input type="text" value="{{system.canonicalEntryId}}" disabled></label>
+  <label>General Location <select name="system.generalLocation" disabled>{{selectOptions locations selected=system.generalLocation valueAttr="id" labelAttr="label"}}</select></label>
   <input name="system.specificLocationId" type="hidden" value="{{system.specificLocationId}}">
-  <label>Specific Location <input name="system.specificLocationLabel" type="text" value="{{system.specificLocationLabel}}" {{#unless editable}}disabled{{/unless}}></label>
-  <label>Damage <input name="system.damage" type="number" min="0" step="1" value="{{system.damage}}" {{#unless editable}}disabled{{/unless}}></label>
-  <label>Severity <select name="system.severity" {{#unless editable}}disabled{{/unless}}>{{selectOptions severities selected=system.severity valueAttr="id" labelAttr="label"}}</select></label>
+  <label>Anatomy target <input type="text" value="{{system.specificLocationId}}" disabled></label>
+  <label>Specific Location <input name="system.specificLocationLabel" type="text" value="{{system.specificLocationLabel}}" disabled></label>
+  <label>Damage <input name="system.damage" type="number" min="0" step="1" value="{{system.damage}}" disabled></label>
+  <label>Severity <select name="system.severity" disabled>{{selectOptions severities selected=system.severity valueAttr="id" labelAttr="label"}}</select></label>
 </section>
 
 <section class="wi-section wi-form-grid">
   <h2>Treatment</h2>
-  <label>Treatment <select name="system.treatmentType" {{#unless editable}}disabled{{/unless}}>{{selectOptions treatments selected=system.treatmentType valueAttr="id" labelAttr="label"}}</select></label>
-  <label>Difficulty <input name="system.treatmentDifficulty" type="number" min="0" step="1" value="{{system.treatmentDifficulty}}" {{#unless editable}}disabled{{/unless}}></label>
-  <label>Procedure <input name="system.treatmentProcedure" type="text" value="{{system.treatmentProcedure}}" {{#unless editable}}disabled{{/unless}}></label>
-  <label>Failed Treatment <input name="system.failedTreatment" type="text" value="{{system.failedTreatment}}" {{#unless editable}}disabled{{/unless}}></label>
-  <label>After Care <input name="system.afterCare" type="text" value="{{system.afterCare}}" {{#unless editable}}disabled{{/unless}}></label>
-  <label>After Care Difficulty <input name="system.afterCareDifficulty" type="number" min="0" step="1" value="{{system.afterCareDifficulty}}" {{#unless editable}}disabled{{/unless}}></label>
-  <label>Failed After Care <input name="system.failedAfterCare" type="text" value="{{system.failedAfterCare}}" {{#unless editable}}disabled{{/unless}}></label>
-  <label class="wi-checkbox"><input name="system.stabilized" type="checkbox" {{checked system.stabilized}} {{#unless editable}}disabled{{/unless}}> Stabilized</label>
-  <label class="wi-checkbox"><input name="system.treated" type="checkbox" {{checked system.treated}} {{#unless editable}}disabled{{/unless}}> Treated</label>
+  <label>Treatment <select disabled>{{selectOptions treatments selected=system.treatmentType valueAttr="id" labelAttr="label"}}</select></label>
+  <label>Difficulty <input type="number" value="{{system.treatmentDifficulty}}" disabled></label>
+  <label>Procedure <input type="text" value="{{system.treatmentProcedure}}" disabled></label>
+  <label>Failed Treatment <input type="text" value="{{system.failedTreatment}}" disabled></label>
+  <label>After Care <input type="text" value="{{system.afterCare}}" disabled></label>
+  <label>After Care Difficulty <input type="number" value="{{system.afterCareDifficulty}}" disabled></label>
+  <label>Failed After Care <input type="text" value="{{system.failedAfterCare}}" disabled></label>
+  <label class="wi-checkbox"><input type="checkbox" {{checked system.stabilized}} disabled> Stabilized</label>
+  <label class="wi-checkbox"><input type="checkbox" {{checked system.treated}} disabled> Treated</label>
+</section>
+
+{{#if procedure}}<section class="wi-section">
+  <h2>Canonical Advanced Surgery</h2>
+  <dl class="wi-medical-summary">
+    <div><dt>Procedure</dt><dd>{{procedure.name}}</dd></div>
+    <div><dt>Surgery</dt><dd>{{procedure.primaryDifficulty}} Hits</dd></div>
+    <div><dt>Failed Surgery</dt><dd>{{procedure.failedSurgery}}</dd></div>
+    <div><dt>After Care</dt><dd>{{procedure.afterCare}} · {{procedure.afterCareDifficulty}} Hits</dd></div>
+    <div><dt>Failed After Care</dt><dd>{{procedure.failedAfterCareDiseaseId}}</dd></div>
+  </dl>
+</section>{{/if}}
+
+<section class="wi-section">
+  <h2>Structured Effects</h2>
+  <p><strong>Active/reversible:</strong> {{activeEffects.length}} · <strong>Permanent:</strong> {{permanentEffects.length}}</p>
+  <pre class="wi-structured-data">{{resolvedEffectsJson}}</pre>
+</section>
+
+{{#if editable}}<footer class="wi-medical-actions">
+  <button type="button" data-action="openParentMedicine"><i class="fa-solid fa-kit-medical"></i> Open Treatment Actions</button>
+</footer>{{/if}}
+
+<section class="wi-section">
+  <h2>Treatment Cases</h2>
+  {{#each treatmentCases}}<p><strong>{{kind}}</strong> · {{phase}} · target {{targetHits}} Hits</p>
+  {{else}}<p>No Treatment Case is linked to this Injury.</p>{{/each}}
 </section>
 
 <section class="wi-section">

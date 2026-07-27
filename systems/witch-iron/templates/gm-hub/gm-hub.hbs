@@ -28,7 +28,27 @@
 
   <main class="gm-hub-body">
     {{#unless availability.available}}<div class="gm-hub-warning"><strong>Unavailable:</strong> {{availability.reason}}</div>{{/unless}}
-    {{#if (eq state.activeTab "history")}}
+    {{#if (eq state.activeTab "medicine")}}
+      <section class="gm-hub-medical">
+        <header><h2>Medicine, Disease &amp; Recovery</h2><button type="button" data-action="openMedicine"><i class="fa-solid fa-kit-medical"></i> Open selected Actor</button></header>
+        {{#if medicalProfile}}
+          <p><strong>{{medicalActorName}}</strong> · {{medicalProfile.injuries.length}} Injuries · {{medicalProfile.diseases.length}} Diseases · mortality total {{medicalProfile.mortalityTotal}}</p>
+          <h3>Pending Treatment</h3>
+          {{#each medicalProfile.activeTreatmentCases}}<p><strong>{{kind}}</strong> — {{phase}} — target {{targetHits}} Hits</p>{{else}}<p>No pending treatment cases.</p>{{/each}}
+          <h3>Diseases</h3>
+          {{#each medicalProfile.diseases}}<p><strong>{{name}}</strong> — {{currentHits}} Hits — {{state}}</p>{{else}}<p>No active Disease Items.</p>{{/each}}
+        {{else}}<p>Select one Actor Token to inspect its source-aware medical state and legal actions.</p>{{/if}}
+          <div class="gm-hub-actions">
+            <button type="button" data-action="openMedicine"><i class="fa-solid fa-heart-pulse"></i> Condition Care</button>
+            <button type="button" data-action="openMedicine"><i class="fa-solid fa-bandage"></i> Medical Aid / Surgery / After Care</button>
+            <button type="button" data-action="openMedicine"><i class="fa-solid fa-virus"></i> Disease Treatment / Resolve Night</button>
+            <button type="button" data-action="resolveMedicalContagion"><i class="fa-solid fa-people-arrows"></i> Contagion</button>
+            <button type="button" data-action="resolveMedicalRest"><i class="fa-solid fa-moon"></i> Resolve Rest / Night</button>
+          <button type="button" data-action="recoverMedicalTrauma"><i class="fa-solid fa-dice-d6"></i> Recover Trauma</button>
+        </div>
+        <p class="hint">Treatment, nightly resolution, rest, mortality, and recovery execute through revisioned medical commands. Open the Actor Medicine tab for treatment, Condition care, and Disease actions.</p>
+      </section>
+    {{else if (eq state.activeTab "history")}}
       <section class="gm-hub-history">
         <header><h2>Immutable Batch History</h2><button type="button" data-action="refreshHistory"><i class="fa-solid fa-rotate"></i> Refresh</button></header>
         {{#each history}}<article><strong>{{providerId}}</strong> · {{state}} · {{timestamp}}<div>{{batchId}}</div>{{#each targets}}<p><strong>{{displayName}}</strong> — {{state}} — {{summary}}</p>{{/each}}</article>{{else}}<p>No Hub batches yet.</p>{{/each}}

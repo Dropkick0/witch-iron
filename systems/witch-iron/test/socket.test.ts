@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { executeCombatThroughSocket, executeRepresentedSocketCommand, registerSystemSocket, selectDeterministicActiveGm, type SocketRequest } from "../src/socket.ts";
+import { deduplicateReceivedRequest, executeCombatThroughSocket, executeRepresentedSocketCommand, registerSystemSocket, selectDeterministicActiveGm, type SocketRequest } from "../src/socket.ts";
 
 test("one deterministic active GM is selected", () => {
   const users: any[] = [
@@ -19,7 +19,7 @@ test("the GM socket rejects inactive, mismatched, and non-combat payloads before
     command: { type: "combat.cancel", commandId: "c", workflowMessageUuid: "ChatMessage.x", expectedRevision: 1 } };
   assert.match((await executeRepresentedSocketCommand(base, undefined, factory)).error ?? "", /not active/);
   assert.match((await executeRepresentedSocketCommand({ ...base, commandId: "wrong" }, { id: "player", active: true, isGM: false, targets: new Set() }, factory)).error ?? "", /mismatch/);
-  assert.match((await executeRepresentedSocketCommand({ ...base, command: { type: "condition.apply", actorUuid: "Actor.x", condition: { id: "pain", rating: 1 } } }, { id: "player", active: true, isGM: false, targets: new Set() }, factory)).error ?? "", /only combat/);
+  assert.match((await executeRepresentedSocketCommand({ ...base, command: { type: "condition.apply", actorUuid: "Actor.x", condition: { id: "pain", rating: 1 } } }, { id: "player", active: true, isGM: false, targets: new Set() }, factory)).error ?? "", /only validated Combat/);
   assert.equal(executed, false);
 });
 
@@ -50,6 +50,21 @@ test("the GM socket returns an executor failure instead of leaving the requestin
   const result = await executeRepresentedSocketCommand(request, represented, factory);
   assert.equal(result.ok, false);
   assert.match(result.error ?? "", /ownership/);
+});
+
+test("socket retries share one in-flight authoritative execution", async () => {
+  let executions = 0;
+  let release!: (result: any) => void;
+  const delayed = new Promise<any>((resolve) => { release = resolve; });
+  const execute = async () => { executions += 1; return await delayed; };
+  const first = deduplicateReceivedRequest("retry-deduplication", execute);
+  const retry = deduplicateReceivedRequest("retry-deduplication", execute);
+  assert.equal(first, retry);
+  assert.equal(executions, 0);
+  release({ ok: true, commandType: "medical.treatment.afterCare.resolve", events: [] });
+  assert.equal((await first).ok, true);
+  assert.equal((await retry).ok, true);
+  assert.equal(executions, 1);
 });
 
 test("the active-GM socket accepts Mob commands without broadening to unrelated mutations", async () => {
@@ -91,7 +106,7 @@ test("the active-GM socket transports owner Line proposals through the same repr
   assert.equal(result.ok, true); assert.equal(received, "line.lineage.proposeUnlock"); assert.equal(represented, "player");
 });
 
-test("no active GM fails before emitting or mutating", async () => {
+test("no GM account fails before emitting or mutating", async () => {
   let emitted = false;
   const users: any = Object.assign([{ id: "player", isGM: false, active: true }], { get() { return undefined; } });
   Object.assign(globalThis, { game: {
@@ -99,12 +114,29 @@ test("no active GM fails before emitting or mutating", async () => {
     socket: { on() {}, emit() { emitted = true; } },
   } });
   const result = await executeCombatThroughSocket({ type: "combat.cancel", commandId: "socket", workflowMessageUuid: "ChatMessage.x", expectedRevision: 1 });
-  assert.equal(result.ok, false); assert.match(result.error ?? "", /No active GM/); assert.equal(emitted, false);
+  assert.equal(result.ok, false); assert.match(result.error ?? "", /No GM account/); assert.equal(emitted, false);
 });
 
-test("a player request completes through the registered V14 system socket response", async () => {
+test("the active GM executes a represented command locally without relying on socket echo", async () => {
+  let emitted = false;
+  const gm = { id: "gm", isGM: true, active: true, targets: new Set() };
+  const users: any = Object.assign([gm], { get(id: string) { return id === "gm" ? gm : undefined; } });
+  Object.assign(globalThis, { game: {
+    user: gm, users,
+    socket: { on() {}, emit() { emitted = true; } },
+  } });
+  const result = await executeCombatThroughSocket({
+    type: "combat.cancel", commandId: "local-gm", workflowMessageUuid: "ChatMessage.x", expectedRevision: 1,
+  });
+  assert.equal(emitted, false);
+  assert.equal(result.ok, false);
+  assert.doesNotMatch(result.error ?? "", /did not answer/);
+});
+
+test("a player request broadcasts through the registered V14 system socket while naming one GM", async () => {
   let receiver: ((payload: any) => void) | undefined;
   let request: SocketRequest | undefined;
+  let recipients: string[] | undefined;
   const gm = { id: "gm", isGM: true, active: true };
   const player = { id: "player", isGM: false, active: true };
   const users: any = Object.assign([player, gm], { get(id: string) { return id === "gm" ? gm : id === "player" ? player : undefined; } });
@@ -112,8 +144,9 @@ test("a player request completes through the registered V14 system socket respon
     user: player, users,
     socket: {
       on(channel: string, callback: (payload: any) => void) { assert.equal(channel, "system.witch-iron"); receiver = callback; },
-      emit(channel: string, payload: SocketRequest) {
+      emit(channel: string, payload: SocketRequest, options?: { recipients?: string[] }) {
         assert.equal(channel, "system.witch-iron"); request = payload;
+        recipients = options?.recipients;
         queueMicrotask(() => receiver?.({ kind: "combatCommandResponse", requestId: payload.requestId, userId: "player", result: { ok: true, commandType: payload.command.type, data: { transported: true }, events: [] } }));
       },
     },
@@ -123,5 +156,61 @@ test("a player request completes through the registered V14 system socket respon
   assert.equal(result.ok, true);
   assert.deepEqual(result.data, { transported: true });
   assert.equal(request?.userId, "player");
+  assert.equal(request?.gmUserId, "gm");
   assert.equal(request?.commandId, "socket-roundtrip");
+  assert.equal(recipients, undefined);
+});
+
+test("a player names a known GM when presence is hidden and uses reliable broadcast delivery", async () => {
+  let receiver: ((payload: any) => void) | undefined;
+  let recipients: string[] | undefined;
+  let request: SocketRequest | undefined;
+  const hiddenGm = { id: "gm", isGM: true, active: false };
+  const player = { id: "player", isGM: false, active: true };
+  const users: any = Object.assign([player, hiddenGm], {
+    get(id: string) { return id === "gm" ? hiddenGm : id === "player" ? player : undefined; },
+  });
+  Object.assign(globalThis, { game: {
+    user: player, users,
+    socket: {
+      on(_channel: string, callback: (payload: any) => void) { receiver = callback; },
+      emit(_channel: string, payload: SocketRequest, options?: { recipients?: string[] }) {
+        request = payload;
+        recipients = options?.recipients;
+        queueMicrotask(() => receiver?.({
+          kind: "combatCommandResponse", requestId: payload.requestId, userId: "player",
+          result: { ok: true, commandType: payload.command.type, events: [] },
+        }));
+      },
+    },
+  } });
+  registerSystemSocket();
+  const result = await executeCombatThroughSocket({
+    type: "combat.cancel", commandId: "hidden-presence", workflowMessageUuid: "ChatMessage.x", expectedRevision: 1,
+  });
+  assert.equal(result.ok, true);
+  assert.equal(request?.gmUserId, "gm");
+  assert.equal(recipients, undefined);
+});
+
+test("socket registration is idempotent for one live socket object", () => {
+  let registrations = 0;
+  const socket = { on() { registrations += 1; }, emit() {} };
+  Object.assign(globalThis, { game: {
+    user: { id: "player", isGM: false, active: true },
+    users: Object.assign([], { get() { return undefined; } }),
+    socket,
+  } });
+  registerSystemSocket();
+  registerSystemSocket();
+  assert.equal(registrations, 1);
+});
+
+test("socket registration safely waits when Foundry has not created game.socket yet", () => {
+  Object.assign(globalThis, { game: {
+    user: { id: "player", isGM: false, active: true },
+    users: Object.assign([], { get() { return undefined; } }),
+    socket: undefined,
+  } });
+  assert.doesNotThrow(() => registerSystemSocket());
 });

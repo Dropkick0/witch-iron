@@ -23,7 +23,7 @@ export interface FixtureTreatment {
   procedure: string;
   difficulty: number;
   failedSurgery?: "permanent" | "fatal";
-  afterCare?: { procedure: "cleanUp" | "closeUp"; difficulty: number; disease: "trenchBite" | "corpseblight" | "consumption" };
+  afterCare?: { procedure: "cleanUp" | "closeUp"; difficulty: number; disease: "trench-bite" | "corpseblight" | "consumption" };
 }
 export interface FixtureRow {
   sourceStatus: "resolved" | "unresolved";
@@ -63,25 +63,25 @@ const temporarilyMissing = (partId: string, side?: FixtureSide): FixtureAnatomyE
 const impaired = (partId: string, side?: FixtureSide): FixtureAnatomyEffect => ({ partId, ...(side ? { side } : {}), integrity: "damaged", function: "impaired", permanence: "temporary" });
 
 const surgeries: Record<string, Omit<FixtureTreatment, "requirement">> = {
-  "Bent & Broken Nose": { procedure: "nasalRealignment", difficulty: 2, failedSurgery: "permanent", afterCare: { procedure: "cleanUp", difficulty: 1, disease: "trenchBite" } },
+  "Bent & Broken Nose": { procedure: "nasalRealignment", difficulty: 2, failedSurgery: "permanent", afterCare: { procedure: "cleanUp", difficulty: 1, disease: "trench-bite" } },
   "Mangled Nose": { procedure: "nasalReconstruction", difficulty: 4, failedSurgery: "permanent", afterCare: { procedure: "closeUp", difficulty: 2, disease: "corpseblight" } },
   "Popped Out Eye": { procedure: "eyeReinsertion", difficulty: 6, failedSurgery: "permanent", afterCare: { procedure: "cleanUp", difficulty: 3, disease: "consumption" } },
-  "Broken Jaw": { procedure: "jawboneSetting", difficulty: 2, failedSurgery: "permanent", afterCare: { procedure: "cleanUp", difficulty: 1, disease: "trenchBite" } },
+  "Broken Jaw": { procedure: "jawboneSetting", difficulty: 2, failedSurgery: "permanent", afterCare: { procedure: "cleanUp", difficulty: 1, disease: "trench-bite" } },
   "Detached Jaw": { procedure: "jawboneReattachment", difficulty: 4, failedSurgery: "permanent", afterCare: { procedure: "cleanUp", difficulty: 2, disease: "corpseblight" } },
-  "Larynx Shut": { procedure: "airwayClearance", difficulty: 2, failedSurgery: "fatal", afterCare: { procedure: "closeUp", difficulty: 1, disease: "trenchBite" } },
+  "Larynx Shut": { procedure: "airwayClearance", difficulty: 2, failedSurgery: "fatal", afterCare: { procedure: "closeUp", difficulty: 1, disease: "trench-bite" } },
   "Broken Neck": { procedure: "cervicalAlignment", difficulty: 4, failedSurgery: "fatal", afterCare: { procedure: "cleanUp", difficulty: 2, disease: "corpseblight" } },
-  Tinnitus: { procedure: "earCanalClearance", difficulty: 2, failedSurgery: "permanent", afterCare: { procedure: "cleanUp", difficulty: 1, disease: "trenchBite" } },
+  Tinnitus: { procedure: "earCanalClearance", difficulty: 2, failedSurgery: "permanent", afterCare: { procedure: "cleanUp", difficulty: 1, disease: "trench-bite" } },
   "Hearing Loss": { procedure: "innerEarRepair", difficulty: 4, failedSurgery: "permanent", afterCare: { procedure: "cleanUp", difficulty: 2, disease: "corpseblight" } },
   "Brain Damage": { procedure: "brainPressureRelief", difficulty: 6, failedSurgery: "fatal", afterCare: { procedure: "cleanUp", difficulty: 3, disease: "consumption" } },
   "Skull Fracture": { procedure: "skullMending", difficulty: 6, failedSurgery: "fatal", afterCare: { procedure: "closeUp", difficulty: 3, disease: "consumption" } },
   "Shattered Shoulder": { procedure: "shoulderReconstruction", difficulty: 4, failedSurgery: "permanent", afterCare: { procedure: "closeUp", difficulty: 2, disease: "corpseblight" } },
   "Shattered Pelvis": { procedure: "pelvicBoneMending", difficulty: 6, failedSurgery: "permanent", afterCare: { procedure: "closeUp", difficulty: 3, disease: "consumption" } },
   "Severed Spine": { procedure: "spinalStabilization", difficulty: 6, failedSurgery: "fatal", afterCare: { procedure: "closeUp", difficulty: 3, disease: "consumption" } },
-  "Ripped Abs": { procedure: "abdominalStitching", difficulty: 2, failedSurgery: "permanent", afterCare: { procedure: "closeUp", difficulty: 1, disease: "trenchBite" } },
-  "Mangled Hand": { procedure: "handRebuilding", difficulty: 2, failedSurgery: "permanent", afterCare: { procedure: "closeUp", difficulty: 1, disease: "trenchBite" } },
+  "Ripped Abs": { procedure: "abdominalStitching", difficulty: 2, failedSurgery: "permanent", afterCare: { procedure: "closeUp", difficulty: 1, disease: "trench-bite" } },
+  "Mangled Hand": { procedure: "handRebuilding", difficulty: 2, failedSurgery: "permanent", afterCare: { procedure: "closeUp", difficulty: 1, disease: "trench-bite" } },
   "Rent Forearm": { procedure: "forearmBoneSetting", difficulty: 4, failedSurgery: "permanent", afterCare: { procedure: "cleanUp", difficulty: 2, disease: "corpseblight" } },
   "Maimed Arm": { procedure: "totalArmReconstruction", difficulty: 6, failedSurgery: "permanent", afterCare: { procedure: "closeUp", difficulty: 3, disease: "consumption" } },
-  "Mangled Foot": { procedure: "footRebuilding", difficulty: 2, failedSurgery: "permanent", afterCare: { procedure: "closeUp", difficulty: 1, disease: "trenchBite" } },
+  "Mangled Foot": { procedure: "footRebuilding", difficulty: 2, failedSurgery: "permanent", afterCare: { procedure: "closeUp", difficulty: 1, disease: "trench-bite" } },
   "Mutilated Shin": { procedure: "shinBoneSetting", difficulty: 4, failedSurgery: "permanent", afterCare: { procedure: "cleanUp", difficulty: 2, disease: "corpseblight" } },
   "Maimed Thigh": { procedure: "totalLegReconstruction", difficulty: 6, failedSurgery: "permanent", afterCare: { procedure: "closeUp", difficulty: 3, disease: "consumption" } },
 };
@@ -151,12 +151,12 @@ const armRows = (part: "hand" | "forearm" | "upperArm", side: FixtureSide, locat
 };
 const legRows = (part: "foot" | "shin" | "thigh", side: FixtureSide, location: FixtureLocation): FixtureRow[] => {
   const foot = part === "foot"; const thigh = part === "thigh";
-  const labels = foot ? ["", "Bashed", "Twisted Ankle", "", "", "", "Broken Tarsal", "Hacked", "Mangled Foot", "Severed"]
-    : part === "shin" ? ["", "Battered", "Extended Knee", "", "", "", "Broken Tibia", "Torn Artery", "Mutilated Shin", "Severed"]
-    : ["", "Beaten", "Tendon Sprain", "", "", "", "Broken Femur", "Ripped Artery", "Maimed Thigh", "Severed"];
+  const labels = foot ? ["Bruised", "Bashed", "Twisted Ankle", "Nerve Struck", "Hairline Fracture", "Transfixed", "Broken Tarsal", "Hacked", "Mangled Foot", "Severed"]
+    : part === "shin" ? ["Bruised", "Battered", "Extended Knee", "Nerve Struck", "Hairline Fracture", "Transfixed", "Broken Tibia", "Torn Artery", "Mutilated Shin", "Severed"]
+    : ["Bruised", "Beaten", "Tendon Sprain", "Nerve Struck", "Hairline Fracture", "Transfixed", "Broken Femur", "Ripped Artery", "Maimed Thigh", "Severed"];
   const lostPart = thigh ? "leg" : part;
   return [
-    u(), r(labels[1]!, { instructions: ["fallProne"] }), r(labels[2]!, { conditions: [c("trauma", 1, location)] }), u(), u(), u(),
+    r(labels[0]!, { conditions: [c("pain", 1)] }), r(labels[1]!, { instructions: ["fallProne"] }), r(labels[2]!, { conditions: [c("trauma", 1, location)] }), r(labels[3]!, { conditions: [c("pain", 2)] }), r(labels[4]!, { conditions: [c("trauma", 2, location)] }), r(labels[5]!, { conditions: [c("pain", 1), c("bleed", foot ? 1 : 2)] }),
     r(labels[6]!, { conditions: [c("trauma", 3, location)] }), foot ? r(labels[7]!, { conditions: [c("bleed", 1)], quantities: [{ partId: "toe", side, formula: "1d4" }] }) : r(labels[7]!, { conditions: [c("bleed", thigh ? 4 : 3)] }),
     r(labels[8]!, { conditions: [c("bleed", foot ? 2 : thigh ? 4 : 3)], anatomy: [lost(lostPart, side, true)], treatment: surgery(labels[8]!) }), r(labels[9]!, { conditions: [c("bleed", foot ? 3 : thigh ? 5 : 4)], anatomy: [lost(lostPart, side, true, true)] }),
   ];

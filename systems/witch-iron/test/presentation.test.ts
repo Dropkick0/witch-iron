@@ -199,3 +199,10 @@ test("Commerce UI is a responsive two-panel book with cart, restrictions, servic
   assert.match(css, /\.wi-commerce-book\s*\{[^}]*grid-template-columns:/);
   assert.match(css, /@media \(max-width: 820px\)/);
 });
+
+test("Check Builder preserves the GM-modified preview revision across its rolling rerender", async () => {
+  const source = await readFile(new URL("../src/check-builder-dialog.ts", import.meta.url), "utf8");
+  assert.match(source, /let sourceRevision = this\.preview\.sourceRevision/u);
+  assert.match(source, /sourceRevision = this\.preview\.sourceRevision;[\s\S]*this\.rolling = true/u);
+  assert.match(source, /this\.onConfirm\(context, \{ sourceRevision,/u);
+});

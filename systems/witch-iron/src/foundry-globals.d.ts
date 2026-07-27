@@ -19,7 +19,10 @@ declare const game: {
   items?: Iterable<FoundryItemDocument>;
   journal?: Iterable<FoundryJournalEntryDocument>;
   scenes?: Iterable<{ tokens: Iterable<{ actor?: FoundryActorDocument | null }> }>;
-  socket: { on(channel: string, callback: (payload: any) => void): void; emit(channel: string, payload: any): void };
+  socket: {
+    on(channel: string, callback: (payload: any) => void): void;
+    emit(channel: string, payload: any, options?: { recipients?: string[] }): void;
+  };
 };
 
 interface FoundryUser {

@@ -18,6 +18,7 @@ import { CAMPAIGN_SETTING, emptyCampaignState } from "./campaign-state.ts";
 import { ensureGmHubStore, foundryGmHubStoreEnvironment } from "./gm-hub-store.ts";
 import { defaultInventoryState, normalizeInventoryState } from "./inventory-state.ts";
 import { COMMERCE_SETTING, defaultCommerceState, normalizeCommerceState } from "./commerce-state.ts";
+import { MEDICAL_SETTING, defaultDiseaseData, defaultMedicalState, normalizeDiseaseData, normalizeMedicalState } from "./medical-state.ts";
 
 const SETTING = "worldSchemaVersion";
 
@@ -28,14 +29,30 @@ export function registerMigrations(): void {
 }
 
 export async function runWorldMigrations(): Promise<void> {
-  if (Number(game.settings.get("witch-iron", SETTING) ?? 0) >= WORLD_SCHEMA_VERSION) return;
   if (!game.user.isGM || deterministicActiveGm()?.id !== game.user.id) return;
+  if (Number(game.settings.get("witch-iron", SETTING) ?? 0) >= WORLD_SCHEMA_VERSION) {
+    await migrateMedicalFoundation();
+    return;
+  }
   for (const actor of collectMigratableActors(game.actors ?? [], game.scenes ?? [])) await migrateActorFrom060(actor);
   await migrateCampaignFoundation();
   await migrateCommerceFoundation();
+  await migrateMedicalFoundation();
   await ensureGmHubStore(foundryGmHubStoreEnvironment());
   await game.settings.set("witch-iron", SETTING, WORLD_SCHEMA_VERSION);
   Hooks.callAll("witchIron.migrated", { worldSchemaVersion: WORLD_SCHEMA_VERSION });
+}
+
+export async function migrateMedicalFoundation(): Promise<void> {
+  const raw = game.settings.get("witch-iron", MEDICAL_SETTING);
+  const normalized = raw && typeof raw === "object" ? normalizeMedicalState(raw) : defaultMedicalState();
+  if (JSON.stringify(raw ?? null) !== JSON.stringify(normalized)) {
+    await game.settings.set("witch-iron", MEDICAL_SETTING, normalized);
+  }
+  for (const item of game.items ?? []) await migrateDiseaseItem(item);
+  for (const actor of collectMigratableActors(game.actors ?? [], game.scenes ?? [])) {
+    for (const item of actor.items) await migrateDiseaseItem(item);
+  }
 }
 
 export async function migrateCommerceFoundation(): Promise<void> {
@@ -116,6 +133,7 @@ export async function migrateActorFrom060(actor: FoundryActorDocument): Promise<
       item.system.commandReceipts = commandReceipts;
     }
   }
+  for (const item of actor.items) await migrateDiseaseItem(item);
   await migrateInventoryFoundation(actor);
   const existing = actor.system.effects;
   const priorEffectSchema = Number((existing as { schemaVersion?: number } | undefined)?.schemaVersion ?? 0);
@@ -162,6 +180,30 @@ export async function migrateActorFrom060(actor: FoundryActorDocument): Promise<
   if (!effectMigrationRequired && hasMigratableState && state.revision > 0) return;
   const reconciled = reconcileActorEffectState(actor, state, true);
   await persistReconciledEffectState(actor, reconciled);
+}
+
+export async function migrateDiseaseItem(item: FoundryItemDocument): Promise<void> {
+  if (item.type !== "disease") return;
+  if (item.system.state === "needsGmRuling" && item.system.legacy?.unmapped === true) return;
+  const normalized = normalizeDiseaseData(item.system);
+  if (normalized) {
+    if (JSON.stringify(item.system) !== JSON.stringify(normalized)) {
+      await item.update(systemUpdate(normalized)); Object.assign(item.system, structuredClone(normalized));
+    }
+    return;
+  }
+  const aliases: Record<string, import("@witch-iron/contracts").DiseaseId> = {
+    trenchBite: "trench-bite", trenchbite: "trench-bite", corpseblight: "corpseblight",
+    consumption: "consumption", gravelhack: "gravelhack", dysentery: "dysentery", rotfever: "rotfever",
+  };
+  const rawId = String(item.system.diseaseId ?? "");
+  const id = aliases[rawId];
+  if (!id) {
+    await item.update({ "system.legacy": { unmapped: true, original: structuredClone(item.system) }, "system.state": "needsGmRuling" });
+    return;
+  }
+  const migrated = { ...defaultDiseaseData(id, { type: "migration", sourceItemUuid: item.uuid }), legacy: { originalDiseaseId: rawId } };
+  await item.update(systemUpdate(migrated)); Object.assign(item.system, structuredClone(migrated));
 }
 
 export async function migrateInventoryFoundation(actor: FoundryActorDocument): Promise<void> {
@@ -305,6 +347,8 @@ export function migrateLegacyInjuryData(source: Partial<InjuryData> & Record<str
       ...effect,
       targetInstanceIds: effect.targetInstanceIds.map(migrateBodyPartInstanceId),
     }));
+    migrated.active = source.active !== false && source.treated !== true;
+    migrated.revision = nonNegativeInteger(source.revision, 0);
     return migrated;
   }
   const generalLocation = source.generalLocation ?? "torso";
@@ -332,6 +376,8 @@ export function migrateLegacyInjuryData(source: Partial<InjuryData> & Record<str
     failedAfterCare: String(source.failedAfterCare ?? ""),
     stabilized: source.stabilized === true,
     treated: source.treated === true,
+    active: source.active !== false && source.treated !== true,
+    revision: nonNegativeInteger(source.revision, 0),
     resolvedEffects: [],
     treatment: { requirement: "none" },
     legacy: { unmapped: true, ...(legacyId ? { originalSpecificLocationId: legacyId } : {}) },
@@ -365,6 +411,8 @@ export function migrateLegacyInjuryData(source: Partial<InjuryData> & Record<str
     failedAfterCare: source.failedAfterCare ? String(source.failedAfterCare) : "",
     stabilized: source.stabilized === true,
     treated: source.treated === true,
+    active: source.active !== false && source.treated !== true,
+    revision: nonNegativeInteger(source.revision, 0),
     resolvedEffects,
     treatment: structuredClone(entry.treatment),
   };

@@ -54,6 +54,9 @@ import { deterministicActiveGm } from "./socket.ts";
 import { executeInventoryCommand } from "./inventory-commands.ts";
 import { executeCommerceCommand } from "./commerce-commands.ts";
 import { COMMERCE_SETTING } from "./commerce-state.ts";
+import { executeMedicalCommand } from "./medical-commands.ts";
+import { MEDICAL_SETTING } from "./medical-state.ts";
+import { readWitchIronMessageFlags } from "./message-flags.ts";
 
 export interface CommandEnvironment {
   resolveActor(uuid: string): Promise<FoundryActorDocument | null>;
@@ -72,6 +75,8 @@ export interface CommandEnvironment {
   writeCampaign?(state: import("@witch-iron/contracts").CampaignStateV1): Promise<void>;
   readCommerce?(): unknown;
   writeCommerce?(state: import("@witch-iron/contracts").CommerceWorldStateV1): Promise<void>;
+  readMedical?(): unknown;
+  writeMedical?(state: import("@witch-iron/contracts").MedicalWorldStateV1): Promise<void>;
   activeGmId?(): string | undefined;
 }
 
@@ -101,6 +106,8 @@ export function createCommandExecutor(
     writeCampaign: async (state) => { await game.settings.set("witch-iron", CAMPAIGN_SETTING, structuredClone(state)); },
     readCommerce: () => game.settings.get("witch-iron", COMMERCE_SETTING),
     writeCommerce: async (state) => { await game.settings.set("witch-iron", COMMERCE_SETTING, structuredClone(state)); },
+    readMedical: () => game.settings.get("witch-iron", MEDICAL_SETTING),
+    writeMedical: async (state) => { await game.settings.set("witch-iron", MEDICAL_SETTING, structuredClone(state)); },
     activeGmId: () => deterministicActiveGm()?.id,
     ...overrides,
   };
@@ -160,7 +167,7 @@ export function createCommandExecutor(
           resolveActor: environment.resolveActor,
           resolveCheckReceipt: async (uuid: string) => {
             const document = await fromUuid(uuid);
-            const check = document?.documentName === "ChatMessage" ? (document.flags as any)?.witchIron : undefined;
+            const check = readWitchIronMessageFlags(document as any);
             if (!check || check.type !== "check") return null;
             const result = structuredClone(check.result ?? {}) as Record<string, unknown>;
             const hits = Number(result.hits);
@@ -173,6 +180,46 @@ export function createCommandExecutor(
           worldTime: () => Number((game as any).time?.worldTime ?? 0),
           campaignRevision: () => normalizeCampaignState(environment.readCampaign!()).revision,
           emit: environment.emit,
+        });
+      }
+      if (command.type.startsWith("medical.")) {
+        return await executeMedicalCommand(command as import("@witch-iron/contracts").MedicalCommand, {
+          user: environment.user!, activeGmId: environment.activeGmId!,
+          resolveActor: environment.resolveActor,
+          resolveCheckReceipt: async (uuid: string) => {
+            const document = await fromUuid(uuid);
+            const flags = readWitchIronMessageFlags(document as any);
+            if (!flags) return null;
+            const result = structuredClone(flags.result ?? flags.quarrel ?? {}) as Record<string, unknown>;
+            const hits = Number(result.hits ?? result.netHits);
+            if (!Number.isFinite(hits)) return null;
+            return { hits, outcome: String(result.outcome ?? ""), netHits: Number(result.netHits ?? hits), snapshot: result };
+          },
+          resolveMortalityRollReceipt: async (uuid: string) => {
+            const document = await fromUuid(uuid);
+            const receipt = readWitchIronMessageFlags(document as any)?.medicalMortality as
+              | Record<string, unknown>
+              | undefined;
+            if (!receipt) return null;
+            const mortalityRoll = Number(receipt.mortalityRoll);
+            const mortalityTotal = Number(receipt.mortalityTotal);
+            if (typeof receipt.actorUuid !== "string" || typeof receipt.actorTurnId !== "string"
+              || !Number.isInteger(mortalityRoll) || !Number.isInteger(mortalityTotal)) return null;
+            return {
+              actorUuid: receipt.actorUuid, actorTurnId: receipt.actorTurnId,
+              mortalityRoll, mortalityTotal,
+            };
+          },
+          read: environment.readMedical!, write: environment.writeMedical!,
+          createId: environment.createId, now: environment.now, emit: environment.emit,
+          postCard: async (html, actorUuids) => {
+            const actors = await Promise.all(actorUuids.map((uuid) => environment.resolveActor(uuid)));
+            await ChatMessage.create({
+              speaker: ChatMessage.getSpeaker(actors[0] ? { actor: actors[0] } : {}),
+              content: html,
+              flags: { "witch-iron": { type: "medical", actorUuids: [...actorUuids] } },
+            });
+          },
         });
       }
       switch (command.type) {

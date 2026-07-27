@@ -1,0 +1,49 @@
+<section class="wi-item-book wi-medical-sheet">
+  <header class="wi-item-book__header">
+    <img src="{{item.img}}" alt="" />
+    <div><p class="wi-kicker">Canonical Disease</p><h1>{{item.name}}</h1></div>
+    <strong class="wi-medical-hits">{{system.currentHits}} Hits</strong>
+  </header>
+  <dl class="wi-medical-summary">
+    <div><dt>State</dt><dd>{{system.state}}</dd></div>
+    <div><dt>Baseline</dt><dd>{{system.baselineHits}} Hits</dd></div>
+    <div><dt>Last Night</dt><dd>{{system.lastNightId}}</dd></div>
+    <div><dt>Next Night</dt><dd>{{system.nextNightId}}</dd></div>
+    <div><dt>Revision</dt><dd>{{system.revision}}</dd></div>
+  </dl>
+  {{#if definition}}
+    <section><h2>Cause</h2><p>{{definition.cause}}</p></section>
+    <section><h2>Treatment</h2><p>{{definition.treatment}}</p></section>
+    <section><h2>Ordered Symptoms</h2>
+      <ol>{{#each definition.symptoms}}<li><strong>Per −{{everyNegativeHits}} Hits:</strong> {{id}}</li>{{/each}}</ol>
+    </section>
+  {{/if}}
+  <section><h2>Source &amp; Evidence</h2>
+    <pre class="wi-structured-data">{{sourceJson}}</pre>
+    {{#if system.sourceLinks.length}}<details><summary>Additional source links ({{system.sourceLinks.length}})</summary><pre class="wi-structured-data">{{sourceLinksJson}}</pre></details>{{/if}}
+    {{#if system.treatment}}<p><strong>Prepared:</strong> {{system.treatment.appliesToNightId}}</p>
+      <pre class="wi-structured-data">{{treatmentJson}}</pre>{{else}}<p>No treatment is prepared.</p>{{/if}}
+  </section>
+  <section><h2>Nightly History</h2>
+    {{#if system.nightlyHistory.length}}
+      <ol>{{#each system.nightlyHistory}}<li>{{nightId}} — {{outcome}}, {{hitsBefore}} → {{hitsAfter}} Hits</li>{{/each}}</ol>
+    {{else}}<p>No nightly resolution has been recorded.</p>{{/if}}
+  </section>
+  <section><h2>Exposure History</h2>
+    {{#if system.exposureReceipts.length}}<ol>{{#each system.exposureReceipts}}<li>{{this}}</li>{{/each}}</ol>
+    {{else}}<p>No recorded exposure resolutions.</p>{{/if}}
+  </section>
+  <section><h2>Disease-linked Effects</h2>
+    <p>Condition contributions: {{system.symptomContributionIds.length}}</p>
+    {{#if system.temporaryDeprivations.length}}<ol>{{#each system.temporaryDeprivations}}
+      <li>{{type}} deprivation · {{durationDays}} day · {{status}} · night {{sourceNightId}}
+        {{#if (eq status "needsClockResolution")}}{{#if @root.gm}}
+          <button type="button" data-action="resolveDeprivationDay" data-effect-id="{{effectId}}">Resolve one day</button>
+        {{/if}}{{/if}}
+      </li>
+    {{/each}}</ol>{{else}}<p>No temporary deprivation effects.</p>{{/if}}
+  </section>
+  {{#if owner}}<footer class="wi-medical-actions">
+    <button type="button" data-action="openParentMedicine"><i class="fa-solid fa-kit-medical"></i> Treatment &amp; Night Actions</button>
+  </footer>{{/if}}
+</section>

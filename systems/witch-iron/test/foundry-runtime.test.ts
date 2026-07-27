@@ -118,7 +118,7 @@ test("system initializes against the Foundry V14 surface and sheet actions use t
   await hooks.get("init")?.();
 
   assert.ok((globalThis as any).game.witchIron.api);
-  assert.equal((globalThis as any).game.witchIron.api.version, "1.3.0");
+  assert.equal((globalThis as any).game.witchIron.api.version, "1.4.0");
   assert.equal(settings.get("witch-iron.combatInstinctAutoCommit")?.default, false);
   assert.equal(typeof (globalThis as any).game.witchIron.api.combat.workflowForMessage, "function");
   assert.equal(typeof (globalThis as any).game.witchIron.api.combat.coverViewForWorkflow, "function");
@@ -143,9 +143,9 @@ test("system initializes against the Foundry V14 surface and sheet actions use t
   assert.equal(typeof (globalThis as any).game.witchIron.api.lines.getDashboard, "function");
   assert.equal((globalThis as any).game.witchIron.api.lineages.list().length, 29);
   assert.equal((globalThis as any).game.witchIron.api.projects.list().length, 29);
-  assert.deepEqual(Object.keys((globalThis as any).CONFIG.Item.dataModels), ["weapon", "ammunition", "armor", "concoction", "trapping", "service", "injury"]);
+  assert.deepEqual(Object.keys((globalThis as any).CONFIG.Item.dataModels), ["weapon", "ammunition", "armor", "concoction", "trapping", "service", "injury", "disease"]);
   assert.deepEqual(sheets.map((entry) => entry.options.types), [["descendant"], ["npc"], ["line"]]);
-  assert.deepEqual(itemSheets.map((entry) => entry.options.types), [["weapon"], ["armor"], ["injury"], ["ammunition", "concoction", "trapping", "service"]]);
+  assert.deepEqual(itemSheets.map((entry) => entry.options.types), [["weapon"], ["armor"], ["injury"], ["ammunition", "concoction", "trapping", "service"], ["disease"]]);
   const LineModel = (globalThis as any).CONFIG.Actor.dataModels.line;
   assert.deepEqual(Object.keys(LineModel.defineSchema()), ["state"]);
   assert.throws(() => LineModel.validateJoint({ state: { lineId: "line", schemaVersion: 1, revision: 0, heirs: 6, legacy: 0, members: [], projects: {} } }), /Heirs/);
@@ -160,11 +160,12 @@ test("system initializes against the Foundry V14 surface and sheet actions use t
   }), /uncovered/);
 
   const DescendantSheet = sheets[0]?.sheet;
-  assert.deepEqual(DescendantSheet.TABS.sheet.tabs.map((tab: any) => tab.id), ["overview", "equipment"]);
+  assert.deepEqual(DescendantSheet.TABS.sheet.tabs.map((tab: any) => tab.id), ["overview", "equipment", "medicine"]);
   assert.equal(DescendantSheet.TABS.sheet.initial, "overview");
   assert.equal(DescendantSheet.PARTS.tabs.template, "templates/generic/tab-navigation.hbs");
   assert.deepEqual(DescendantSheet.PARTS.overview.scrollable, [""]);
   assert.deepEqual(DescendantSheet.PARTS.equipment.scrollable, [""]);
+  assert.deepEqual(DescendantSheet.PARTS.medicine.scrollable, [""]);
   const sheet = new DescendantSheet({ actor });
   const action = DescendantSheet.DEFAULT_OPTIONS.actions.rollStat;
   await action.call(

@@ -18,17 +18,19 @@ import type {
   WitchIronInventoryApiV1,
 } from "./inventory.ts";
 import type { CommerceCommand, WitchIronCommerceApiV1 } from "./commerce.ts";
+import type { MedicalCommand, WitchIronMedicalApiV1 } from "./medical.ts";
 
 export * from "./gm-hub.ts";
 export * from "./inventory.ts";
 export * from "./commerce.ts";
+export * from "./medical.ts";
 
-export const WITCH_IRON_API_VERSION = "1.3.0" as const;
+export const WITCH_IRON_API_VERSION = "1.4.0" as const;
 export const EQUIPMENT_SCHEMA_VERSION = 5 as const;
 export const INJURY_SCHEMA_VERSION = 2 as const;
 export const ACTOR_EFFECT_SCHEMA_VERSION = 2 as const;
 export const ACTOR_ANATOMY_SCHEMA_VERSION = 1 as const;
-export const WORLD_SCHEMA_VERSION = 11 as const;
+export const WORLD_SCHEMA_VERSION = 13 as const;
 export const COMBAT_WORKFLOW_SCHEMA_VERSION = 2 as const;
 export const COMBAT_INSTINCT_SCHEMA_VERSION = 1 as const;
 export const CHECK_SETUP_SCHEMA_VERSION = 2 as const;
@@ -164,7 +166,7 @@ export const ABILITY_IDS = [
 export type AbilityId = (typeof ABILITY_IDS)[number];
 export type ActorCheckStatId = AbilityId | "score";
 export type CheckPurpose = "general" | "combat-initiation" | "combat-response" | "initiative" | "medical-aid" | "surgery" | "after-care" | "quarrel" | "mob-rout-steel" | "mob-rout-leadership";
-export type CheckTag = "physical" | "mental" | "visual" | "auditory" | "movement" | "melee" | "ranged" | "social" | "magick" | "treatment" | "combat-response";
+export type CheckTag = "physical" | "mental" | "visual" | "auditory" | "movement" | "melee" | "ranged" | "social" | "magick" | "treatment" | "advanced-surgery" | "combat-response";
 export type CheckModifierSourceType = "condition" | "equipment" | "maneuver" | "situational";
 export interface CheckSituationalModifier { id: string; label: string; targetDelta: number; hitsDelta: number; required?: boolean; }
 export interface CheckContext {
@@ -336,7 +338,8 @@ export type TreatmentProcedureId =
   | "handRebuilding" | "forearmBoneSetting" | "totalArmReconstruction"
   | "footRebuilding" | "shinBoneSetting" | "totalLegReconstruction";
 export type AfterCareProcedureId = "cleanUp" | "closeUp";
-export type DiseaseId = "trenchBite" | "corpseblight" | "consumption";
+export const DISEASE_IDS = ["trench-bite", "corpseblight", "consumption", "gravelhack", "dysentery", "rotfever"] as const;
+export type DiseaseId = (typeof DISEASE_IDS)[number];
 export type CanonicalInjuryId = string;
 export type InjuryLabelId = string;
 
@@ -355,6 +358,8 @@ export type TreatmentFailure =
   | { type: "condition"; conditionId: RatedConditionId; rating: number };
 export interface InjuryTreatmentDefinition {
   requirement: "none" | "medicalAid" | "surgery";
+  /** Some canonical outcomes permit Medical Aid as well as a mapped Surgery procedure. */
+  medicalAidEligible?: boolean;
   procedureId?: TreatmentProcedureId;
   difficulty?: number;
   failure?: TreatmentFailure;
@@ -541,6 +546,8 @@ export interface InjuryData {
   failedAfterCare?: string;
   stabilized: boolean;
   treated: boolean;
+  active?: boolean;
+  revision?: number;
   resolvedEffects: ResolvedInjuryEffect[];
   treatment: InjuryTreatmentDefinition;
   legacy?: { unmapped: boolean; originalSpecificLocationId?: string };
@@ -1525,6 +1532,7 @@ export type WitchIronCommand =
   | LineElderRecordAnnualUseCommand
   | InventoryCommand
   | CommerceCommand
+  | MedicalCommand
   | GmHubCommand;
 
 export interface WitchIronEvent {
@@ -1616,6 +1624,7 @@ export interface WitchIronSystemApi {
   projects: { list(): readonly ProjectDefinition[]; get(projectId: string): ProjectDefinition | undefined; getNextRatingCost(projectId: string, currentRating: number): number | null; };
   inventory: WitchIronInventoryApiV1;
   commerce: WitchIronCommerceApiV1;
+  medical: WitchIronMedicalApiV1;
   gmHub: WitchIronGmHubApiV1;
   commands: {
     execute(command: WitchIronCommand): Promise<CommandResult>;

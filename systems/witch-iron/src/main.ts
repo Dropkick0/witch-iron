@@ -14,10 +14,13 @@ import { registerGmHubStoreGuards } from "./gm-hub-store.ts";
 import { registerGmOperationsHub } from "./gm-hub-app.ts";
 import { registerCommerceState } from "./commerce-state.ts";
 import { registerCommerceUi } from "./commerce-app.ts";
+import { registerMedicalState } from "./medical-state.ts";
+import { registerMedicalAutomation } from "./medical-automation.ts";
 
 Hooks.once("init", () => {
   registerCampaignStateSetting();
   registerCommerceState();
+  registerMedicalState();
   game.settings.register("witch-iron", "combatHudVisible", {
     name: "Show Combat Readiness HUD",
     hint: "Show the Witch Iron combat summary in the lower-left canvas area.",
@@ -47,7 +50,6 @@ Hooks.once("init", () => {
   registerDataModels();
   registerActorSheets();
   registerItemSheets();
-  registerSystemSocket();
   registerCombatCardActions();
   registerCombatHud();
   registerMigrations();
@@ -57,10 +59,15 @@ Hooks.once("init", () => {
   registerGmHubStoreGuards();
   registerGmOperationsHub();
   registerCommerceUi();
+  registerMedicalAutomation();
   const api = createSystemApi();
 
   game.witchIron = Object.freeze({ api });
   Hooks.callAll("witchIron.apiReady", api);
+});
+
+Hooks.once("ready", () => {
+  registerSystemSocket();
 });
 
 Hooks.on("preUpdateActor", (_actor: FoundryActorDocument, changes: Record<string, unknown>) => {
