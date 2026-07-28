@@ -676,6 +676,32 @@
 .wi-warning { padding: 0.35rem; border-left: 4px solid var(--wi-blood); }
 
 /* Check editing stays out of the combat card until explicitly opened by right-click. */
+.witch-iron .wi-rule-traces {
+  margin-block: 0.3rem;
+  border-block: 1px solid color-mix(in srgb, var(--wi-ink, #2c2022) 35%, transparent);
+  padding-block: 0.25rem;
+}
+
+.witch-iron .wi-rule-traces summary {
+  cursor: pointer;
+  line-height: 1.2;
+}
+
+.witch-iron .wi-rule-traces ul {
+  margin: 0.25rem 0 0;
+  padding-inline-start: 1.2rem;
+}
+
+.witch-iron .wi-rule-traces li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.15rem 0.4rem;
+}
+
+.witch-iron .wi-rule-traces li small {
+  grid-column: 1 / -1;
+  opacity: 0.72;
+}
 .witch-iron-check-dialog .window-content { padding: 0; background: var(--wi-parchment); color: var(--wi-black); }
 .witch-iron-check-dialog .wi-check-dialog-content { display: grid; gap: 0.5rem; padding: 0.6rem; }
 .witch-iron-check-dialog .wi-check-dialog-content > h2 { margin: -0.6rem -0.6rem 0; padding: 0.5rem 0.65rem; }

@@ -8,6 +8,7 @@ import type {
   MortalConditionTest,
 } from "@witch-iron/contracts";
 import type { RandomSource } from "./checks.ts";
+import { evaluateDeclarativeRules, ruleContextDigest } from "./declarative-rules.ts";
 
 export type ConditionInterval = "round" | "hour";
 
@@ -76,8 +77,28 @@ export function conditionCheckPenalty(
   conditions: readonly RatedCondition[],
   context: ConditionCheckContext = {},
 ): number {
-  return normalizeConditions(conditions).reduce((penalty, condition) => {
-    if (condition.id === "pain") return penalty - condition.rating * 10;
+  const normalized = normalizeConditions(conditions);
+  const pain = normalized.filter((condition) => condition.id === "pain").reduce((sum, condition) => sum + condition.rating, 0);
+  const painContextBase = {
+    schemaVersion: 1 as const, contextId: "legacy-condition-penalty", builtAt: 0,
+    builtByUserId: "legacyCompatibility", actorUuid: "Actor.legacy",
+    actionId: "general.ability" as const, evaluationKind: "check" as const,
+    options: ["purpose.general" as const],
+    sources: pain > 0 ? [{
+      sourceInstanceId: "legacy:pain", kind: "legacyAdapter" as const,
+      role: "activeCondition" as const, ruleKey: "condition.pain.checkTarget" as const,
+      actorUuid: "Actor.legacy", stableSourceId: "condition.pain",
+      sourceRevision: `pain:${pain}`, rating: pain, label: `Pain ${pain}`,
+    }] : [],
+    sourceRevisions: [{
+      documentUuid: "Actor.legacy", revisionKind: "effect" as const, revision: `pain:${pain}`,
+    }], commitmentIds: [],
+  };
+  const painPenalty = evaluateDeclarativeRules({
+    ...painContextBase, contextDigest: ruleContextDigest(painContextBase),
+  }).targetDelta;
+  return painPenalty + normalized.reduce((penalty, condition) => {
+    if (condition.id === "pain") return penalty;
     if (condition.id === "blind" && context.visual) return penalty - condition.rating * 10;
     if (condition.id === "deaf" && context.auditory) return penalty - condition.rating * 10;
     if (condition.id !== "trauma") return penalty;

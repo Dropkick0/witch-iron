@@ -26,6 +26,7 @@ import {
   type HitLocation,
   type InjuryData,
   type RatedCondition,
+  type ResolutionRecordV1,
   type WeaponData,
   type WitchIronCommand,
   type WitchIronEvent,
@@ -44,6 +45,9 @@ import {
   resolveQuarrel,
   specificInjuryLocations,
   resolveWeaponQualities,
+  evaluateDeclarativeRules,
+  ruleContextDigest,
+  stableRuleDigest,
   unsupportedWeaponQualityIds,
   coverBlocksInjury,
   emptyCoverLocations,
@@ -53,12 +57,14 @@ import {
   type BattleWearDecisionOption,
   type LocationDecisionOption,
 } from "@witch-iron/rules";
+import { buildRuleEvaluationContext } from "./rules-context.ts";
 import { assertEffectRevision, contributionsFromInjury, manualConditionContribution, persistReconciledEffectState, readActorEffectState, reconcileActorEffectState } from "./effect-state.ts";
 import { buildActorCombatProfile } from "./combat-profile.ts";
 import { renderCombatWorkflowCard } from "./chat/combat-card.ts";
 import { attackManeuverDefinition, responseManeuverDefinition } from "./combat-maneuvers.ts";
-import { assembleCheck } from "./check-builder.ts";
+import { assembleCheck, legacySnapshotEvaluation } from "./check-builder.ts";
 import { normalizeCombatInstinctProfile } from "./combat-instincts.ts";
+import { validateResolutionRecord } from "./resolution-state.ts";
 import {
   assertMobDefenderProtection,
   commitMobDamage,
@@ -87,6 +93,7 @@ export interface CombatWorkflowEnvironment {
   createId(): string;
   now(): number;
   random(): number;
+  indexResolutions?(records: readonly ResolutionRecordV1[], documentUuid: string): Promise<void>;
 }
 
 type CombatCommand = Extract<WitchIronCommand, { type: `combat.${string}` }>;
@@ -252,6 +259,28 @@ export async function legalActionsForWorkflow(
   return Object.freeze(actions);
 }
 
+export async function legalResponseWeaponIdsForWorkflow(
+  env: Pick<CombatWorkflowEnvironment, "resolveActor" | "resolveMessage" | "createId">,
+  messageUuid: string,
+): Promise<readonly string[]> {
+  const message = await env.resolveMessage(messageUuid);
+  const stored = message?.flags.witchIron?.combatWorkflow;
+  const record = stored ? normalizePersistedRecord(stored) : undefined;
+  if (!record || record.status !== "awaitingResponse") return [];
+  const actor = await requiredActor(env, record.opposition.actorUuid);
+  const values: string[] = [];
+  for (const item of actor.items) {
+    if (item.type !== "weapon" || item.system.equipped !== true || item.system.configurationStatus !== "configured"
+      || item.system.attackMode !== "melee") continue;
+    if (record.attack?.mode === "ranged") {
+      const evaluation = shieldEvaluation(actor, item, record, "combatResponsePermission", env);
+      if (!evaluation.permissions.some((entry) => entry.permission === "meleeDefenseAgainstRanged" && entry.allowed)) continue;
+    }
+    values.push(item.id);
+  }
+  return Object.freeze(values.sort());
+}
+
 export async function coverViewForWorkflow(
   environment: Pick<CombatWorkflowEnvironment, "resolveMessage">,
   messageUuid: string,
@@ -395,6 +424,14 @@ async function start(command: Extract<CombatCommand, { type: "combat.start" }>, 
     flags: { witchIron: { combatWorkflow: structuredClone(record) } },
   });
   const createdEvent = workflowEvent(env, "combat.workflowStarted", record, message.uuid, { initiator, opposition, initiatorCheck });
+  const initiatorResolution = combatCheckResolution(
+    record, "initiator", command.commandId, command.type, message.uuid,
+    command.rollRequest?.roll !== undefined, env,
+  );
+  record.checkResolutionIds = { initiator: initiatorResolution.resolutionId };
+  record.resolutionRecords = [initiatorResolution];
+  await persistMessage(message, record);
+  await env.indexResolutions?.([initiatorResolution], message.uuid).catch(() => undefined);
   return success(command.type, { workflowMessageUuid: message.uuid, workflow: snapshot(record) }, createdEvent);
 }
 
@@ -437,9 +474,14 @@ async function transition(command: Exclude<CombatCommand, { type: "combat.start"
         if (command.oppositionWeaponItemId) {
           const weapon = embedded(actor, command.oppositionWeaponItemId, "weapon"); requireEquipped(weapon);
           requireConfiguredWeapon(weapon);
-          const qualities = resolveWeaponQualities(weapon.system.traitIds ?? []);
           if (weapon.system.attackMode !== "melee") throw new Error("Only a melee Weapon can make a Weapon Response.");
-          if (record.attack?.mode === "ranged" && qualities.shieldArmor < 1) throw new Error("Only a Shield Weapon can respond to a ranged attack.");
+          if (record.attack?.mode === "ranged") {
+            const permission = shieldEvaluation(actor, weapon, record, "combatResponsePermission", env);
+            if (!permission.permissions.some((entry) => entry.permission === "meleeDefenseAgainstRanged" && entry.allowed)) {
+              throw new Error("Only a Shield Weapon can respond to a ranged attack.");
+            }
+          }
+          const qualities = resolveWeaponQualities(weapon.system.traitIds ?? []);
           responseStatId = weapon.system.checkStatId as ActorCheckStatId;
           responseQualityHits = qualities.defenseHits;
           baseResponse = "melee";
@@ -752,9 +794,26 @@ async function transition(command: Exclude<CombatCommand, { type: "combat.start"
   }
 
   bump(record, env);
+  const addedResolutions: ResolutionRecordV1[] = [];
+  if (command.type === "combat.respond") {
+    const oppositionResolution = combatCheckResolution(
+      record, "opposition", command.commandId, command.type, message!.uuid,
+      command.rollRequest?.roll !== undefined, env,
+    );
+    record.checkResolutionIds = { ...(record.checkResolutionIds ?? {}), opposition: oppositionResolution.resolutionId };
+    record.resolutionRecords = [...(record.resolutionRecords ?? []), oppositionResolution];
+    addedResolutions.push(oppositionResolution);
+  }
+  if ((record.status === "resolved" || record.status === "blockedByCover")
+    && !(record.resolutionRecords ?? []).some((entry) => entry.domain === "combat")) {
+    const terminalResolution = terminalCombatResolution(record, command.commandId, command.type, message!.uuid, env);
+    record.resolutionRecords = [...(record.resolutionRecords ?? []), terminalResolution];
+    addedResolutions.push(terminalResolution);
+  }
   if (pendingLuck) await pendingLuck.actor.update({ "system.luck.value": pendingLuck.after });
   try {
     await persistMessage(message!, record);
+    await env.indexResolutions?.(addedResolutions, message!.uuid).catch(() => undefined);
   } catch (error) {
     if (pendingLuck) await pendingLuck.actor.update({ "system.luck.value": pendingLuck.before }).catch(() => undefined);
     throw error;
@@ -811,8 +870,10 @@ async function resolveWorkflow(
   const defenderParticipant = participantFor(record, defenderRole);
   const defendingWeapon = defenderRole === "opposition" && defenderParticipant.weaponItemId
     ? embedded(defender, defenderParticipant.weaponItemId, "weapon") : undefined;
-  const defenderQualities = defendingWeapon ? resolveWeaponQualities(defendingWeapon.system.traitIds ?? []) : resolveWeaponQualities([]);
-  const shieldArmor = defenderRole === "opposition" && record.response?.maneuvers?.includes("melee") ? defenderQualities.shieldArmor : 0;
+  const shieldEvaluationResult = defenderRole === "opposition" && record.response?.maneuvers?.includes("melee") && defendingWeapon
+    ? shieldEvaluation(defender, defendingWeapon, record, "combatProtection", env) : undefined;
+  const shieldArmor = shieldEvaluationResult?.protectionAv ?? 0;
+  if (shieldEvaluationResult) record.protectionEvaluationId = shieldEvaluationResult.evaluationId;
   const armorTraits = mobDefender ? { fluted: 0, scaled: 0 } : armorQualityProtection(defender, finalLocation!);
   const effectiveRend = Math.max(0, attackerQualities.rend - armorTraits.fluted);
   const scaledSoak = record.attack?.mode === "ranged" ? armorTraits.scaled : 0;
@@ -958,7 +1019,23 @@ async function resolveWorkflow(
       armorRemainingDurability,
     };
     record.resolution = resolution; record.status = "resolved"; delete record.error; bump(record, env);
+    const addedResolutions: ResolutionRecordV1[] = [];
+    for (const role of ["initiator", "opposition"] as const) {
+      if (role === "opposition" && !record.oppositionCheck) continue;
+      if (record.checkResolutionIds?.[role]) continue;
+      const checkResolution = combatCheckResolution(
+        record, role, `${command.commandId}:${role}:legacy-check`, command.type,
+        message.uuid, true, env,
+      );
+      record.checkResolutionIds = { ...(record.checkResolutionIds ?? {}), [role]: checkResolution.resolutionId };
+      record.resolutionRecords = [...(record.resolutionRecords ?? []), checkResolution];
+      addedResolutions.push(checkResolution);
+    }
+    const terminalResolution = terminalCombatResolution(record, command.commandId, command.type, message.uuid, env);
+    record.resolutionRecords = [...(record.resolutionRecords ?? []), terminalResolution];
+    addedResolutions.push(terminalResolution);
     await persistMessage(message, record);
+    await env.indexResolutions?.(addedResolutions, message.uuid).catch(() => undefined);
     const createdEvent = workflowEvent(env, "combat.resolved", record, message.uuid, { ...resolution, initiatorCheck: record.initiatorCheck, oppositionCheck: record.oppositionCheck, quarrel: record.quarrel });
     return success(command.type, snapshot(resolution), createdEvent);
   } catch (error) {
@@ -1189,8 +1266,8 @@ async function authoritativeDamagePreview(
   const attackQualities = weapon ? resolveWeaponQualities(weapon.system.traitIds ?? []) : resolveWeaponQualities([]);
   const defendingParticipant = participantFor(record, defenderRole);
   const defendingWeapon = defenderRole === "opposition" && defendingParticipant.weaponItemId ? embedded(defender, defendingParticipant.weaponItemId, "weapon") : undefined;
-  const defenseQualities = defendingWeapon ? resolveWeaponQualities(defendingWeapon.system.traitIds ?? []) : resolveWeaponQualities([]);
-  const shieldArmor = defenderRole === "opposition" && record.response?.maneuvers?.includes("melee") ? defenseQualities.shieldArmor : 0;
+  const shieldArmor = defenderRole === "opposition" && record.response?.maneuvers?.includes("melee") && defendingWeapon
+    ? shieldEvaluation(defender, defendingWeapon, record, "combatProtection", env).protectionAv : 0;
   const weaponEffectiveDamage = weapon ? attackerProfile.selectedWeapon?.effectiveDamage ?? 0 : attackerProfile.legacyWeaponDamageFallback;
   const actorBaseSoak = mobDefender ? generalMonsterSoak(defender) : defenderProfile.baseSoakByLocation[location];
   const armorTraits = mobDefender ? { fluted: 0, scaled: 0 } : armorQualityProtection(defender, location);
@@ -1462,6 +1539,35 @@ function weaponAttackConditions(qualities: ReturnType<typeof resolveWeaponQualit
   ];
 }
 
+function shieldEvaluation(
+  actor: FoundryActorDocument,
+  weapon: FoundryItemDocument,
+  record: CombatWorkflowRecord,
+  evaluationKind: "combatResponsePermission" | "combatProtection",
+  env: { createId(): string; now?(): number; user?(): CombatUser },
+) {
+  const base = buildRuleEvaluationContext(actor, {
+    schemaVersion: 1, actorUuid: actor.uuid, actionId: "combat.weaponResponse",
+    statId: weapon.system.checkStatId as ActorCheckStatId,
+    workflowMessageUuid: record.workflowId,
+    weaponItemId: weapon.id,
+    generalTagChoices: [record.attack?.mode === "ranged" ? "ranged" : "melee", "combat-response"],
+  }, evaluationKind, {
+    user: env.user?.() ?? { id: "authoritative-preview", isGM: true },
+    now: env.now ?? (() => 0), createId: env.createId, grantLedger: undefined,
+  });
+  const additionalOptions = [
+    ...(record.attack?.mode === "ranged" ? ["combat.attackMode.ranged" as const] : []),
+    ...(evaluationKind === "combatProtection" ? ["workflow.actingDefender" as const] : []),
+  ];
+  const value = {
+    ...structuredClone(base),
+    options: [...new Set([...base.options, ...additionalOptions])].sort(),
+  };
+  value.contextDigest = ruleContextDigest(value);
+  return evaluateDeclarativeRules(value);
+}
+
 function coverPhaseFor(record: CombatWorkflowRecord): "awaitingCoverAndInitialLocation" | "awaitingCoverReview" {
   return record.attack?.calledShot || record.attack?.area ? "awaitingCoverReview" : "awaitingCoverAndInitialLocation";
 }
@@ -1512,6 +1618,126 @@ function resetPostCheckState(record: CombatWorkflowRecord): void {
   delete record.avoidance; delete record.error; expireProposals(record);
 }
 
+function combatCheckResolution(
+  record: CombatWorkflowRecord,
+  role: CombatParticipantRole,
+  commandId: string,
+  commandType: Extract<WitchIronCommand["type"], `combat.${string}`>,
+  workflowMessageUuid: string,
+  manualRoll: boolean,
+  env: CombatWorkflowEnvironment,
+): ResolutionRecordV1 {
+  const participant = participantFor(record, role);
+  const result = role === "initiator" ? record.initiatorCheck : record.oppositionCheck;
+  if (!result) throw new Error(`The ${role} combat Check is missing.`);
+  const setup = record.checkSetups?.[role] ?? result.setup;
+  const evaluation = setup?.evaluation;
+  const contextDigest = evaluation?.contextDigest ?? setup?.contextDigest
+    ?? `combat-context-${stableRuleDigest([record.workflowId, record.revision, role, result])}`;
+  const evaluationId = evaluation?.evaluationId
+    ?? `evaluation:combat:${stableRuleDigest([contextDigest, result])}`;
+  const now = env.now();
+  const resolutionId = env.createId();
+  const selectedIds = [...new Set([
+    ...(setup?.selectedModifierIds ?? []),
+    ...(setup?.selectedManeuverIds ?? []).map((id) => `maneuver:${id}`),
+  ])];
+  return validateResolutionRecord({
+    schemaVersion: 1, resolutionId, revision: 0, domain: "check", status: "completed",
+    commandId: `${commandId}:${role}:check`, commandType,
+    actingUserId: env.user().id, createdAt: now, updatedAt: now,
+    actorUuids: [participant.actorUuid],
+    itemUuids: participant.weaponItemUuid ? [participant.weaponItemUuid] : [],
+    workflowId: record.workflowId, workflowMessageUuid,
+    sourceRevisions: [{
+      documentUuid: workflowMessageUuid, revisionKind: "workflow",
+      revision: `${record.workflowId}:${record.revision}:${setup?.sourceRevision ?? "inline"}`,
+    }],
+    contextDigest, ...(evaluation ? { evaluation } : {}),
+    inputSnapshot: {
+      kind: "check", actorUuid: participant.actorUuid,
+      actionId: setup?.context.combatActionId
+        ?? (role === "initiator" ? "weaponAttack"
+          : record.response?.maneuvers?.includes("melee") ? "weaponResponse" : "dodge"),
+      previewId: `combat-preview:${record.workflowId}:${role}:${record.revision}`,
+      contextDigest, selectedIds, originalRollIntent: manualRoll ? "manual" : "system",
+      reverse: result.reversed, luckModifier: record.checkEdits?.[role]?.luckModifier ?? 0,
+    },
+    outputSnapshot: {
+      kind: "check", target: result.target, modifiedTarget: result.modifiedTarget,
+      originalRoll: result.originalRoll, roll: result.roll, reversed: result.reversed,
+      naturalHits: result.naturalHits, hits: result.hits, outcome: result.outcome,
+      evaluationId,
+    },
+    declaredCosts: evaluation?.declaredCosts ?? [], committedCostReceiptIds: [],
+    declaredConsequences: evaluation?.declaredConsequences ?? [],
+    appliedConsequenceReceiptIds: [], eventIds: [],
+    receiptIds: [`combat-check-receipt:${stableRuleDigest([commandId, role, result])}`],
+    links: [],
+  });
+}
+
+function terminalCombatResolution(
+  record: CombatWorkflowRecord,
+  commandId: string,
+  commandType: Extract<WitchIronCommand["type"], `combat.${string}`>,
+  workflowMessageUuid: string,
+  env: CombatWorkflowEnvironment,
+): ResolutionRecordV1 {
+  const attackerRole = record.actingAttacker ?? "initiator";
+  const defenderRole = record.actingDefender ?? "opposition";
+  const attacker = participantFor(record, attackerRole);
+  const defender = participantFor(record, defenderRole);
+  const attackCheckResolutionId = record.checkResolutionIds?.[attackerRole]
+    ?? record.checkResolutionIds?.initiator;
+  if (!attackCheckResolutionId) throw new Error("The terminal combat record requires an attack Check resolution.");
+  const responseCheckResolutionId = record.checkResolutionIds?.[
+    attackerRole === "initiator" ? "opposition" : "initiator"
+  ];
+  const now = env.now();
+  const resolutionId = env.createId();
+  const domainResolution = record.resolution;
+  const finalLocation = record.location?.final ?? domainResolution?.finalLocation;
+  const blockedByCover = record.status === "blockedByCover" || Boolean(record.blockedByCover);
+  return validateResolutionRecord({
+    schemaVersion: 1, resolutionId, revision: 0, domain: "combat", status: "completed",
+    commandId, commandType, actingUserId: env.user().id, createdAt: now, updatedAt: now,
+    actorUuids: [attacker.actorUuid, defender.actorUuid],
+    itemUuids: domainResolution?.injuryItemUuid ? [domainResolution.injuryItemUuid] : [],
+    workflowId: record.workflowId, workflowMessageUuid,
+    sourceRevisions: [{
+      documentUuid: workflowMessageUuid, revisionKind: "workflow",
+      revision: `${record.workflowId}:${record.revision}`,
+    }],
+    inputSnapshot: {
+      kind: "combat", workflowId: record.workflowId, workflowRevision: record.revision,
+      actingAttackerActorUuid: attacker.actorUuid, actingDefenderActorUuid: defender.actorUuid,
+      attackCheckResolutionId,
+      ...(responseCheckResolutionId ? { responseCheckResolutionId } : {}),
+      ...(record.protectionEvaluationId ? { protectionEvaluationId: record.protectionEvaluationId } : {}),
+      ...(finalLocation ? { finalLocation } : {}),
+    },
+    outputSnapshot: {
+      kind: "combat", status: record.status, availableHits: record.availableHits ?? 0,
+      ...(finalLocation ? { finalLocation } : {}),
+      ...(domainResolution ? {
+        finalDamage: domainResolution.finalDamage, severity: domainResolution.severity,
+        ...(domainResolution.injuryItemUuid ? { injuryItemUuid: domainResolution.injuryItemUuid } : {}),
+      } : {}),
+      blockedByCover,
+    },
+    declaredCosts: [], committedCostReceiptIds: [], declaredConsequences: [],
+    appliedConsequenceReceiptIds: [], eventIds: [],
+    receiptIds: [`combat-resolution-receipt:${stableRuleDigest([commandId, record.workflowId, record.revision])}`],
+    links: [
+      { relation: "originated", resolutionId: attackCheckResolutionId },
+      ...(responseCheckResolutionId
+        ? [{ relation: "originated" as const, resolutionId: responseCheckResolutionId }]
+        : []),
+    ],
+  });
+}
+
 async function persistMessage(message: CombatMessageDocument, record: CombatWorkflowRecord): Promise<void> {
   const workflow = structuredClone(record);
   const replacement = foundry.data.operators?.ForcedReplacement?.create(workflow) ?? workflow;
@@ -1526,7 +1752,16 @@ function requireRecord(message: CombatMessageDocument | null): CombatWorkflowRec
 
 function normalizePersistedRecord(record: CombatWorkflowRecord): CombatWorkflowRecord {
   const version = Number((record as { schemaVersion: number }).schemaVersion);
-  if (version === 1) return { ...structuredClone(record), schemaVersion: COMBAT_WORKFLOW_SCHEMA_VERSION };
+  if (version === 1 || version === 2) {
+    const normalized = { ...structuredClone(record), schemaVersion: COMBAT_WORKFLOW_SCHEMA_VERSION };
+    if (normalized.checkSetups) {
+      for (const role of ["initiator", "opposition"] as const) {
+        const setup = normalized.checkSetups[role];
+        if (setup && !setup.evaluation) setup.evaluation = legacySnapshotEvaluation(setup);
+      }
+    }
+    return normalized;
+  }
   if (version !== COMBAT_WORKFLOW_SCHEMA_VERSION) throw new Error("Unsupported combat workflow schema version.");
   return record;
 }

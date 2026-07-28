@@ -1,6 +1,6 @@
 {
   "name": "@witch-iron/foundry-system",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -10,7 +10,7 @@
     "smoke": "node test/foundry-dist-smoke.mjs"
   },
   "dependencies": {
-    "@witch-iron/contracts": "1.4.0",
-    "@witch-iron/rules": "1.4.0"
+    "@witch-iron/contracts": "1.5.0",
+    "@witch-iron/rules": "1.5.0"
   }
 }

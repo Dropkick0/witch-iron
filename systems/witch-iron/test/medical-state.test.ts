@@ -59,6 +59,41 @@ function checkReceipt(actorUuid: string, purpose: string, hits: number, outcome?
   };
 }
 
+function provisionalToolCheckResolution(actorUuid: string, toolUuid: string, medicalCaseId = "break-case"): any {
+  const evaluation = {
+    schemaVersion: 1, evaluationId: "evaluation-tools", registryVersion: "1.5.0",
+    contextId: "context-tools", contextDigest: "rules-tools", evaluationKind: "check",
+    phasesEvaluated: ["contextValidation", "checkTarget", "checkSuccessHits", "finalize"],
+    valid: true, final: false, targetDelta: 0, successHitsDelta: 1, protectionAv: 0,
+    permissions: [{ permission: "meleeDefenseAgainstRanged", allowed: false, traceIds: [] }],
+    declaredCosts: [{
+      costId: "cost-tools", traceId: "trace-tools", state: "pending",
+      cost: { kind: "destroyInventoryItem", resource: "surgeryTools", quantity: 1, commitment: "deliberate", owningDomain: "medical" },
+      resourceItemUuid: toolUuid, resourceRevision: "0",
+    }],
+    declaredConsequences: [], traces: [],
+  };
+  return {
+    schemaVersion: 1, resolutionId: "check-resolution-tools", revision: 0,
+    domain: "check", status: "provisional", commandId: "check-roll-tools", commandType: "check.rollV2",
+    actingUserId: "gm", createdAt: 1, updatedAt: 1, actorUuids: [actorUuid],
+    medicalCaseId,
+    itemUuids: [toolUuid], sourceRevisions: [{ documentUuid: actorUuid, revisionKind: "actor", revision: "actor-1" }],
+    contextDigest: "rules-tools", evaluation,
+    inputSnapshot: {
+      kind: "check", actorUuid, actionId: "medical.surgery", previewId: "preview-tools",
+      contextDigest: "rules-tools", selectedIds: [toolUuid], originalRollIntent: "manual",
+      reverse: false, luckModifier: 0,
+    },
+    outputSnapshot: {
+      kind: "check", target: 50, modifiedTarget: 50, originalRoll: 41, roll: 41,
+      reversed: false, naturalHits: 4, hits: 7, outcome: "success", evaluationId: "evaluation-tools",
+    },
+    declaredCosts: evaluation.declaredCosts, committedCostReceiptIds: [],
+    declaredConsequences: [], appliedConsequenceReceiptIds: [], eventIds: [], receiptIds: [], links: [],
+  };
+}
+
 function applyPatch(target: any, patch: Record<string, any>): void {
   for (const [key, value] of Object.entries(patch)) {
     const parts = key.split("."); let cursor = target;
@@ -144,7 +179,7 @@ function environment(actors: any[], user = { id: "player", isGM: false }, checks
 
 test("medical world state initializes empty and normalizes without inventing history", () => {
   assert.deepEqual(defaultMedicalState(), {
-    schemaVersion: 1, revision: 0, treatmentCases: [], nightlyResolutions: [],
+    schemaVersion: 2, revision: 0, treatmentCases: [], nightlyResolutions: [],
     actorRoundResolutions: [], restResolutions: [], traumaRecoveryProposals: [],
     events: [], receipts: [], migrationWarnings: [],
   });
@@ -721,17 +756,26 @@ test("Surgery applies canonical targets, mandatory After Care, different provide
 
 test("Advanced Surgery modifiers are phase-scoped, mutually exclusive, and tool break commits once", async () => {
   const patient = actor("Actor.mod-patient"); const surgeon = actor("Actor.mod-surgeon");
-  const fixture = environment([patient, surgeon], { id: "gm", isGM: true }, {
-    check: {
+  const toolUuid = `${surgeon.uuid}.Item.tools`;
+  const checkResolution = provisionalToolCheckResolution(surgeon.uuid, toolUuid);
+  const check = {
       ...checkReceipt(surgeon.uuid, "surgery", 7),
+      resolutionId: checkResolution.resolutionId,
       snapshot: {
+        resolution: checkResolution,
+        evaluation: checkResolution.evaluation,
         setup: {
           context: { actorUuid: surgeon.uuid, purpose: "surgery" },
           selectedModifierIds: ["medical-tool-break:tools"],
+          evaluation: checkResolution.evaluation,
         },
       },
-    },
-  });
+    };
+  const fixture = environment([patient, surgeon], { id: "gm", isGM: true }, { check });
+  const indexed: any[] = [];
+  fixture.env.indexResolutions = async (records, caseId) => {
+    indexed.push({ records: structuredClone(records), caseId });
+  };
   const base = {
     type: "medical.treatment.propose" as const, expectedMedicalRevision: 0,
     ...currentRevisions([patient, surgeon], [`${patient.uuid}.Item.injury-1`, `${surgeon.uuid}.Item.tools`]),
@@ -754,11 +798,25 @@ test("Advanced Surgery modifiers are phase-scoped, mutually exclusive, and tool 
     caseId: "break-case", checkReceiptUuid: "check",
     ...currentRevisions([patient, surgeon], [`${patient.uuid}.Item.injury-1`, `${surgeon.uuid}.Item.tools`]),
   };
+  check.snapshot.resolution.medicalCaseId = "another-case";
+  await assert.rejects(() => executeMedicalCommand({
+    ...command, commandId: "break-cross-case",
+  }, fixture.env), /SURGERY_TOOL_CHECK_CASE_MISMATCH/);
+  assert.equal(surgeon.items.some((entry: any) => entry.id === "tools"), true);
+  assert.equal(fixture.state().revision, 1);
+  check.snapshot.resolution.medicalCaseId = "break-case";
   await executeMedicalCommand(command, fixture.env);
   assert.equal(surgeon.items.some((entry: any) => entry.id === "tools"), false);
   const retry = await executeMedicalCommand(command, fixture.env);
   assert.equal(retry.events.length, 0);
   assert.equal(fixture.state().treatmentCases[0].toolCommitments[0].committed, true);
+  assert.equal(fixture.state().treatmentCases[0].primary.resolutionId, "check-resolution-tools");
+  assert.equal(fixture.state().treatmentCases[0].resolutionRecords.length, 2);
+  assert.deepEqual(fixture.state().treatmentCases[0].resolutionRecords.map((entry: any) => entry.domain), ["medical", "inventory"]);
+  assert.equal(fixture.state().treatmentCases[0].resolutionRecords[0].links[0].resolutionId, "check-resolution-tools");
+  assert.equal(fixture.state().treatmentCases[0].resolutionRecords[1].outputSnapshot.itemDeleted, true);
+  assert.equal(indexed.length, 1);
+  assert.equal(indexed[0].caseId, "break-case");
 });
 
 test("Disease nights persist ordered symptoms, one-night treatment, deprivation, break cleanup, and idempotency", async () => {

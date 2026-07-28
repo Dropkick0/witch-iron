@@ -9,12 +9,45 @@ import {
   type HitLocation,
   type InjuryTargetId,
   type RatedCondition,
+  type RuleEvaluationResultV1,
 } from "@witch-iron/contracts";
 import { ATTACK_MANEUVERS, RESPONSE_MANEUVERS } from "./combat-maneuvers.ts";
-import { CANONICAL_INJURY_REGISTRY, conditionEncumbrance, inventoryCapacity, itemStackEncumbrance, injuryTargetLabel, resolveWeaponQualities, silverEncumbrance } from "@witch-iron/rules";
+import { CANONICAL_INJURY_REGISTRY, conditionEncumbrance, inventoryCapacity, itemStackEncumbrance, injuryTargetLabel, resolveWeaponQualities, silverEncumbrance, stableRuleDigest } from "@witch-iron/rules";
 import { normalizeInventoryItemData, normalizeInventoryState } from "./inventory-state.ts";
+import { buildRuleEvaluationContext, intentFromLegacyContext } from "./rules-context.ts";
+import { evaluateDeclarativeRules } from "@witch-iron/rules";
 
 export interface CheckAssemblyUser { isGM: boolean; disabledRequiredModifierIds?: readonly string[] }
+
+export function legacySnapshotEvaluation(setup: CheckSetupSnapshot): Readonly<RuleEvaluationResultV1> {
+  const digest = `rules-legacy-${stableRuleDigest({
+    schemaVersion: setup.schemaVersion, sourceRevision: setup.sourceRevision,
+    baseTarget: setup.baseTarget, finalTarget: setup.finalTarget, hitsDelta: setup.hitsDelta,
+    selectedModifierIds: setup.selectedModifierIds,
+  })}`;
+  const traceId = `trace:legacy:${stableRuleDigest(digest)}`;
+  return freeze({
+    schemaVersion: 1, evaluationId: `evaluation:legacy:${stableRuleDigest(digest)}`,
+    registryVersion: "1.5.0", contextId: `context:legacy:${stableRuleDigest(digest)}`,
+    contextDigest: digest, evaluationKind: "check",
+    phasesEvaluated: ["contextValidation", "checkTarget", "checkSuccessHits", "finalize"],
+    valid: true, final: true, targetDelta: 0, successHitsDelta: 0, protectionAv: 0,
+    permissions: [{ permission: "meleeDefenseAgainstRanged", allowed: false, traceIds: [] }],
+    declaredCosts: [], declaredConsequences: [],
+    traces: [{
+      schemaVersion: 1, traceId, ordinal: 0, ruleKey: "unknown", ruleKind: "unknown",
+      phase: "unknown", selector: { kind: "unknown" },
+      source: {
+        sourceInstanceId: `legacy:${setup.sourceRevision}`, kind: "legacyAdapter",
+        role: "legacyCompatibility", ruleKey: "condition.pain.checkTarget",
+        stableSourceId: "legacy-check-setup", sourceRevision: setup.sourceRevision,
+        rating: 0, label: "Stored legacy Check setup",
+      },
+      state: "inapplicable", priority: 0, stackingGroup: "condition.pain.checkTarget",
+      reasonCode: "LEGACY_SNAPSHOT_PRESERVED", relatedTraceIds: [],
+    }],
+  });
+}
 export interface CanonicalCalledShotOption {
   targetId: InjuryTargetId;
   generalLocation: HitLocation;
@@ -45,7 +78,13 @@ export function canonicalCalledShotOptions(): readonly CanonicalCalledShotOption
 export function previewCheck(actor: FoundryActorDocument, context: CheckContext): CheckPreview {
   validateContext(actor, context);
   const baseTarget = targetFor(actor, context.statId);
-  const options = discoverOptions(actor, context);
+  const evaluation = legacyEvaluation(actor, context);
+  const convertedOptions = evaluationOptions(evaluation);
+  const options = [
+    ...convertedOptions.filter((entry) => entry.id === "condition:pain:global"),
+    ...discoverOptions(actor, context),
+    ...convertedOptions.filter((entry) => entry.id !== "condition:pain:global"),
+  ];
   const defaultModifierIds = options.filter((option) => option.selection !== "optional").map((option) => option.id);
   const selected = resolveStacking(options.filter((option) => defaultModifierIds.includes(option.id)));
   const legalManeuvers = maneuverOptions(actor, context);
@@ -54,6 +93,7 @@ export function previewCheck(actor: FoundryActorDocument, context: CheckContext)
     options, defaultModifierIds, legalManeuvers,
     finalTarget: clampedTarget(baseTarget, selected),
     hitsDelta: selected.reduce((sum, option) => sum + option.hitsDelta, 0),
+    contextDigest: evaluation.contextDigest, evaluation,
   });
 }
 
@@ -81,15 +121,24 @@ export function assembleCheck(actor: FoundryActorDocument, context: CheckContext
   });
   const calledShotSelected = selectedManeuverIds.includes("calledShot");
   if (calledShotSelected !== Boolean(selection.calledShot)) throw new Error("Called Shot requires one exact location selection.");
+  const commitmentIds = selectedIds.filter((id) => id.startsWith("medical-tool-break:"))
+    .map((id) => `medical-tool:${id.slice("medical-tool-break:".length)}:break`);
+  const evaluation = legacyEvaluation(actor, context, selectedManeuverIds, commitmentIds);
+  const convertedHits = evaluation.traces.filter((trace) =>
+    (trace.ruleKey === "maneuver.charge.attackHits" || trace.ruleKey === "medical.surgeryTools.breakForHit")
+    && (trace.state === "applied" || trace.state === "cost-pending"))
+    .reduce((sum, trace) => sum + (trace.numericContribution ?? 0), 0);
   return freeze({
     schemaVersion: CHECK_SETUP_SCHEMA_VERSION,
     context: structuredClone(context), sourceRevision: preview.sourceRevision, baseTarget: preview.baseTarget,
     selectedModifierIds: stacked.map((option) => option.id), selectedModifiers: stacked.map((option) => ({ ...option })),
     finalTarget: clampedTarget(preview.baseTarget, stacked),
-    hitsDelta: stacked.reduce((sum, option) => sum + option.hitsDelta, 0) + maneuvers.reduce((sum, maneuver) => sum + maneuver.hitsDelta, 0),
+    hitsDelta: stacked.filter((option) => !option.id.startsWith("medical-tool-break:")).reduce((sum, option) => sum + option.hitsDelta, 0)
+      + maneuvers.filter((maneuver) => maneuver.id !== "charge").reduce((sum, maneuver) => sum + maneuver.hitsDelta, 0) + convertedHits,
     selectedManeuverIds,
     ...(selectedManeuverIds.length === 1 ? { selectedManeuverId: selectedManeuverIds[0] } : {}),
     ...(selection.calledShot ? { calledShot: structuredClone(selection.calledShot) } : {}), rulesVersion: WITCH_IRON_API_VERSION,
+    contextDigest: evaluation.contextDigest, evaluation,
   });
 }
 
@@ -148,8 +197,7 @@ function discoverOptions(actor: FoundryActorDocument, context: CheckContext): Ch
       description: "Equipped Weapon selected for this Check.", targetDelta: 0, hitsDelta: 0, selection: "required" });
     const effects = resolveWeaponQualities(item.system.traitIds ?? []);
     for (const quality of effects.qualities) {
-      const applies = context.combatActionId === "weaponAttack" ? quality.id === "accurate" || quality.id === "inaccurate"
-        : context.combatActionId === "weaponResponse" ? quality.id === "defend" : false;
+      const applies = context.combatActionId === "weaponResponse" ? quality.id === "defend" : false;
       if (!applies) continue;
       const hitsDelta = quality.id === "inaccurate" ? -quality.rating : quality.rating;
       options.push({ id: `quality:${item.id}:${quality.stableId}`, sourceType: "equipment", sourceUuid: item.uuid,
@@ -166,8 +214,8 @@ function discoverOptions(actor: FoundryActorDocument, context: CheckContext): Ch
 
 function conditionOption(condition: RatedCondition, context: CheckContext): CheckModifierOption | undefined {
   let targetDelta = 0;
-  if (condition.id === "pain") targetDelta = -condition.rating * 10;
-  else if (condition.id === "blind" && context.tags.includes("visual")) targetDelta = -condition.rating * 10;
+  if (condition.id === "pain") return undefined;
+  if (condition.id === "blind" && context.tags.includes("visual")) targetDelta = -condition.rating * 10;
   else if (condition.id === "deaf" && context.tags.includes("auditory")) targetDelta = -condition.rating * 10;
   else if (condition.id === "trauma") {
     const global = condition.location === "head" || condition.location === "torso";
@@ -248,5 +296,42 @@ function clampedTarget(baseTarget: number, options: readonly CheckModifierOption
 function label(value: string): string { return value.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/-/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase()); }
 function braceReady(actor: FoundryActorDocument): boolean {
   return (actor as unknown as { flags?: { witchIron?: { braceReady?: boolean } } }).flags?.witchIron?.braceReady === true;
+}
+
+function legacyEvaluation(
+  actor: FoundryActorDocument,
+  context: CheckContext,
+  maneuverIds: readonly string[] = [],
+  commitmentIds: readonly string[] = [],
+) {
+  const intent = intentFromLegacyContext(context, maneuverIds, commitmentIds);
+  const grantLedger = typeof game === "undefined" || !game.settings ? undefined : game.settings.get("witch-iron", "situationalGrantLedger");
+  const ruleContext = buildRuleEvaluationContext(actor, intent, "check", {
+    user: typeof game === "undefined" || !game.user ? { id: "legacy", isGM: true } : game.user,
+    now: () => 0,
+    createId: () => `legacy-${sourceRevision(actor, context)}`,
+    grantLedger,
+  });
+  return evaluateDeclarativeRules(ruleContext);
+}
+
+function evaluationOptions(evaluation: ReturnType<typeof legacyEvaluation>): CheckModifierOption[] {
+  return evaluation.traces.filter((trace) =>
+    ["condition.pain.checkTarget", "weapon.accurate.attackHits", "weapon.inaccurate.attackHits"].includes(trace.ruleKey)
+    && trace.state === "applied").map((trace) => ({
+      id: trace.ruleKey === "condition.pain.checkTarget" ? "condition:pain:global"
+        : "itemUuid" in trace.source && trace.source.itemUuid
+          ? `quality:${trace.source.itemUuid.split(".").at(-1)}:${trace.source.stableSourceId}`
+          : `rule:${trace.source.sourceInstanceId}`,
+      sourceType: trace.source.kind === "condition" ? "condition" as const : "equipment" as const,
+      ...("itemUuid" in trace.source && trace.source.itemUuid ? { sourceUuid: trace.source.itemUuid } : {}),
+      label: trace.source.label,
+      description: "Applied by the Witch Iron declarative rules evaluator.",
+      targetDelta: trace.selector.kind === "checkTarget" ? (trace.numericContribution ?? 0) : 0,
+      hitsDelta: trace.selector.kind === "checkSuccessHits" ? (trace.numericContribution ?? 0) : 0,
+      selection: "required" as const,
+      stackGroup: trace.stackingGroup,
+      stackRule: "stack" as const,
+    }));
 }
 function freeze<T>(value: T): T { if (value && typeof value === "object") { for (const nested of Object.values(value as Record<string, unknown>)) freeze(nested); Object.freeze(value); } return value; }

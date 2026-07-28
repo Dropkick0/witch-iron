@@ -1,4 +1,5 @@
 import type { CheckResult, CheckSetupSnapshot, QuarrelResult } from "@witch-iron/contracts";
+import { renderRuleTraces } from "./rule-traces.ts";
 
 export async function postCheckCard(
   label: string,
@@ -17,6 +18,7 @@ export async function postCheckCard(
         <dt>Outcome</dt><dd>${outcome}</dd>
       </dl>
       ${result.setup ? `<details class="wi-check-modifiers"><summary>Modifiers</summary><p>Base ${result.setup.baseTarget}% → Final ${result.setup.finalTarget}% · ${signed(result.setup.hitsDelta)} Hits</p><ul>${result.setup.selectedModifiers.map((option) => `<li>${foundry.utils.escapeHTML(option.label)}: ${signed(option.targetDelta)}% · ${signed(option.hitsDelta)} Hits</li>`).join("") || "<li>No numeric modifiers</li>"}${setupManeuvers(result.setup).length ? `<li>Maneuvers: ${setupManeuvers(result.setup).map((id) => foundry.utils.escapeHTML(id)).join(" + ")}</li>` : ""}</ul></details>` : ""}
+      ${renderRuleTraces(result.setup?.evaluation)}
     </article>`;
 
   await ChatMessage.create({

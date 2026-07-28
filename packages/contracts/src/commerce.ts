@@ -292,11 +292,11 @@ export type CommerceCommand =
 
 export interface WitchIronCommerceApiV1 {
   catalog(): readonly Readonly<CatalogEntryV1>[];
-  previewShop(cart: ShopCart, userId?: string): Promise<Readonly<ShopPreview>>;
-  getSellableInventory(actorUuid: string, userId?: string): Promise<Readonly<ActorSellableInventoryView>>;
-  getTransaction(transactionId: string, userId?: string): Promise<Readonly<CommerceTransaction> | undefined>;
-  listTransactions(actorUuid?: string, userId?: string): Promise<readonly Readonly<CommerceTransaction>[]>;
-  getHiredServices(actorUuid: string, userId?: string): Promise<readonly Readonly<HiredServiceRecord>[]>;
-  getLegalTradeActions(transactionId: string, userId?: string): Promise<readonly string[]>;
-  getActorInventory(actorUuid: string, userId?: string): Promise<Readonly<ActorInventoryProjection>>;
+  previewShop(cart: ShopCart): Promise<Readonly<ShopPreview>>;
+  getSellableInventory(actorUuid: string): Promise<Readonly<ActorSellableInventoryView>>;
+  getTransaction(transactionId: string): Promise<Readonly<CommerceTransaction> | undefined>;
+  listTransactions(actorUuid?: string): Promise<readonly Readonly<CommerceTransaction>[]>;
+  getHiredServices(actorUuid: string): Promise<readonly Readonly<HiredServiceRecord>[]>;
+  getLegalTradeActions(transactionId: string): Promise<readonly string[]>;
+  getActorInventory(actorUuid: string): Promise<Readonly<ActorInventoryProjection>>;
 }

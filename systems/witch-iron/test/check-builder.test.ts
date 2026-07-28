@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { CheckContext } from "@witch-iron/contracts";
-import { assembleCheck, canonicalCalledShotOptions, previewCheck } from "../src/check-builder.ts";
+import { assembleCheck, canonicalCalledShotOptions, legacySnapshotEvaluation, previewCheck } from "../src/check-builder.ts";
 
 function actor() {
   const item: any = { id: "blade", uuid: "Actor.test.Item.blade", name: "Iron Blade", type: "weapon", system: { equipped: true, wear: 0, baseDamage: 5, attackMode: "melee", checkStatId: "muscle", configurationStatus: "configured", mechanicsSource: "explicit", traitIds: [] } };
@@ -22,6 +22,23 @@ test("Called Shot selection exposes exactly 27 unique canonical Injury targets",
   assert.deepEqual(options.find((option) => option.targetId === "arm.forearm.right"), {
     targetId: "arm.forearm.right", generalLocation: "rightArm", specificLocationRoll: 4, value: "rightArm:4", label: "Right Arm · Right Forearm",
   });
+});
+
+test("stored pre-1.5 Check setups render from immutable values with one explicit legacy trace", () => {
+  const setup: any = {
+    schemaVersion: 2, setupId: "legacy", sourceRevision: "legacy-source",
+    context: context(), baseTarget: 60, finalTarget: 20, hitsDelta: 7,
+    selectedModifierIds: ["legacy-modifier"], selectedModifiers: [],
+  };
+  const evaluation = legacySnapshotEvaluation(setup);
+  assert.equal(evaluation.targetDelta, 0);
+  assert.equal(evaluation.successHitsDelta, 0);
+  assert.equal(evaluation.traces.length, 1);
+  assert.equal(evaluation.traces[0]?.source.kind, "legacyAdapter");
+  assert.equal(evaluation.traces[0]?.reasonCode, "LEGACY_SNAPSHOT_PRESERVED");
+  assert.equal(Object.isFrozen(evaluation), true);
+  assert.equal(setup.finalTarget, 20);
+  assert.equal(setup.hitsDelta, 7);
 });
 
 test("preview discovers only applicable required Conditions, equipped Items, and legal typed Maneuvers", () => {

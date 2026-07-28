@@ -79,8 +79,8 @@ function connect(api: WitchIronSystemApi): void {
         const proposal = await api.combatInstincts.proposalForWorkflow(messageUuid, proposalId);
         return proposal ? readOnlyCopy(proposal) : undefined;
       },
-      async mobProfile(actorUuid: string, userId?: string) {
-        return readOnlyCopy(await api.mobs.getProfile(actorUuid, userId));
+      async mobProfile(actorUuid: string, _userId?: string) {
+        return readOnlyCopy(await api.mobs.getProfile(actorUuid));
       },
       async mobAttackSequence(workflowMessageUuid: string) {
         const sequence = await api.mobs.getAttackSequence(workflowMessageUuid);
@@ -96,38 +96,38 @@ function connect(api: WitchIronSystemApi): void {
       async campaign() {
         return readOnlyCopy(api.campaign.getState());
       },
-      async visibleLines(userId?: string) {
-        return readOnlyCopy(await api.lines.listVisible(userId));
+      async visibleLines(_userId?: string) {
+        return readOnlyCopy(await api.lines.listVisible());
       },
-      async line(lineUuid: string, userId?: string) {
-        return readOnlyCopy(await api.lines.getDashboard(lineUuid, userId));
+      async line(lineUuid: string, _userId?: string) {
+        return readOnlyCopy(await api.lines.getDashboard(lineUuid));
       },
-      async replacementPreview(lineUuid: string, userId?: string) {
-        return readOnlyCopy(await api.lines.previewReplacement(lineUuid, userId));
+      async replacementPreview(lineUuid: string, _userId?: string) {
+        return readOnlyCopy(await api.lines.previewReplacement(lineUuid));
       },
-      async elderEntitlement(lineUuid: string, userId?: string) {
-        return readOnlyCopy(await api.lines.getElderEntitlement(lineUuid, userId));
+      async elderEntitlement(lineUuid: string, _userId?: string) {
+        return readOnlyCopy(await api.lines.getElderEntitlement(lineUuid));
       },
-      async inventory(actorUuid: string, userId?: string) {
-        return readOnlyCopy(await api.inventory.get(actorUuid, userId));
+      async inventory(actorUuid: string, _userId?: string) {
+        return readOnlyCopy(await api.inventory.get(actorUuid));
       },
-      async shopPreview(cart: import("@witch-iron/contracts").ShopCart, userId?: string) {
-        return readOnlyCopy(await api.commerce.previewShop(cart, userId));
+      async shopPreview(cart: import("@witch-iron/contracts").ShopCart, _userId?: string) {
+        return readOnlyCopy(await api.commerce.previewShop(cart));
       },
-      async sellableInventory(actorUuid: string, userId?: string) {
-        return readOnlyCopy(await api.commerce.getSellableInventory(actorUuid, userId));
+      async sellableInventory(actorUuid: string, _userId?: string) {
+        return readOnlyCopy(await api.commerce.getSellableInventory(actorUuid));
       },
-      async commerceTransactions(actorUuid?: string, userId?: string) {
-        return readOnlyCopy(await api.commerce.listTransactions(actorUuid, userId));
+      async commerceTransactions(actorUuid?: string, _userId?: string) {
+        return readOnlyCopy(await api.commerce.listTransactions(actorUuid));
       },
-      async hiredServices(actorUuid: string, userId?: string) {
-        return readOnlyCopy(await api.commerce.getHiredServices(actorUuid, userId));
+      async hiredServices(actorUuid: string, _userId?: string) {
+        return readOnlyCopy(await api.commerce.getHiredServices(actorUuid));
       },
-      async medicalProfile(actorUuid: string, userId?: string) {
-        return readOnlyCopy(await api.medical.getActorProfile(actorUuid, userId));
+      async medicalProfile(actorUuid: string, _userId?: string) {
+        return readOnlyCopy(await api.medical.getActorProfile(actorUuid));
       },
-      async medicalCases(actorUuid?: string, userId?: string) {
-        return readOnlyCopy(await api.medical.listCases(actorUuid, userId));
+      async medicalCases(actorUuid?: string, _userId?: string) {
+        return readOnlyCopy(await api.medical.listCases(actorUuid));
       },
       async medicalTreatmentPreview(command: import("@witch-iron/contracts").MedicalTreatmentProposeCommand) {
         return readOnlyCopy(await api.medical.previewTreatment(command));
@@ -140,6 +140,23 @@ function connect(api: WitchIronSystemApi): void {
       },
       async gmHubTargets(query: import("@witch-iron/contracts").GmHubTargetQueryV1) {
         return readOnlyCopy(await api.gmHub.resolveTargets(query));
+      },
+      async ruleRegistry() {
+        return readOnlyCopy(api.rules.registry().map((rule) => ({
+          key: rule.key, kind: rule.kind, phase: rule.phase,
+          evaluationKind: rule.evaluationKind, selector: rule.selector,
+          stacking: rule.stacking,
+        })));
+      },
+      async rulesPreview(intent: import("@witch-iron/contracts").CheckIntentV1) {
+        return readOnlyCopy(await api.rules.preview(intent));
+      },
+      async resolution(resolutionId: string) {
+        const record = await api.resolutions.get(resolutionId);
+        return record ? readOnlyCopy(record) : undefined;
+      },
+      async resolutionsForActor(actorUuid: string) {
+        return readOnlyCopy(await api.resolutions.listForActor(actorUuid));
       },
     }),
     system: readableSystem,

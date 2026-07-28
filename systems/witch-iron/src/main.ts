@@ -16,11 +16,15 @@ import { registerCommerceState } from "./commerce-state.ts";
 import { registerCommerceUi } from "./commerce-app.ts";
 import { registerMedicalState } from "./medical-state.ts";
 import { registerMedicalAutomation } from "./medical-automation.ts";
+import { registerRulesState } from "./rules-state.ts";
+import { registerResolutionState } from "./resolution-state.ts";
 
 Hooks.once("init", () => {
   registerCampaignStateSetting();
   registerCommerceState();
   registerMedicalState();
+  registerRulesState();
+  registerResolutionState();
   game.settings.register("witch-iron", "combatHudVisible", {
     name: "Show Combat Readiness HUD",
     hint: "Show the Witch Iron combat summary in the lower-left canvas area.",

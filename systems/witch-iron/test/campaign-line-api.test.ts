@@ -24,6 +24,9 @@ test("Campaign and Line APIs return copied frozen permission-filtered views", as
   assert.equal((dashboard.state.unlockedLineages[0] as any).gmAuditNote, undefined);
   assert.equal(Object.isFrozen(dashboard), true); assert.equal(Object.isFrozen(dashboard.state), true);
   assert.notEqual(dashboard.state, state);
+  const injectedViewer = await (api.lines.getDashboard as any)(actor.uuid, "gm");
+  assert.equal((injectedViewer.state.unlockedLineages[0] as any).gmAuditNote, undefined);
+  assert.equal((api.campaign.getLegalActions as any)("gm").every((entry: any) => entry.enabled === false), true);
   const clock = api.campaign.getClock(); assert.deepEqual(clock, { year: 12, season: "winter", phase: "betweenAdventures" }); assert.equal(Object.isFrozen(clock), true);
   const lineage = api.lineages.get("witch")!; assert.equal(Object.isFrozen(lineage), true); assert.equal(Object.isFrozen(lineage.abilityBonuses), true);
 });

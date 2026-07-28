@@ -10,6 +10,7 @@ import {
   type MedicalEventV1,
   type MedicalTreatmentCaseV1,
   type MedicalWorldStateV1,
+  type ResolutionRecordV1,
   type TemporaryDeprivationEffectV1,
   type WitchIronEvent,
 } from "@witch-iron/contracts";
@@ -41,6 +42,7 @@ import {
   normalizeMedicalState,
 } from "./medical-state.ts";
 import { renderMedicalCard } from "./chat/medical-card.ts";
+import { validateResolutionRecord } from "./resolution-state.ts";
 
 const GENERAL_CARE_CONDITIONS = new Set([
   "aflame", "bleed", "poison", "blind", "deaf", "pain",
@@ -51,7 +53,7 @@ export interface MedicalCommandEnvironment {
   user(): { id: string; isGM: boolean };
   activeGmId(): string | undefined;
   resolveActor(uuid: string): Promise<FoundryActorDocument | null>;
-  resolveCheckReceipt(uuid: string): Promise<{ hits: number; outcome?: string; netHits?: number; snapshot: Readonly<Record<string, unknown>> } | null>;
+  resolveCheckReceipt(uuid: string): Promise<{ hits: number; outcome?: string; netHits?: number; resolutionId?: string; snapshot: Readonly<Record<string, unknown>> } | null>;
   resolveMortalityRollReceipt?(uuid: string): Promise<{
     actorUuid: string; actorTurnId: string; mortalityRoll: number; mortalityTotal: number;
   } | null>;
@@ -61,6 +63,7 @@ export interface MedicalCommandEnvironment {
   now(): number;
   emit(event: WitchIronEvent): void;
   postCard?(html: string, actorUuids: readonly string[]): Promise<void>;
+  indexResolutions?(records: readonly ResolutionRecordV1[], caseId: string): Promise<void>;
 }
 
 export async function executeMedicalCommand(
@@ -79,6 +82,7 @@ export async function executeMedicalCommand(
   const replay = domainReplay(command, state);
   if (replay) return { ok: true, commandType: command.type, data: replay, events: [] };
   const mutationSnapshot = await validateSourceRevisions(command, state, environment);
+  await validateTreatmentCheckBinding(command, state, environment);
   const prepared: MedicalCommandReceiptV1 = prior ?? {
     receiptId: environment.createId(), commandId: command.commandId, commandHash: hash,
     status: "prepared", revisionBefore: state.revision, preparedAt: environment.now(), eventIds: [],
@@ -116,6 +120,18 @@ export async function executeMedicalCommand(
       ...preparedAudit, status: "completed", resultingRevision: revision, completedAt: environment.now(),
       eventIds: [event.eventId], result: freeze(structuredClone(applied.data)),
     };
+    const resolutionRecords = (applied.resolutionRecords ?? []).map((record) => ({
+      ...structuredClone(record),
+      eventIds: [event.eventId],
+      receiptIds: [prepared.receiptId],
+      committedCostReceiptIds: record.domain === "medical"
+        && record.links.some((link) => link.relation === "committedCost")
+        ? [prepared.receiptId] : record.committedCostReceiptIds,
+      links: record.links.map((link) => ({
+        ...link,
+        ...(link.relation === "committedCost" ? { receiptId: prepared.receiptId } : {}),
+      })),
+    })) as ResolutionRecordV1[];
     const cases = caseId
       ? applied.cases.map((entry) => entry.caseId === caseId
         ? {
@@ -124,6 +140,12 @@ export async function executeMedicalCommand(
           receiptIds: [...entry.receiptIds, prepared.receiptId],
           events: [...entry.events, freeze(structuredClone(event))],
           receipts: [...entry.receipts, freeze(structuredClone(completed))],
+          ...(resolutionRecords.length ? {
+            resolutionRecords: [
+              ...(entry.resolutionRecords ?? []),
+              ...resolutionRecords.map((record) => freeze(structuredClone(record))),
+            ],
+          } : {}),
         }
         : entry)
       : applied.cases;
@@ -137,6 +159,7 @@ export async function executeMedicalCommand(
     };
     const renderedCase = caseId ? next.treatmentCases.find((value) => value.caseId === caseId) : undefined;
     await environment.write(next);
+    if (caseId && resolutionRecords.length) await environment.indexResolutions?.(resolutionRecords, caseId);
     await persistDiseaseReceipt(command, completed, applied, environment);
     // Chat creation is deliberately the final fallible mutation. A ChatMessage
     // failure therefore compensates documents and the ledger without leaving a
@@ -213,6 +236,7 @@ interface Applied {
   restResolutions: MedicalWorldStateV1["restResolutions"];
   traumaRecoveryProposals: MedicalWorldStateV1["traumaRecoveryProposals"];
   compensate?: () => Promise<boolean>;
+  resolutionRecords?: readonly ResolutionRecordV1[];
 }
 
 function domainReplay(command: MedicalCommand, state: MedicalWorldStateV1): Record<string, unknown> | undefined {
@@ -328,6 +352,20 @@ async function validateSourceRevisions(
       items: actorItems(target).map((entry) => itemSource(entry)),
     })),
   };
+}
+
+async function validateTreatmentCheckBinding(
+  command: MedicalCommand, state: MedicalWorldStateV1, env: MedicalCommandEnvironment,
+): Promise<void> {
+  if (command.type !== "medical.treatment.primary.resolve") return;
+  const treatment = requireCase(state.treatmentCases, command.caseId);
+  if (!treatment.modifiers.breakSurgeryTools) return;
+  const check = await requiredCheck(env, command.checkReceiptUuid);
+  const resolution = (check.snapshot as any)?.resolution as ResolutionRecordV1 | undefined;
+  if (!resolution || resolution.domain !== "check" || resolution.commandType !== "check.rollV2"
+    || resolution.status !== "provisional" || resolution.medicalCaseId !== treatment.caseId) {
+    throw new Error("SURGERY_TOOL_CHECK_CASE_MISMATCH");
+  }
 }
 
 interface MedicalMutationSnapshot {
@@ -929,9 +967,23 @@ async function resolveTreatmentCheckUnsafe(
   const expectedPurpose = afterCare ? "after-care" : treatment.kind === "medicalAid" ? "medical-aid" : "surgery";
   validateCheckSnapshot(check, practitioner.uuid, [expectedPurpose]);
   const modifierIds: string[] = (check.snapshot as any)?.setup?.selectedModifierIds ?? (check.snapshot as any)?.selectedModifierIds ?? [];
-  const brokeToolsInCheck = modifierIds.some((id) => String(id).startsWith("medical-tool-break:"));
+  const ruleEvaluation = (check.snapshot as any)?.setup?.evaluation ?? (check.snapshot as any)?.evaluation;
+  const declaredToolCosts = Array.isArray(ruleEvaluation?.declaredCosts)
+    ? ruleEvaluation.declaredCosts.filter((entry: any) => entry?.cost?.kind === "destroyInventoryItem") : [];
+  const brokeToolsInCheck = modifierIds.some((id) => String(id).startsWith("medical-tool-break:"))
+    || declaredToolCosts.length > 0;
+  if (!afterCare && treatment.modifiers.breakSurgeryTools && ruleEvaluation) {
+    const costs = declaredToolCosts;
+    if (costs.length !== 1 || costs[0]?.cost?.kind !== "destroyInventoryItem"
+      || costs[0]?.resourceItemUuid !== treatment.toolItemUuid
+      || costs[0]?.resourceRevision !== String(treatment.toolRevision ?? 0)) {
+      throw new Error("SURGERY_TOOL_DECLARED_COST_MISMATCH");
+    }
+  }
   if (!afterCare && brokeToolsInCheck !== Boolean(treatment.modifiers.breakSurgeryTools)) throw new Error("SURGERY_TOOL_BREAK_RECEIPT_MISMATCH");
-  if (!afterCare && treatment.modifiers.breakSurgeryTools) await breakSurgeryTools(practitioner);
+  const toolMutation = !afterCare && treatment.modifiers.breakSurgeryTools
+    ? await breakSurgeryTools(practitioner, treatment.toolItemUuid)
+    : undefined;
   const targetHits = afterCare ? treatment.afterCareTargetHits ?? 0 : treatment.targetHits;
   const outcome = checkOutcome(check, targetHits);
   let phase: MedicalTreatmentCaseV1["phase"];
@@ -973,8 +1025,18 @@ async function resolveTreatmentCheckUnsafe(
     await treatInjury(patient, treatment.injuryItemUuid);
     phase = treatment.kind === "advancedSurgery" ? "awaitingAfterCare" : "completed";
   }
+  const checkResolution = (check.snapshot as any)?.resolution as ResolutionRecordV1 | undefined;
+  if (!afterCare && treatment.modifiers.breakSurgeryTools
+    && (!checkResolution || checkResolution.medicalCaseId !== treatment.caseId)) {
+    throw new Error("SURGERY_TOOL_CHECK_CASE_MISMATCH");
+  }
+  const medicalResolutionId = check.resolutionId ? env.createId() : undefined;
+  const costResolutionId = medicalResolutionId && toolMutation ? env.createId() : undefined;
   const resolution = {
     receiptUuid: command.checkReceiptUuid, hits: check.hits, netHits: check.hits - targetHits,
+    ...(check.resolutionId ? { resolutionId: check.resolutionId } : {}),
+    ...(medicalResolutionId ? { medicalResolutionId } : {}),
+    ...(costResolutionId ? { committedCostResolutionIds: [costResolutionId] } : {}),
     outcome, targetHits, checkSnapshot: freeze(structuredClone(check.snapshot)), resolvedAt: env.now(),
   };
   const next: MedicalTreatmentCaseV1 = {
@@ -995,6 +1057,77 @@ async function resolveTreatmentCheckUnsafe(
     } : {}),
     ...(afterCare ? { afterCare: resolution } : { primary: resolution }),
   };
+  const resolutionRecords: ResolutionRecordV1[] = [];
+  if (medicalResolutionId && check.resolutionId && checkResolution?.domain === "check") {
+    const now = env.now();
+    const medicalRecord = validateResolutionRecord({
+      schemaVersion: 1, resolutionId: medicalResolutionId, revision: 0,
+      domain: "medical", status: "completed", commandId: command.commandId,
+      commandType: command.type, actingUserId: env.user().id, createdAt: now, updatedAt: now,
+      actorUuids: [...new Set([patient.uuid, practitioner.uuid])],
+      itemUuids: [...new Set([treatment.injuryItemUuid, ...(toolMutation ? [toolMutation.itemUuid] : [])])],
+      medicalCaseId: treatment.caseId,
+      sourceRevisions: checkResolution.sourceRevisions,
+      contextDigest: checkResolution.contextDigest,
+      evaluation: checkResolution.evaluation,
+      inputSnapshot: {
+        kind: "medical", caseId: treatment.caseId,
+        phase: afterCare ? "awaitingAfterCare" : "awaitingPrimaryCheck",
+        patientActorUuid: patient.uuid, practitionerActorUuid: practitioner.uuid,
+        injuryItemUuid: treatment.injuryItemUuid,
+        ...(treatment.procedureId ? { procedureId: treatment.procedureId } : {}),
+        checkResolutionId: check.resolutionId,
+        commitmentIds: treatment.toolCommitments.filter((entry) => entry.use === "breakForHit")
+          .map((entry) => entry.itemUuid),
+      },
+      outputSnapshot: {
+        kind: "medical", caseId: treatment.caseId, phase,
+        outcome, targetHits, netHits: check.hits - targetHits,
+        ...(failure ? { failure } : {}),
+        ...(createdDiseaseItemUuid ? { createdDiseaseItemUuid } : {}),
+        committedCostResolutionIds: costResolutionId ? [costResolutionId] : [],
+      },
+      declaredCosts: checkResolution.declaredCosts,
+      committedCostReceiptIds: [], declaredConsequences: [],
+      appliedConsequenceReceiptIds: [], eventIds: [], receiptIds: [],
+      links: [
+        { relation: "consumed", resolutionId: check.resolutionId },
+        ...(costResolutionId ? [{ relation: "committedCost" as const, resolutionId: costResolutionId }] : []),
+      ],
+      auditReasonCode: costResolutionId ? "costCommit" : undefined,
+    });
+    resolutionRecords.push(medicalRecord);
+    if (costResolutionId && toolMutation) {
+      resolutionRecords.push(validateResolutionRecord({
+        schemaVersion: 1, resolutionId: costResolutionId, revision: 0,
+        domain: "inventory", status: "completed", commandId: command.commandId,
+        commandType: command.type, actingUserId: env.user().id, createdAt: now, updatedAt: now,
+        actorUuids: [practitioner.uuid], itemUuids: [toolMutation.itemUuid],
+        medicalCaseId: treatment.caseId,
+        sourceRevisions: [{
+          documentUuid: toolMutation.itemUuid, revisionKind: "item",
+          revision: toolMutation.itemRevisionBefore,
+        }],
+        inputSnapshot: {
+          kind: "inventoryCost", actorUuid: practitioner.uuid,
+          itemUuid: toolMutation.itemUuid, itemRevision: toolMutation.itemRevisionBefore,
+          costId: checkResolution.declaredCosts[0]?.costId ?? "legacy-surgery-tools-cost",
+          owningResolutionId: medicalResolutionId, quantity: 1,
+        },
+        outputSnapshot: {
+          kind: "inventoryCost", itemUuid: toolMutation.itemUuid,
+          quantityBefore: toolMutation.quantityBefore, quantityAfter: toolMutation.quantityAfter,
+          itemDeleted: toolMutation.itemDeleted,
+          inventoryRevisionAfter: toolMutation.itemRevisionAfter,
+        },
+        declaredCosts: [], committedCostReceiptIds: [],
+        declaredConsequences: [], appliedConsequenceReceiptIds: [],
+        eventIds: [], receiptIds: [],
+        links: [{ relation: "originated", resolutionId: medicalResolutionId }],
+        auditReasonCode: "costCommit",
+      }));
+    }
+  }
   return {
     data: {
       caseId: next.caseId, phase, outcome, targetHits, stressApplied: stress, failure,
@@ -1004,6 +1137,7 @@ async function resolveTreatmentCheckUnsafe(
     cases: replaceCase(state.treatmentCases, next), nightlyResolutions: state.nightlyResolutions,
     actorRoundResolutions: state.actorRoundResolutions, restResolutions: state.restResolutions,
     traumaRecoveryProposals: state.traumaRecoveryProposals,
+    ...(resolutionRecords.length ? { resolutionRecords } : {}),
   };
 }
 
@@ -1243,15 +1377,26 @@ function requireSurgeryTools(actor: FoundryActorDocument): FoundryItemDocument {
   if (!tool) throw new Error("SURGERY_TOOLS_REQUIRED");
   return tool;
 }
-async function breakSurgeryTools(actor: FoundryActorDocument): Promise<void> {
+async function breakSurgeryTools(actor: FoundryActorDocument, toolItemUuid?: string): Promise<{
+  itemUuid: string; itemRevisionBefore: string; itemRevisionAfter: string;
+  quantityBefore: number; quantityAfter: number; itemDeleted: boolean;
+}> {
   const tool = actorItems(actor).find((value) =>
     value.type === "trapping" && value.system.catalogId === "trapping.surgery-tools"
     && value.system.inventoryLocation !== "stored"
-    && Number(value.system.quantity ?? 1) > 0);
+    && Number(value.system.quantity ?? 1) > 0
+    && (!toolItemUuid || value.uuid === toolItemUuid || value.id === toolItemUuid));
   if (!tool) throw new Error("SURGERY_TOOLS_REQUIRED");
   const quantity = Number(tool.system.quantity ?? 1);
+  const revision = integer(tool.system.revision);
   if (quantity <= 1) await actor.deleteEmbeddedDocuments?.("Item", [tool.id]);
   else await tool.update({ "system.quantity": quantity - 1, "system.revision": integer(tool.system.revision) + 1 });
+  return {
+    itemUuid: tool.uuid, itemRevisionBefore: String(revision),
+    itemRevisionAfter: quantity <= 1 ? `deleted:${revision + 1}` : String(revision + 1),
+    quantityBefore: quantity, quantityAfter: Math.max(0, quantity - 1),
+    itemDeleted: quantity <= 1,
+  };
 }
 
 function requiredDisease(item: FoundryItemDocument): DiseaseDataV1 { const value = normalizeDiseaseData(item.system); if (!value) throw new Error("DISEASE_DATA_INVALID"); return value; }

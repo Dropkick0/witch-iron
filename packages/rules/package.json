@@ -1,6 +1,6 @@
 {
   "name": "@witch-iron/rules",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "type": "module",
   "exports": "./src/index.ts",
   "scripts": {
@@ -8,6 +8,6 @@
     "test": "tsx --test test/*.test.ts"
   },
   "dependencies": {
-    "@witch-iron/contracts": "1.4.0"
+    "@witch-iron/contracts": "1.5.0"
   }
 }

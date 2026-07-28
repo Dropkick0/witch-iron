@@ -1,4 +1,5 @@
 import type { CombatParticipant, CombatParticipantRole, CombatWorkflowRecord } from "@witch-iron/contracts";
+import { renderRuleTraces } from "./rule-traces.ts";
 
 export function renderCombatWorkflowCard(record: CombatWorkflowRecord): string {
   const resolution = record.resolution;
@@ -10,6 +11,7 @@ export function renderCombatWorkflowCard(record: CombatWorkflowRecord): string {
     <h2 class="wi-black-bar wi-combat-phase">${phaseBar(record)}</h2>
     <header class="wi-combat-header">${duel(record)}</header>
     ${checkStrip(record)}
+    ${ruleTraceBlocks(record)}
     ${activeContext(record, participant)}
     ${coverSummary(record)}
     ${primaryOutcome(record)}
@@ -41,6 +43,13 @@ export function renderCombatWorkflowCard(record: CombatWorkflowRecord): string {
       ${record.error ? `<dt>Resolution Error</dt><dd>${escape(record.error.message)}; compensation ${record.error.compensationSucceeded ? "succeeded" : "requires recovery"}</dd>` : ""}
     </dl></details>
   </article>`;
+}
+
+function ruleTraceBlocks(record: CombatWorkflowRecord): string {
+  return (["initiator", "opposition"] as const).map((role) => {
+    const evaluation = record.checkSetups?.[role]?.evaluation;
+    return renderRuleTraces(evaluation, `${role === "initiator" ? "Initiator" : "Opposition"} rule contributions`);
+  }).join("");
 }
 
 function checkStrip(record: CombatWorkflowRecord): string {

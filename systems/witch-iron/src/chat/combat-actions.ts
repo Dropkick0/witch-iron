@@ -28,7 +28,7 @@ export function registerCombatCardActions(): void {
     if (existingCard) existingCard.outerHTML = renderCombatWorkflowCard(record);
     const legal: readonly WitchIronCommand["type"][] = await api().combat.legalActionsForWorkflow(message.uuid).catch(() => [] as WitchIronCommand["type"][]);
     await hydrateParticipantPortraits(root);
-    await setupResponseControls(root, record);
+    await setupResponseControls(root, record, message.uuid);
     await appendDurability(root, record, message.uuid);
     if (await maybeCreateInstinctProposal(message.uuid, record)) return;
     if (record.status === "readyToResolve" && !record.error && game.user.isGM && !automaticResolutions.has(message.uuid)) {
@@ -352,7 +352,7 @@ async function confirmCombatCancellation(): Promise<boolean> {
   });
 }
 
-async function setupResponseControls(root: HTMLElement, record: CombatWorkflowRecord): Promise<void> {
+async function setupResponseControls(root: HTMLElement, record: CombatWorkflowRecord, messageUuid: string): Promise<void> {
   if (record.status !== "awaitingResponse") return;
   const host = root.querySelector<HTMLElement>("[data-wi-response-fields]");
   if (!host) return;
@@ -365,8 +365,10 @@ async function setupResponseControls(root: HTMLElement, record: CombatWorkflowRe
   const action = document.createElement("select"); action.dataset.wiResponseAction = "";
   action.add(new Option("Dodge", "dodge"));
   const incomingMode = record.attack?.mode ?? "melee";
+  const legalWeaponIds = new Set(await api().combat.legalResponseWeaponIdsForWorkflow(messageUuid)
+    .catch(() => [] as readonly string[]));
   for (const item of profile?.equippedWeapons.filter((entry) => entry.configurationStatus === "configured" &&
-    (incomingMode === "melee" ? entry.attackMode === "melee" : entry.attackMode === "melee" && resolveWeaponQualities(entry.traitIds).shieldArmor > 0)) ?? []) {
+    entry.attackMode === "melee" && (incomingMode === "melee" || legalWeaponIds.has(entry.itemId))) ?? []) {
     action.add(new Option(`${item.name} · Weapon Response · ${label(item.checkStatId)}`, `weapon:${item.itemId}`));
   }
   actionLabel.append(action); host.replaceChildren(actionLabel);

@@ -8,7 +8,7 @@ import {
   type GmHubManualEffectSourceInputV1,
   type RatedCondition,
 } from "@witch-iron/contracts";
-import { HUMANOID_ANATOMY_PROFILE, buildActorEffectProjections } from "@witch-iron/rules";
+import { HUMANOID_ANATOMY_PROFILE, buildActorEffectProjections, evaluateDeclarativeRules, ruleContextDigest, stableRuleDigest } from "@witch-iron/rules";
 
 export interface ReconciledEffectState { state: ActorEffectState; conditions: RatedCondition[] }
 
@@ -94,12 +94,34 @@ export function reconcileActorEffectState(
   incrementRevision = true,
   options: { additionalContributions?: readonly AppliedEffectContribution[]; excludedSourceUuids?: readonly string[] } = {},
 ): ReconciledEffectState {
+  current = structuredClone(current);
   const revision = current.revision + (incrementRevision ? 1 : 0);
   const excluded = new Set(options.excludedSourceUuids ?? []);
   const contributionMap = new Map<string, AppliedEffectContribution>();
   for (const value of [...injuryContributions(actor).filter((entry) => !excluded.has(entry.sourceUuid)), ...(options.additionalContributions ?? []), ...current.manualContributions, ...current.anatomyOverrides]) contributionMap.set(value.id, value);
-  const contributions = [...contributionMap.values()];
-  const projections = buildActorEffectProjections(HUMANOID_ANATOMY_PROFILE, revision, contributions, current.instructions);
+  let contributions = [...contributionMap.values()];
+  let projections = buildActorEffectProjections(HUMANOID_ANATOMY_PROFILE, revision, contributions, current.instructions);
+  const aggregatePain = projections.conditions.filter((entry) => entry.id === "pain").reduce((sum, entry) => sum + entry.rating, 0);
+  const consequenceEvaluation = painConsequenceEvaluation(actor.uuid, revision, aggregatePain, contributions);
+  const derivedId = `derived:pain:helpless:${actor.uuid}`;
+  const derived = current.manualContributions.find((entry) => entry.id === derivedId);
+  const shouldApply = consequenceEvaluation.declaredConsequences.length > 0;
+  if (shouldApply) {
+    if (derived) derived.lifecycle = "active";
+    else current.manualContributions.push({
+      id: derivedId, sourceUuid: `ActorEffect.${actor.uuid}`, sourceType: "legacy",
+      effectIndex: 0, lifecycle: "active",
+      effect: {
+        effectIndex: 0,
+        definition: { type: "ratedCondition", conditionId: "helpless", rating: 1 },
+        targetInstanceIds: [], resolution: "resolved",
+      },
+    });
+  } else if (derived) derived.lifecycle = "inactive";
+  contributionMap.clear();
+  for (const value of [...injuryContributions(actor).filter((entry) => !excluded.has(entry.sourceUuid)), ...(options.additionalContributions ?? []), ...current.manualContributions, ...current.anatomyOverrides]) contributionMap.set(value.id, value);
+  contributions = [...contributionMap.values()];
+  projections = buildActorEffectProjections(HUMANOID_ANATOMY_PROFILE, revision, contributions, current.instructions);
   return {
     state: deepFreeze({
       ...structuredClone(current),
@@ -113,6 +135,33 @@ export function reconcileActorEffectState(
     }),
     conditions: projections.conditions,
   };
+}
+
+export function painConsequenceEvaluation(
+  actorUuid: string,
+  effectRevision: number,
+  aggregatePain: number,
+  contributions: readonly AppliedEffectContribution[],
+) {
+  const sourceRevision = `pain-${stableRuleDigest([
+    effectRevision,
+    contributions.filter((entry) => entry.lifecycle !== "inactive")
+      .map((entry) => [entry.id, entry.effect.definition]).sort(),
+  ])}`;
+  const base = {
+    schemaVersion: 1 as const, contextId: `pain:${actorUuid}:${effectRevision}`,
+    builtAt: 0, builtByUserId: "effect-domain", actorUuid,
+    actionId: "effect.reconcile" as const, evaluationKind: "effectReconciliation" as const,
+    options: [], sources: aggregatePain > 0 ? [{
+      sourceInstanceId: `condition:pain:${actorUuid}`, kind: "condition" as const,
+      role: "activeCondition" as const, ruleKey: "condition.pain.helplessThreshold" as const,
+      actorUuid, stableSourceId: "condition.pain", sourceRevision,
+      rating: aggregatePain, label: `Pain ${aggregatePain}`,
+    }] : [],
+    sourceRevisions: [{ documentUuid: actorUuid, revisionKind: "effect" as const, revision: String(effectRevision) }],
+    commitmentIds: [],
+  };
+  return evaluateDeclarativeRules({ ...base, contextDigest: ruleContextDigest(base) });
 }
 
 export async function persistReconciledEffectState(actor: FoundryActorDocument, value: ReconciledEffectState): Promise<void> {

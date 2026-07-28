@@ -156,6 +156,7 @@ interface FoundryChatMessageDocument {
   flags: { witchIron?: {
     combatWorkflow?: import("@witch-iron/contracts").CombatWorkflowRecord;
     mobAttackSequence?: import("@witch-iron/contracts").MobAttackSequence;
+    resolution?: import("@witch-iron/contracts").ResolutionRecordV1;
   } };
   update(changes: Record<string, unknown>): Promise<unknown>;
 }

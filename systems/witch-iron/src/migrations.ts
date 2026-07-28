@@ -19,6 +19,8 @@ import { ensureGmHubStore, foundryGmHubStoreEnvironment } from "./gm-hub-store.t
 import { defaultInventoryState, normalizeInventoryState } from "./inventory-state.ts";
 import { COMMERCE_SETTING, defaultCommerceState, normalizeCommerceState } from "./commerce-state.ts";
 import { MEDICAL_SETTING, defaultDiseaseData, defaultMedicalState, normalizeDiseaseData, normalizeMedicalState } from "./medical-state.ts";
+import { emptySituationalGrantLedger, normalizeSituationalGrantLedger, SITUATIONAL_GRANT_SETTING } from "./rules-state.ts";
+import { emptyResolutionIndex, normalizeResolutionIndex, RESOLUTION_INDEX_SETTING } from "./resolution-state.ts";
 
 const SETTING = "worldSchemaVersion";
 
@@ -32,15 +34,32 @@ export async function runWorldMigrations(): Promise<void> {
   if (!game.user.isGM || deterministicActiveGm()?.id !== game.user.id) return;
   if (Number(game.settings.get("witch-iron", SETTING) ?? 0) >= WORLD_SCHEMA_VERSION) {
     await migrateMedicalFoundation();
+    await migrateRulesFoundation();
     return;
   }
   for (const actor of collectMigratableActors(game.actors ?? [], game.scenes ?? [])) await migrateActorFrom060(actor);
   await migrateCampaignFoundation();
   await migrateCommerceFoundation();
   await migrateMedicalFoundation();
+  await migrateRulesFoundation();
   await ensureGmHubStore(foundryGmHubStoreEnvironment());
   await game.settings.set("witch-iron", SETTING, WORLD_SCHEMA_VERSION);
   Hooks.callAll("witchIron.migrated", { worldSchemaVersion: WORLD_SCHEMA_VERSION });
+}
+
+export async function migrateRulesFoundation(): Promise<void> {
+  const grants = game.settings.get("witch-iron", SITUATIONAL_GRANT_SETTING);
+  const normalizedGrants = grants && typeof grants === "object"
+    ? normalizeSituationalGrantLedger(grants) : emptySituationalGrantLedger();
+  if (JSON.stringify(grants ?? null) !== JSON.stringify(normalizedGrants)) {
+    await game.settings.set("witch-iron", SITUATIONAL_GRANT_SETTING, normalizedGrants);
+  }
+  const index = game.settings.get("witch-iron", RESOLUTION_INDEX_SETTING);
+  const normalizedIndex = index && typeof index === "object"
+    ? normalizeResolutionIndex(index) : emptyResolutionIndex();
+  if (JSON.stringify(index ?? null) !== JSON.stringify(normalizedIndex)) {
+    await game.settings.set("witch-iron", RESOLUTION_INDEX_SETTING, normalizedIndex);
+  }
 }
 
 export async function migrateMedicalFoundation(): Promise<void> {

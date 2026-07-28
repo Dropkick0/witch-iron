@@ -184,7 +184,7 @@ export interface WitchIronInventoryApiV1 {
     list(): readonly Readonly<CatalogEntryV1>[];
     get(catalogId: string): Readonly<CatalogEntryV1> | undefined;
   };
-  get(actorUuid: string, userId?: string): Promise<Readonly<ActorInventoryProjection>>;
-  getWallet(actorUuid: string, userId?: string): Promise<Readonly<ActorInventoryProjection["wallet"]>>;
-  getLegalActions(actorUuid: string, userId?: string): Promise<readonly string[]>;
+  get(actorUuid: string): Promise<Readonly<ActorInventoryProjection>>;
+  getWallet(actorUuid: string): Promise<Readonly<ActorInventoryProjection["wallet"]>>;
+  getLegalActions(actorUuid: string): Promise<readonly string[]>;
 }

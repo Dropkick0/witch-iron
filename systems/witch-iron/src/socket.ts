@@ -1,7 +1,9 @@
-import type { CommandResult, WitchIronCommand } from "@witch-iron/contracts";
+import type { CheckBuildPreviewV1, CheckIntentV1, CommandResult, WitchIronCommand } from "@witch-iron/contracts";
 import { createCommandExecutor } from "./commands.ts";
 import { createCommandId } from "./ids.ts";
 import { createFoundryGmHubService } from "./gm-hub-foundry.ts";
+import { buildCheckIntentPreview, projectCheckPreviewForViewer } from "./rules-context.ts";
+import { SITUATIONAL_GRANT_SETTING } from "./rules-state.ts";
 
 const CHANNEL = "system.witch-iron";
 const TIMEOUT_MS = 14000;
@@ -25,12 +27,31 @@ interface SocketResponse {
   userId: string;
   result: CommandResult;
 }
+interface RulesPreviewRequest {
+  kind: "rulesPreviewRequest";
+  requestId: string;
+  userId: string;
+  gmUserId: string;
+  intent: CheckIntentV1;
+}
+interface RulesPreviewResponse {
+  kind: "rulesPreviewResponse";
+  requestId: string;
+  userId: string;
+  preview?: CheckBuildPreviewV1;
+  error?: string;
+}
 
-type SocketPayload = SocketRequest | SocketResponse;
+type SocketPayload = SocketRequest | SocketResponse | RulesPreviewRequest | RulesPreviewResponse;
 const pending = new Map<string, {
   resolve(value: CommandResult): void;
   timer: ReturnType<typeof setTimeout>;
   retries: ReturnType<typeof setTimeout>[];
+}>();
+const pendingPreviews = new Map<string, {
+  resolve(value: CheckBuildPreviewV1): void;
+  reject(error: Error): void;
+  timer: ReturnType<typeof setTimeout>;
 }>();
 
 export function registerSystemSocket(): void {
@@ -75,6 +96,32 @@ export async function executeCombatThroughSocket(command: WitchIronCommand): Pro
   });
 }
 
+export async function previewRulesThroughSocket(intent: CheckIntentV1): Promise<Readonly<CheckBuildPreviewV1>> {
+  const activeGm = deterministicActiveGm();
+  if (!activeGm) throw new Error("No active GM is available to prepare this Check.");
+  if (game.user.isGM && activeGm.id === game.user.id) {
+    const document = await fromUuid(intent.actorUuid);
+    if (!document || document.documentName !== "Actor") throw new Error("CHECK_ACTOR_NOT_FOUND");
+    return buildCheckIntentPreview(document, intent, {
+      user: game.user, now: () => Date.now(), createId: () => foundry.utils.randomID(32),
+      grantLedger: game.settings.get("witch-iron", SITUATIONAL_GRANT_SETTING),
+    });
+  }
+  const requestId = createCommandId();
+  const request: RulesPreviewRequest = {
+    kind: "rulesPreviewRequest", requestId, userId: game.user.id,
+    gmUserId: activeGm.id, intent: structuredClone(intent),
+  };
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      pendingPreviews.delete(requestId);
+      reject(new Error("The active GM did not answer the rules preview request in time."));
+    }, TIMEOUT_MS);
+    pendingPreviews.set(requestId, { resolve, reject, timer });
+    game.socket.emit(CHANNEL, request);
+  });
+}
+
 export function deterministicActiveGm(): FoundryUser | undefined {
   return selectDeterministicActiveGm([...game.users]);
 }
@@ -87,6 +134,40 @@ export function selectDeterministicActiveGm(users: readonly FoundryUser[]): Foun
 
 async function receive(payload: SocketPayload): Promise<void> {
   if (!payload || typeof payload !== "object") return;
+  if (payload.kind === "rulesPreviewResponse") {
+    if (payload.userId !== game.user.id) return;
+    const waiting = pendingPreviews.get(payload.requestId);
+    if (!waiting) return;
+    clearTimeout(waiting.timer);
+    pendingPreviews.delete(payload.requestId);
+    if (payload.preview) waiting.resolve(payload.preview);
+    else waiting.reject(new Error(payload.error ?? "Rules preview failed."));
+    return;
+  }
+  if (payload.kind === "rulesPreviewRequest") {
+    if (!game.user.isGM || payload.gmUserId !== game.user.id) return;
+    const represented = game.users.get(payload.userId);
+    let response: RulesPreviewResponse;
+    try {
+      if (!represented?.active) throw new Error("The represented user is not active.");
+      const document = await fromUuid(payload.intent.actorUuid);
+      if (!document || document.documentName !== "Actor") throw new Error("CHECK_ACTOR_NOT_FOUND");
+      const preview = buildCheckIntentPreview(document, payload.intent, {
+        user: represented, now: () => Date.now(), createId: () => foundry.utils.randomID(32),
+        grantLedger: game.settings.get("witch-iron", SITUATIONAL_GRANT_SETTING),
+      });
+      response = {
+        kind: "rulesPreviewResponse", requestId: payload.requestId, userId: payload.userId,
+        preview: structuredClone(projectCheckPreviewForViewer(
+          preview, game.settings.get("witch-iron", SITUATIONAL_GRANT_SETTING), represented,
+        )),
+      };
+    } catch (error) {
+      response = { kind: "rulesPreviewResponse", requestId: payload.requestId, userId: payload.userId, error: error instanceof Error ? error.message : String(error) };
+    }
+    game.socket.emit(CHANNEL, response);
+    return;
+  }
   if (payload.kind === "combatCommandResponse") {
     if (payload.userId !== game.user.id) return;
     const waiting = pending.get(payload.requestId);
@@ -145,8 +226,8 @@ export async function executeRepresentedSocketCommand(
   represented: FoundryUser | undefined,
   factory: typeof createCommandExecutor = createCommandExecutor,
 ): Promise<CommandResult> {
-  if (!payload.command?.type || !["combat.", "mob.", "campaign.", "line.", "commerce.", "medical.", "gmHub."].some((prefix) => payload.command.type.startsWith(prefix))) {
-    return { ok: false, commandType: "combat.cancel", error: "The Witch Iron action socket accepts only validated Combat, Mob, Campaign, Line, Commerce, Medical, or GM Hub commands.", events: [] };
+  if (!payload.command?.type || !["combat.", "mob.", "campaign.", "line.", "commerce.", "medical.", "gmHub.", "rules.", "resolution.", "check.", "effect.painConsequence."].some((prefix) => payload.command.type.startsWith(prefix))) {
+    return { ok: false, commandType: "combat.cancel", error: "The Witch Iron action socket accepts only validated Combat and other closed Witch Iron commands.", events: [] };
   }
   if (!represented?.active || represented.id !== payload.userId) return failure(payload.command, "The represented user is not active.");
   if (!("commandId" in payload.command) || payload.command.commandId !== payload.commandId) return failure(payload.command, "Socket command ID mismatch.");

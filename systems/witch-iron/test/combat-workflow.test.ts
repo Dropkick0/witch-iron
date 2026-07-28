@@ -164,6 +164,10 @@ test("start creates a revision-one structured awaitingResponse workflow and immu
   assert.equal(value.workflow.initiatorCheck.target, 60); assert.equal(value.workflow.initiator.actorName, "Ada <Blade>");
   assert.equal(f.events[0]?.type, "combat.workflowStarted"); assert.equal(Object.isFrozen(f.events[0]?.payload), true);
   assert.match(f.messages.get(value.workflowMessageUuid).content, /Ada &lt;Blade&gt;/);
+  assert.equal(value.workflow.resolutionRecords?.length, 1);
+  assert.equal(value.workflow.resolutionRecords?.[0]?.domain, "check");
+  assert.equal(value.workflow.resolutionRecords?.[0]?.inputSnapshot.kind, "check");
+  assert.equal(value.workflow.checkResolutionIds?.initiator, value.workflow.resolutionRecords?.[0]?.resolutionId);
 });
 
 test("immutable Check setup snapshots cross Foundry ChatMessage persistence as mutable transport data", async () => {
@@ -187,6 +191,8 @@ test("immutable Check setup snapshots cross Foundry ChatMessage persistence as m
 test("response resolves initiator victory, melee counter-injury, and combat ties for the initiator", async () => {
   let f = fixture(); let value = await start(f); let record = await respond(f, value, 91);
   assert.equal(record.actingAttacker, "initiator"); assert.equal(record.status, "awaitingCoverAndInitialLocation");
+  assert.deepEqual(record.resolutionRecords?.map((entry) => entry.domain), ["check", "check"]);
+  assert.equal(record.checkResolutionIds?.opposition, record.resolutionRecords?.[1]?.resolutionId);
   f = fixture(); value = await start(f, 91); record = await respond(f, value, 31);
   assert.equal(record.actingAttacker, "opposition"); assert.equal(record.actingDefender, "initiator");
   f = fixture(); value = await start(f, 31); record = await respond(f, value, 31);
@@ -210,6 +216,8 @@ test("modular attack and response maneuvers apply bonuses and enforce damage per
   assert.equal(record.response?.hitModifier, 2);
   assert.equal(record.response?.canCounterInjure, false);
   assert.equal(record.status, "resolved");
+  assert.deepEqual(record.resolutionRecords?.map((entry) => entry.domain), ["check", "check", "combat"]);
+  assert.equal(record.resolutionRecords?.[2]?.outputSnapshot.kind, "combat");
   assert.equal(record.avoidance?.maneuver, "giveGround");
   assert.match(record.avoidance?.movementInstruction ?? "", /10 feet/);
 
@@ -944,7 +952,7 @@ test("every successful workflow transition emits a deeply immutable structured e
     "combat.locationAdjusted", "combat.battleWearCommitted", "combat.battleWearCommitted",
   ]);
   for (const event of f.events) {
-    assert.equal(event.contractVersion, "1.4.0");
+    assert.equal(event.contractVersion, "1.5.0");
     assert.equal(Object.isFrozen(event), true);
     assert.equal(Object.isFrozen(event.payload), true);
     assert.ok(event.workflowId); assert.ok(event.workflowMessageUuid); assert.ok(event.revision);

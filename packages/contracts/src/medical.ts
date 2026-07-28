@@ -1,9 +1,10 @@
 import type { DiseaseId, RatedConditionId, WitchIronEvent } from "./index.ts";
+import type { ResolutionRecordV1 } from "./resolution.ts";
 
-export const MEDICAL_SCHEMA_VERSION = 1 as const;
+export const MEDICAL_SCHEMA_VERSION = 2 as const;
 export const DISEASE_SCHEMA_VERSION = 1 as const;
-export const MEDICAL_PROCEDURE_REGISTRY_VERSION = "1.4.0" as const;
-export const DISEASE_REGISTRY_VERSION = "1.4.0" as const;
+export const MEDICAL_PROCEDURE_REGISTRY_VERSION = "1.5.0" as const;
+export const DISEASE_REGISTRY_VERSION = "1.5.0" as const;
 
 export type TreatmentKind = "medicalAid" | "standardSurgery" | "advancedSurgery";
 export type TreatmentPhase =
@@ -69,6 +70,9 @@ export interface MedicalToolCommitmentV1 {
 
 export interface MedicalCheckResolution {
   receiptUuid: string;
+  resolutionId?: string;
+  medicalResolutionId?: string;
+  committedCostResolutionIds?: readonly string[];
   hits: number;
   netHits: number;
   outcome: MedicalCheckOutcome;
@@ -122,6 +126,7 @@ export interface MedicalTreatmentCaseV1 {
   events: readonly MedicalEventV1[];
   receipts: readonly MedicalCommandReceiptV1[];
   recovery?: Readonly<Record<string, unknown>>;
+  resolutionRecords?: readonly Readonly<ResolutionRecordV1>[];
 }
 
 export type DiseaseState = "active" | "broken" | "cured" | "needsGmRuling";
@@ -371,12 +376,12 @@ export interface MedicalActorProfile {
 export interface WitchIronMedicalApiV1 {
   procedures: { list(): readonly MedicalProcedureDefinition[]; get(id: string): MedicalProcedureDefinition | undefined };
   diseases: { list(): readonly DiseaseDefinition[]; get(id: string): DiseaseDefinition | undefined };
-  getActorProfile(actorUuid: string, userId?: string): Promise<Readonly<MedicalActorProfile>>;
-  getCase(caseId: string, userId?: string): Promise<Readonly<MedicalTreatmentCaseV1> | undefined>;
-  listCases(actorUuid?: string, userId?: string): Promise<readonly Readonly<MedicalTreatmentCaseV1>[]>;
-  getLegalActions(actorUuid: string, userId?: string): Promise<readonly string[]>;
+  getActorProfile(actorUuid: string): Promise<Readonly<MedicalActorProfile>>;
+  getCase(caseId: string): Promise<Readonly<MedicalTreatmentCaseV1> | undefined>;
+  listCases(actorUuid?: string): Promise<readonly Readonly<MedicalTreatmentCaseV1>[]>;
+  getLegalActions(actorUuid: string): Promise<readonly string[]>;
   previewTreatment(command: MedicalTreatmentProposeCommand): Promise<Readonly<Record<string, unknown>>>;
-  previewConditionCare(actorUuid: string, conditionId: RatedConditionId, sourceContributionId?: string, userId?: string): Promise<Readonly<Record<string, unknown>>>;
-  getRecoveryState(actorUuid: string, userId?: string): Promise<Readonly<Record<string, unknown>>>;
-  publicEvents(actorUuid?: string, userId?: string): Promise<readonly WitchIronEvent[]>;
+  previewConditionCare(actorUuid: string, conditionId: RatedConditionId, sourceContributionId?: string): Promise<Readonly<Record<string, unknown>>>;
+  getRecoveryState(actorUuid: string): Promise<Readonly<Record<string, unknown>>>;
+  publicEvents(actorUuid?: string): Promise<readonly WitchIronEvent[]>;
 }

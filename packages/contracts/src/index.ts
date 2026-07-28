@@ -19,21 +19,42 @@ import type {
 } from "./inventory.ts";
 import type { CommerceCommand, WitchIronCommerceApiV1 } from "./commerce.ts";
 import type { MedicalCommand, WitchIronMedicalApiV1 } from "./medical.ts";
+import type {
+  CheckBuildPreviewV1,
+  CheckCorrectCommand,
+  CheckIntentV1,
+  CheckResetOriginalCommand,
+  CheckRollCommandV2,
+  RuleDefinitionV1,
+  SituationalGrantIssueCommand,
+  SituationalGrantRevokeCommand,
+} from "./rules.ts";
+import type {
+  EffectPainConsequenceReconcileCommand,
+  ResolutionAmendCommand,
+  ResolutionCorrectCommand,
+  ResolutionIndexStateV1,
+  ResolutionInverseEligibilityV1,
+  ResolutionInverseExecuteCommand,
+  ResolutionRecordV1,
+} from "./resolution.ts";
 
 export * from "./gm-hub.ts";
 export * from "./inventory.ts";
 export * from "./commerce.ts";
 export * from "./medical.ts";
+export * from "./rules.ts";
+export * from "./resolution.ts";
 
-export const WITCH_IRON_API_VERSION = "1.4.0" as const;
+export const WITCH_IRON_API_VERSION = "1.5.0" as const;
 export const EQUIPMENT_SCHEMA_VERSION = 5 as const;
 export const INJURY_SCHEMA_VERSION = 2 as const;
 export const ACTOR_EFFECT_SCHEMA_VERSION = 2 as const;
 export const ACTOR_ANATOMY_SCHEMA_VERSION = 1 as const;
-export const WORLD_SCHEMA_VERSION = 13 as const;
-export const COMBAT_WORKFLOW_SCHEMA_VERSION = 2 as const;
+export const WORLD_SCHEMA_VERSION = 14 as const;
+export const COMBAT_WORKFLOW_SCHEMA_VERSION = 3 as const;
 export const COMBAT_INSTINCT_SCHEMA_VERSION = 1 as const;
-export const CHECK_SETUP_SCHEMA_VERSION = 2 as const;
+export const CHECK_SETUP_SCHEMA_VERSION = 3 as const;
 export const MOB_SCHEMA_VERSION = 1 as const;
 export const MOB_FORMATION_SCHEMA_VERSION = 1 as const;
 export const MOB_ATTACK_SCHEMA_VERSION = 1 as const;
@@ -218,6 +239,9 @@ export interface CheckSetupSnapshot {
   /** Retained for persisted 0.6 combat cards. */
   selectedManeuverId?: string;
   rulesVersion: typeof WITCH_IRON_API_VERSION;
+  contextDigest?: string;
+  evaluation?: Readonly<import("./rules.ts").RuleEvaluationResultV1>;
+  resolutionId?: string;
 }
 export interface CheckPreview {
   context: CheckContext;
@@ -228,6 +252,8 @@ export interface CheckPreview {
   legalManeuvers: CheckManeuverOption[];
   finalTarget: number;
   hitsDelta: number;
+  contextDigest?: string;
+  evaluation?: Readonly<import("./rules.ts").RuleEvaluationResultV1>;
 }
 
 export interface CheckRequest {
@@ -432,6 +458,8 @@ export interface ActorEffectState {
   manualContributions: AppliedEffectContribution[];
   anatomyOverrides: AppliedEffectContribution[];
   receipts: EffectCommandReceipt[];
+  /** Append-only declarative consequence history owned by this Actor effect state. */
+  resolutionRecords?: import("./resolution.ts").ResolutionRecordV1[];
   anatomy: ActorAnatomyProjection;
   statuses: ActorStatusProjection[];
   mortalResults: ActorMortalResultProjection[];
@@ -857,6 +885,10 @@ export interface CombatWorkflowRecord {
   oppositionCheck?: CheckResult;
   checkEdits?: Partial<Record<CombatParticipantRole, CombatCheckEditRecord>>;
   checkSetups?: Partial<Record<CombatParticipantRole, CheckSetupSnapshot>>;
+  checkResolutionIds?: Partial<Record<CombatParticipantRole, string>>;
+  /** Append-only Check and terminal combat records owned by this workflow. */
+  resolutionRecords?: import("./resolution.ts").ResolutionRecordV1[];
+  protectionEvaluationId?: string;
   quarrel?: QuarrelResult;
   actingAttacker?: CombatParticipantRole;
   actingDefender?: CombatParticipantRole;
@@ -1470,9 +1502,13 @@ export interface LineElderRecordAnnualUseCommand extends LineCommandBase { type:
 
 export type WitchIronCommand =
   | CheckRollCommand
+  | CheckRollCommandV2
+  | CheckCorrectCommand
+  | CheckResetOriginalCommand
   | QuarrelRollCommand
   | ConditionApplyCommand
   | ConditionReduceCommand
+  | EffectPainConsequenceReconcileCommand
   | EquipmentSetEquippedCommand
   | EquipmentApplyWearCommandV2
   | EquipmentSetWearCommandV2
@@ -1533,6 +1569,11 @@ export type WitchIronCommand =
   | InventoryCommand
   | CommerceCommand
   | MedicalCommand
+  | SituationalGrantIssueCommand
+  | SituationalGrantRevokeCommand
+  | ResolutionInverseExecuteCommand
+  | ResolutionAmendCommand
+  | ResolutionCorrectCommand
   | GmHubCommand;
 
 export interface WitchIronEvent {
@@ -1572,6 +1613,17 @@ export interface WitchIronSystemApi {
     resolve(request: CheckRequest): CheckResult;
     preview(context: CheckContext): Promise<CheckPreview>;
   };
+  rules: {
+    registry(): readonly Readonly<RuleDefinitionV1>[];
+    preview(intent: CheckIntentV1): Promise<Readonly<CheckBuildPreviewV1>>;
+  };
+  resolutions: {
+    get(resolutionId: string): Promise<Readonly<ResolutionRecordV1> | undefined>;
+    listForActor(actorUuid: string): Promise<readonly Readonly<ResolutionRecordV1>[]>;
+    listForWorkflow(workflowMessageUuid: string): Promise<readonly Readonly<ResolutionRecordV1>[]>;
+    inverseEligibility(resolutionId: string): Promise<Readonly<ResolutionInverseEligibilityV1>>;
+    index(): Promise<Readonly<ResolutionIndexStateV1>>;
+  };
   quarrels: {
     resolve(request: QuarrelRequest): QuarrelResult;
   };
@@ -1582,7 +1634,8 @@ export interface WitchIronSystemApi {
     sizeModifier(size: CreatureSize): number;
     profileForActor(actorUuid: string, selectedWeaponItemId?: string): Promise<ActorCombatProfile>;
     workflowForMessage(messageUuid: string): Promise<CombatWorkflowRecord | undefined>;
-    legalActionsForWorkflow(messageUuid: string, userId?: string): Promise<readonly WitchIronCommand["type"][]>;
+    legalActionsForWorkflow(messageUuid: string): Promise<readonly WitchIronCommand["type"][]>;
+    legalResponseWeaponIdsForWorkflow(messageUuid: string): Promise<readonly string[]>;
     resolveDamagePreview(request: CombatDamageRequest): CombatDamageResult;
     coverViewForWorkflow(messageUuid: string): Promise<Readonly<CombatCoverView>>;
     legalPreviewsForWorkflow(messageUuid: string): Promise<readonly CombatProposalAlternative[]>;
@@ -1594,11 +1647,11 @@ export interface WitchIronSystemApi {
   };
   anatomy: {
     profileForActor(actorUuid: string): Promise<ActorAnatomyProfile>;
-    legalActionsForActor(actorUuid: string, userId?: string): Promise<readonly LegalActionDescriptor[]>;
+    legalActionsForActor(actorUuid: string): Promise<readonly LegalActionDescriptor[]>;
   };
   mobs: {
-    getProfile(actorUuid: string, userId?: string): Promise<Readonly<MobProjection>>;
-    getLegalActions(actorUuid: string, userId?: string): Promise<readonly MobLegalAction[]>;
+    getProfile(actorUuid: string): Promise<Readonly<MobProjection>>;
+    getLegalActions(actorUuid: string): Promise<readonly MobLegalAction[]>;
     previewDamage(actorUuid: string, finalDamage: number, areaRadiusFeet?: number): Promise<Readonly<MobDamageResult>>;
     getAttackSequence(workflowMessageUuid: string): Promise<Readonly<MobAttackSequence> | undefined>;
     getRoutCheckpoint(actorUuid: string): Promise<Readonly<MobRoutCheckpoint> | undefined>;
@@ -1607,18 +1660,18 @@ export interface WitchIronSystemApi {
   campaign: {
     getState(): Readonly<CampaignStateV1>;
     getClock(): Readonly<CampaignTimeSnapshot>;
-    getLegalActions(userId?: string): readonly LegalActionDescriptorV1[];
+    getLegalActions(): readonly LegalActionDescriptorV1[];
   };
   lines: {
-    listVisible(userId?: string): Promise<readonly Readonly<LineDashboardView>[]>;
-    get(lineUuid: string, userId?: string): Promise<Readonly<LineStateV1>>;
-    getDashboard(lineUuid: string, userId?: string): Promise<Readonly<LineDashboardView>>;
-    getHistory(lineUuid: string, userId?: string): Promise<readonly Readonly<LineEventV1>[]>;
-    getLegalActions(lineUuid: string, userId?: string): Promise<readonly LegalActionDescriptorV1[]>;
-    previewReplacement(lineUuid: string, userId?: string): Promise<Readonly<ReplacementPreview>>;
-    previewBackfill(lineUuid: string, lineageIds: readonly [LineageId, LineageId], userId?: string): Promise<number | null>;
-    previewLegacySpends(lineUuid: string, userId?: string): Promise<readonly Readonly<LegacySpendPreview>[]>;
-    getElderEntitlement(lineUuid: string, userId?: string): Promise<Readonly<ElderEntitlementView>>;
+    listVisible(): Promise<readonly Readonly<LineDashboardView>[]>;
+    get(lineUuid: string): Promise<Readonly<LineStateV1>>;
+    getDashboard(lineUuid: string): Promise<Readonly<LineDashboardView>>;
+    getHistory(lineUuid: string): Promise<readonly Readonly<LineEventV1>[]>;
+    getLegalActions(lineUuid: string): Promise<readonly LegalActionDescriptorV1[]>;
+    previewReplacement(lineUuid: string): Promise<Readonly<ReplacementPreview>>;
+    previewBackfill(lineUuid: string, lineageIds: readonly [LineageId, LineageId]): Promise<number | null>;
+    previewLegacySpends(lineUuid: string): Promise<readonly Readonly<LegacySpendPreview>[]>;
+    getElderEntitlement(lineUuid: string): Promise<Readonly<ElderEntitlementView>>;
   };
   lineages: { list(): readonly LineageDefinition[]; get(lineageId: string): LineageDefinition | undefined; };
   projects: { list(): readonly ProjectDefinition[]; get(projectId: string): ProjectDefinition | undefined; getNextRatingCost(projectId: string, currentRating: number): number | null; };

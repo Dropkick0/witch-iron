@@ -1,10 +1,38 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { collectMigratableActors, migrateActorFrom060, migrateCampaignFoundation, migrateInventoryFoundation, migrateLegacyInjuryData, migrateLegacyMobState, migrateLegacyWeaponData, migrateMedicalFoundation } from "../src/migrations.ts";
+import { collectMigratableActors, migrateActorFrom060, migrateCampaignFoundation, migrateInventoryFoundation, migrateLegacyInjuryData, migrateLegacyMobState, migrateLegacyWeaponData, migrateMedicalFoundation, migrateRulesFoundation } from "../src/migrations.ts";
 import { emptyActorEffectState, manualConditionContribution } from "../src/effect-state.ts";
 import { defaultCombatInstinctProfile, normalizeCombatInstinctProfile } from "../src/combat-instincts.ts";
 import { defaultCommerceState, normalizeCommerceState } from "../src/commerce-state.ts";
 import { defaultMedicalState } from "../src/medical-state.ts";
+import { emptySituationalGrantLedger } from "../src/rules-state.ts";
+import { emptyResolutionIndex } from "../src/resolution-state.ts";
+
+test("1.5 migration initializes empty rule and resolution state idempotently without inventing history", async () => {
+  const priorGame = (globalThis as any).game;
+  const values = new Map<string, unknown>([
+    ["witch-iron.situationalGrantLedger", undefined],
+    ["witch-iron.resolutionIndex", { schemaVersion: 99, records: [{ arbitrary: true }] }],
+  ]);
+  const writes: string[] = [];
+  (globalThis as any).game = { settings: {
+    get(namespace: string, key: string) { return values.get(`${namespace}.${key}`); },
+    async set(namespace: string, key: string, value: unknown) {
+      writes.push(`${namespace}.${key}`);
+      values.set(`${namespace}.${key}`, structuredClone(value));
+    },
+  } };
+  try {
+    await migrateRulesFoundation();
+    assert.deepEqual(values.get("witch-iron.situationalGrantLedger"), emptySituationalGrantLedger());
+    assert.deepEqual(values.get("witch-iron.resolutionIndex"), emptyResolutionIndex());
+    assert.equal(writes.length, 2);
+    await migrateRulesFoundation();
+    assert.equal(writes.length, 2);
+  } finally {
+    (globalThis as any).game = priorGame;
+  }
+});
 
 test("1.2 worlds migrate to an empty fail-closed 1.3 Commerce ledger without inventing history", () => {
   assert.deepEqual(normalizeCommerceState(undefined), defaultCommerceState());

@@ -58,6 +58,15 @@ export {
   type WeaponQualityEffects,
 } from "./weapon-qualities.ts";
 export {
+  DECLARATIVE_RULE_REGISTRY,
+  evaluateDeclarativeRules,
+  publicRuleRegistry,
+  ruleContextDigest,
+  stableRuleDigest,
+  validatePredicate,
+  validateRuleRegistry,
+} from "./declarative-rules.ts";
+export {
   coverBlocksInjury,
   emptyCoverLocations,
   normalizeCoverLocations,

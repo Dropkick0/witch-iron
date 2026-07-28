@@ -5,11 +5,14 @@ import {
   HIT_LOCATIONS,
   type ActorCheckStatId,
   type ArmorData,
+  type ActorEffectState,
   type CommandResult,
   type EquipmentCommandReceiptV1,
   type HitLocation,
   type InjuryData,
   type ResolvedInjury,
+  type ResolutionIndexStateV1,
+  type ResolutionRecordV1,
   type WeaponData,
   type WitchIronCommand,
   type WitchIronEvent,
@@ -26,6 +29,7 @@ import {
   resolveAnatomySelector,
   setArmorWear,
   setWeaponWear,
+  stableRuleDigest,
   unsupportedWeaponQualityIds,
 } from "@witch-iron/rules";
 import { createCommandId, createDocumentId } from "./ids.ts";
@@ -37,15 +41,18 @@ import {
   acknowledgeInstruction,
   completeReceipt,
   contributionsFromInjury,
+  injuryContributions,
   deactivateManualContribution,
   deactivateReversibleConditionContributions,
   findReceipt,
   manualConditionAdjustment,
   manualConditionContribution,
   persistReconciledEffectState,
+  painConsequenceEvaluation,
   readActorEffectState,
   reconcileActorEffectState,
   withPreparedReceipt,
+  type ReconciledEffectState,
 } from "./effect-state.ts";
 import { executeMobCommand } from "./mob-commands.ts";
 import { CAMPAIGN_SETTING, executeCampaignCommand, normalizeCampaignState } from "./campaign-state.ts";
@@ -55,8 +62,26 @@ import { executeInventoryCommand } from "./inventory-commands.ts";
 import { executeCommerceCommand } from "./commerce-commands.ts";
 import { COMMERCE_SETTING } from "./commerce-state.ts";
 import { executeMedicalCommand } from "./medical-commands.ts";
-import { MEDICAL_SETTING } from "./medical-state.ts";
+import { MEDICAL_SETTING, normalizeMedicalState } from "./medical-state.ts";
 import { readWitchIronMessageFlags } from "./message-flags.ts";
+import {
+  cachedCheckPreview,
+  rebuildCheckPreview,
+} from "./rules-context.ts";
+import {
+  consumeOneUseGrants,
+  executeSituationalGrantCommand,
+  normalizeSituationalGrantLedger,
+  SITUATIONAL_GRANT_SETTING,
+} from "./rules-state.ts";
+import {
+  appendResolutionLocator,
+  inverseEligibility,
+  normalizeResolutionIndex,
+  RESOLUTION_INDEX_SETTING,
+  validateResolutionChangeReason,
+  validateResolutionRecord,
+} from "./resolution-state.ts";
 
 export interface CommandEnvironment {
   resolveActor(uuid: string): Promise<FoundryActorDocument | null>;
@@ -78,6 +103,13 @@ export interface CommandEnvironment {
   readMedical?(): unknown;
   writeMedical?(state: import("@witch-iron/contracts").MedicalWorldStateV1): Promise<void>;
   activeGmId?(): string | undefined;
+  readSituationalGrants?(): unknown;
+  writeSituationalGrants?(state: import("@witch-iron/contracts").SituationalGrantLedgerV1): Promise<void>;
+  readResolutionIndex?(): unknown;
+  writeResolutionIndex?(state: ResolutionIndexStateV1): Promise<void>;
+  findResolution?(resolutionId: string): Promise<{ record: ResolutionRecordV1; documentUuid: string } | undefined>;
+  findResolutionByCommandId?(commandId: string): Promise<{ record: ResolutionRecordV1; documentUuid: string } | undefined>;
+  persistResolution?(record: ResolutionRecordV1, content: string): Promise<string>;
 }
 
 export function createCommandExecutor(
@@ -109,6 +141,13 @@ export function createCommandExecutor(
     readMedical: () => game.settings.get("witch-iron", MEDICAL_SETTING),
     writeMedical: async (state) => { await game.settings.set("witch-iron", MEDICAL_SETTING, structuredClone(state)); },
     activeGmId: () => deterministicActiveGm()?.id,
+    readSituationalGrants: () => game.settings.get("witch-iron", SITUATIONAL_GRANT_SETTING),
+    writeSituationalGrants: async (state) => { await game.settings.set("witch-iron", SITUATIONAL_GRANT_SETTING, structuredClone(state)); },
+    readResolutionIndex: () => game.settings.get("witch-iron", RESOLUTION_INDEX_SETTING),
+    writeResolutionIndex: async (state) => { await game.settings.set("witch-iron", RESOLUTION_INDEX_SETTING, structuredClone(state)); },
+    findResolution: findResolutionDefault,
+    findResolutionByCommandId: findResolutionByCommandIdDefault,
+    persistResolution: persistResolutionDefault,
     ...overrides,
   };
 
@@ -131,6 +170,20 @@ export function createCommandExecutor(
           emit: (createdEvent) => environment.emit({ id: createdEvent.eventId, type: createdEvent.type, timestamp: createdEvent.timestamp, contractVersion: WITCH_IRON_API_VERSION, revision: createdEvent.revisionAfter, actingUserId: createdEvent.userId, payload: createdEvent.payload }),
         });
       }
+      if (command.type.startsWith("rules.situationalGrant.")) {
+        const user = environment.user!();
+        const result = await executeSituationalGrantCommand(command as Extract<WitchIronCommand, { type: `rules.situationalGrant.${string}` }>, {
+          user, activeGmId: environment.activeGmId?.(), now: environment.now,
+          createId: environment.createId, read: environment.readSituationalGrants!,
+          write: environment.writeSituationalGrants!,
+        });
+        return success(command.type, result, event(environment,
+          command.type.endsWith(".issue") ? "rules.situationalGrant.issued" : "rules.situationalGrant.revoked",
+          { grantId: result.grant.grantId, ledgerRevision: result.ledger.revision, replay: result.replay }));
+      }
+      if (command.type.startsWith("resolution.")) {
+        return await executeResolutionCommand(command as Extract<WitchIronCommand, { type: `resolution.${string}` }>, environment);
+      }
       if (command.type.startsWith("combat.")) {
         return await executeCombatCommand(command as Extract<WitchIronCommand, { type: `combat.${string}` }>, {
           user: environment.user!,
@@ -141,6 +194,18 @@ export function createCommandExecutor(
           createId: environment.createId,
           now: environment.now,
           random: environment.random!,
+          indexResolutions: async (records, documentUuid) => {
+            for (const record of records) {
+              const current = normalizeResolutionIndex(environment.readResolutionIndex!());
+              if (current.locators.some((entry) => entry.resolutionId === record.resolutionId)) continue;
+              await appendResolutionLocator({
+                resolutionId: record.resolutionId, domain: record.domain, status: record.status,
+                actorUuids: [...record.actorUuids], documentUuid,
+                recordPath: "system.combatWorkflow", updatedAt: record.updatedAt,
+                links: record.links.map(({ relation, resolutionId }) => ({ relation, resolutionId })),
+              }, current.revision, environment.readResolutionIndex!, environment.writeResolutionIndex!);
+            }
+          },
         });
       }
       if (command.type.startsWith("mob.")) {
@@ -188,6 +253,26 @@ export function createCommandExecutor(
           resolveActor: environment.resolveActor,
           resolveCheckReceipt: async (uuid: string) => {
             const document = await fromUuid(uuid);
+            const resolution = (document as any)?.flags?.["witch-iron"]?.resolution
+              ?? (document as any)?.flags?.witchIron?.resolution;
+            if (resolution?.domain === "check" && resolution.inputSnapshot?.kind === "check"
+              && resolution.outputSnapshot?.kind === "check") {
+              const purposeByAction: Record<string, string> = {
+                "medical.aid": "medical-aid", "medical.surgery": "surgery", "medical.afterCare": "after-care",
+              };
+              return {
+                hits: Number(resolution.outputSnapshot.hits), outcome: String(resolution.outputSnapshot.outcome),
+                netHits: Number(resolution.outputSnapshot.hits), resolutionId: String(resolution.resolutionId),
+                snapshot: structuredClone({
+                  resolution,
+                  evaluation: resolution.evaluation,
+                  context: {
+                    actorUuid: resolution.inputSnapshot.actorUuid,
+                    purpose: purposeByAction[resolution.inputSnapshot.actionId] ?? "general",
+                  },
+                }),
+              };
+            }
             const flags = readWitchIronMessageFlags(document as any);
             if (!flags) return null;
             const result = structuredClone(flags.result ?? flags.quarrel ?? {}) as Record<string, unknown>;
@@ -220,9 +305,144 @@ export function createCommandExecutor(
               flags: { "witch-iron": { type: "medical", actorUuids: [...actorUuids] } },
             });
           },
+          indexResolutions: async (records, caseId) => {
+            const before = normalizeResolutionIndex(environment.readResolutionIndex!());
+            try {
+              for (const record of records) {
+                const current = normalizeResolutionIndex(environment.readResolutionIndex!());
+                await appendResolutionLocator({
+                  resolutionId: record.resolutionId, domain: record.domain,
+                  status: record.status, actorUuids: [...record.actorUuids],
+                  documentUuid: `Setting.witch-iron.medicalState.Case.${caseId}`,
+                  recordPath: record.domain === "inventory"
+                    ? "system.inventoryReceipt" : "medical.treatmentCase",
+                  updatedAt: record.updatedAt,
+                  links: record.links.map(({ relation, resolutionId }) => ({ relation, resolutionId })),
+                }, current.revision, environment.readResolutionIndex!, environment.writeResolutionIndex!);
+              }
+            } catch (error) {
+              await environment.writeResolutionIndex!(before);
+              throw error;
+            }
+          },
         });
       }
       switch (command.type) {
+        case "check.rollV2": {
+          assertCheckRollV2Fields(command);
+          const prior = await environment.findResolutionByCommandId!(command.commandId);
+          if (prior) {
+            const record = validateResolutionRecord(prior.record);
+            if (!record.receiptIds.includes(commandReceiptId(command)) || !sameCheckRollCommand(record, command)) throw new Error("COMMAND_ID_REUSE_CONFLICT");
+            await ensureResolutionIndexed(record, prior.documentUuid, environment);
+            if (record.outputSnapshot?.kind !== "check") throw new Error("CHECK_RESOLUTION_INVALID");
+            return {
+              ok: true, commandType: command.type,
+              data: freezeDeep({
+                ...structuredClone(record.outputSnapshot),
+                resolutionId: record.resolutionId,
+                evaluation: record.evaluation,
+                replay: true,
+              }),
+              events: [],
+            };
+          }
+          const cached = cachedCheckPreview(command.previewId, environment.now());
+          if (!cached) throw new Error("RULE_PREVIEW_STALE");
+          const actor = await getActor(environment, cached.preview.intent.actorUuid, true);
+          if (command.sourceRevision !== cached.preview.sourceRevision || command.contextDigest !== cached.preview.contextDigest) throw new Error("RULE_PREVIEW_STALE");
+          const legalIds = new Set(cached.preview.legalSelections.map((entry) => entry.selectionId));
+          if (command.selectedIds.length > 64 || new Set(command.selectedIds).size !== command.selectedIds.length
+            || command.selectedIds.some((id) => !legalIds.has(id))
+            || legalIds.size !== command.selectedIds.length) throw new Error("CHECK_SELECTION_INVALID");
+          const ledger = normalizeSituationalGrantLedger(environment.readSituationalGrants!());
+          if (cached.preview.intent.situationalGrantIds?.length
+            && command.expectedGrantLedgerRevision !== ledger.revision) throw new Error("SITUATIONAL_GRANT_LEDGER_STALE");
+          const rebuilt = rebuildCheckPreview(actor, cached.preview, {
+            user: environment.user!(), now: environment.now, createId: environment.createId,
+            grantLedger: ledger,
+          });
+          if (rebuilt.preview.contextDigest !== command.contextDigest || rebuilt.preview.sourceRevision !== command.sourceRevision) throw new Error("RULE_PREVIEW_STALE");
+          if (!rebuilt.preview.evaluation.valid) throw new Error("RULE_EVALUATION_INVALID");
+          const result = resolveCheck({
+            target: rebuilt.preview.finalTarget, ...(command.roll === undefined ? {} : { roll: command.roll }),
+            ...(command.reverse === undefined ? {} : { reverse: command.reverse }),
+            ...(command.luckModifier === undefined ? {} : { luckModifier: command.luckModifier }),
+            hitModifier: rebuilt.preview.evaluation.successHitsDelta,
+          }, environment.random);
+          const now = environment.now();
+          const resolutionId = environment.createId();
+          const createdEvent = event(environment, "resolution.completed", {
+            resolutionId, domain: "check", actorUuid: actor.uuid,
+            evaluationId: rebuilt.preview.evaluation.evaluationId,
+          });
+          let record = validateResolutionRecord({
+            schemaVersion: 1, resolutionId, revision: 0, domain: "check",
+            status: rebuilt.preview.evaluation.final ? "completed" : "provisional",
+            commandId: command.commandId, commandType: command.type,
+            actingUserId: environment.user!().id, createdAt: now, updatedAt: now,
+            actorUuids: [actor.uuid],
+            itemUuids: [...new Set(rebuilt.context.sources.flatMap((source) => source.itemUuid ? [source.itemUuid] : []))],
+            ...(rebuilt.preview.treatmentBinding ? { medicalCaseId: rebuilt.preview.treatmentBinding.caseId } : {}),
+            sourceRevisions: rebuilt.context.sourceRevisions, contextDigest: rebuilt.context.contextDigest,
+            evaluation: rebuilt.preview.evaluation,
+            inputSnapshot: {
+              kind: "check", actorUuid: actor.uuid, actionId: rebuilt.preview.intent.actionId,
+              previewId: command.previewId, contextDigest: command.contextDigest,
+              selectedIds: [...command.selectedIds], originalRollIntent: command.roll === undefined ? "system" : "manual",
+              reverse: command.reverse === true, luckModifier: command.luckModifier ?? 0,
+            },
+            outputSnapshot: {
+              kind: "check", target: rebuilt.preview.baseTarget, modifiedTarget: result.modifiedTarget,
+              originalRoll: result.originalRoll, roll: result.roll, reversed: result.reversed,
+              naturalHits: result.naturalHits, hits: result.hits, outcome: result.outcome,
+              evaluationId: rebuilt.preview.evaluation.evaluationId,
+            },
+            declaredCosts: rebuilt.preview.evaluation.declaredCosts, committedCostReceiptIds: [],
+            declaredConsequences: rebuilt.preview.evaluation.declaredConsequences,
+            appliedConsequenceReceiptIds: [], eventIds: [createdEvent.id],
+            receiptIds: [commandReceiptId(command)], links: [],
+          });
+          const oldLedger = ledger;
+          let grantsChanged = false;
+          try {
+            const consumed = await consumeOneUseGrants(
+              ledger, [...new Set([
+                ...(rebuilt.preview.intent.situationalGrantIds ?? []),
+                ...rebuilt.context.sources.filter((source) => source.role === "situationalGrant")
+                  .map((source) => source.stableSourceId.split(":")[0]!),
+              ])], command.commandId,
+              now, environment.createId, environment.writeSituationalGrants!,
+            );
+            grantsChanged = consumed.revision !== ledger.revision;
+            const consumedReceiptIds = consumed.receiptIds.filter((id) => !ledger.receiptIds.includes(id));
+            if (consumedReceiptIds.length) {
+              record = validateResolutionRecord({
+                ...structuredClone(record),
+                receiptIds: [...record.receiptIds, ...consumedReceiptIds],
+                links: [
+                  ...record.links,
+                  ...consumedReceiptIds.map((receiptId) => ({
+                    relation: "consumed" as const, resolutionId, receiptId,
+                  })),
+                ],
+              });
+            }
+            const documentUuid = await environment.persistResolution!(record, renderResolutionCard(record));
+            const index = normalizeResolutionIndex(environment.readResolutionIndex!());
+            await appendResolutionLocator({
+              resolutionId, domain: "check", status: record.status, actorUuids: [actor.uuid],
+              documentUuid, recordPath: "flags.witch-iron.resolution", updatedAt: now, links: [],
+            }, index.revision, environment.readResolutionIndex!, environment.writeResolutionIndex!);
+          } catch (error) {
+            if (grantsChanged) await environment.writeSituationalGrants!(oldLedger);
+            throw error;
+          }
+          return { ok: true, commandType: command.type, data: freezeDeep({ ...result, resolutionId, evaluation: record.evaluation }), events: [createdEvent] };
+        }
+        case "check.correct":
+        case "check.resetOriginal":
+          return await executeCheckCorrection(command, environment);
         case "check.roll": {
           const actor = command.actorUuid
             ? await getActor(environment, command.actorUuid, false)
@@ -261,12 +481,31 @@ export function createCommandExecutor(
           const prior = findReceipt(state, command.commandId);
           if (prior?.state === "applied" && prior.result) return { ok: true, commandType: command.type, data: structuredClone(prior.result), events: [] };
           assertEffectRevision(state, command.expectedEffectRevision);
+          const effectStateBefore = structuredClone(state);
+          const conditionsBefore = structuredClone(actor.system.conditions ?? []);
           state = withPreparedReceipt(state, command.commandId, command.type, [], environment.now());
           state.manualContributions.push(manualConditionContribution(`manual:${command.commandId}`, command.condition, "manual", environment.now(), command.manualSource, environment.user?.().id));
           const reconciled = reconcileActorEffectState(actor, state);
-          const resultData = { actorUuid: actor.uuid, conditions: reconciled.conditions, effectRevision: reconciled.state.revision };
+          const painResolution = command.condition.id === "pain"
+            ? createPainEffectResolution(actor, effectStateBefore, reconciled, command, environment)
+            : undefined;
+          if (painResolution) reconciled.state = {
+            ...structuredClone(reconciled.state),
+            resolutionRecords: [...(reconciled.state.resolutionRecords ?? []), painResolution],
+          };
+          const resultData = {
+            actorUuid: actor.uuid, conditions: reconciled.conditions,
+            effectRevision: reconciled.state.revision,
+            ...(painResolution ? { resolutionId: painResolution.resolutionId } : {}),
+          };
           reconciled.state = completeReceipt(reconciled.state, command.commandId, resultData);
-          await persistReconciledEffectState(actor, reconciled);
+          try {
+            await persistReconciledEffectState(actor, reconciled);
+            if (painResolution) await indexActorEffectResolution(painResolution, actor.uuid, environment);
+          } catch (error) {
+            await actor.update({ "system.effects": effectStateBefore, "system.conditions": conditionsBefore }).catch(() => undefined);
+            throw error;
+          }
           return success(command.type, reconciled.conditions, event(environment, "condition.applied", {
             actorUuid: actor.uuid,
             condition: command.condition,
@@ -283,14 +522,33 @@ export function createCommandExecutor(
           const prior = findReceipt(state, command.commandId);
           if (prior?.state === "applied" && prior.result) return { ok: true, commandType: command.type, data: structuredClone(prior.result), events: [] };
           assertEffectRevision(state, command.expectedEffectRevision);
+          const effectStateBefore = structuredClone(state);
+          const conditionsBefore = structuredClone(actor.system.conditions ?? []);
           const existing = (actor.system.conditions ?? []).find((value) => value.id === command.conditionId && (value.location ?? undefined) === command.location);
           const reduction = Math.min(existing?.rating ?? 0, command.amount);
           state = withPreparedReceipt(state, command.commandId, command.type, [], environment.now());
           if (reduction > 0) state.manualContributions.push(manualConditionAdjustment(`manual:${command.commandId}`, { id: command.conditionId, ...(command.location ? { location: command.location } : {}) }, -reduction, environment.now(), command.manualSource, environment.user?.().id));
           const reconciled = reconcileActorEffectState(actor, state);
-          const resultData = { actorUuid: actor.uuid, conditions: reconciled.conditions, effectRevision: reconciled.state.revision };
+          const painResolution = command.conditionId === "pain"
+            ? createPainEffectResolution(actor, effectStateBefore, reconciled, command, environment)
+            : undefined;
+          if (painResolution) reconciled.state = {
+            ...structuredClone(reconciled.state),
+            resolutionRecords: [...(reconciled.state.resolutionRecords ?? []), painResolution],
+          };
+          const resultData = {
+            actorUuid: actor.uuid, conditions: reconciled.conditions,
+            effectRevision: reconciled.state.revision,
+            ...(painResolution ? { resolutionId: painResolution.resolutionId } : {}),
+          };
           reconciled.state = completeReceipt(reconciled.state, command.commandId, resultData);
-          await persistReconciledEffectState(actor, reconciled);
+          try {
+            await persistReconciledEffectState(actor, reconciled);
+            if (painResolution) await indexActorEffectResolution(painResolution, actor.uuid, environment);
+          } catch (error) {
+            await actor.update({ "system.effects": effectStateBefore, "system.conditions": conditionsBefore }).catch(() => undefined);
+            throw error;
+          }
           return success(command.type, reconciled.conditions, event(environment, "condition.reduced", {
             actorUuid: actor.uuid,
             conditionId: command.conditionId,
@@ -300,6 +558,88 @@ export function createCommandExecutor(
             effectRevision: reconciled.state.revision,
             commandId: command.commandId,
           }));
+        }
+        case "effect.painConsequence.reconcile": {
+          const actor = await getActor(environment, command.actorUuid, true);
+          let state = readActorEffectState(actor);
+          const prior = findReceipt(state, command.commandId);
+          if (prior?.state === "applied" && prior.result) return { ok: true, commandType: command.type, data: structuredClone(prior.result), events: [] };
+          assertEffectRevision(state, command.expectedEffectRevision);
+          const aggregatePain = (actor.system.conditions ?? []).filter((entry) => entry.id === "pain").reduce((sum, entry) => sum + entry.rating, 0);
+          if (aggregatePain !== command.aggregatePainRating) throw new Error("PAIN_AGGREGATE_STALE");
+          const evaluation = painConsequenceEvaluation(
+            actor.uuid, state.revision, aggregatePain,
+            [...injuryContributions(actor), ...state.manualContributions, ...state.anatomyOverrides],
+          );
+          const sourceRevision = evaluation.traces[0]?.source.sourceRevision;
+          if (sourceRevision !== command.aggregatePainSourceRevision
+            || evaluation.evaluationId !== command.evaluationId) throw new Error("PAIN_EVALUATION_STALE");
+          const derivedId = `derived:pain:helpless:${actor.uuid}`;
+          const existed = state.manualContributions.some((entry) => entry.id === derivedId && entry.lifecycle === "active");
+          const effectStateBefore = structuredClone(state);
+          const conditionsBefore = structuredClone(actor.system.conditions ?? []);
+          state = withPreparedReceipt(state, command.commandId, command.type, [], environment.now());
+          const reconciled = reconcileActorEffectState(actor, state);
+          const now = environment.now();
+          const resolutionId = environment.createId();
+          const effectReceiptId = `effect-consequence-receipt:${stableRuleDigest([
+            command.commandId, command.actorUuid, command.evaluationId,
+          ])}`;
+          const action = aggregatePain >= 6 ? (existed ? "retained" : "created") : "removed";
+          const resultData = {
+            actorUuid: actor.uuid, aggregatePain,
+            contributionId: derivedId, effectRevision: reconciled.state.revision,
+            action, evaluationId: command.evaluationId, resolutionId,
+          };
+          const consequenceId = evaluation.declaredConsequences[0]?.consequenceId
+            ?? `consequence:pain:helpless:${stableRuleDigest([actor.uuid, command.evaluationId])}`;
+          const resolution = validateResolutionRecord({
+            schemaVersion: 1, resolutionId, revision: 0, domain: "effects",
+            status: "completed", commandId: command.commandId, commandType: command.type,
+            actingUserId: environment.user!().id, createdAt: now, updatedAt: now,
+            actorUuids: [actor.uuid], itemUuids: [],
+            sourceRevisions: [{
+              documentUuid: actor.uuid, revisionKind: "effect",
+              revision: String(command.expectedEffectRevision),
+            }],
+            contextDigest: evaluation.contextDigest, evaluation,
+            inputSnapshot: {
+              kind: "effectConsequence", actorUuid: actor.uuid,
+              effectRevision: String(command.expectedEffectRevision), consequenceId,
+              owningEvaluationId: command.evaluationId, conditionId: "helpless", minimumRating: 1,
+            },
+            outputSnapshot: {
+              kind: "effectConsequence", actorUuid: actor.uuid,
+              contributionId: derivedId, action,
+              effectRevisionAfter: String(reconciled.state.revision),
+            },
+            declaredCosts: [], committedCostReceiptIds: [],
+            declaredConsequences: evaluation.declaredConsequences,
+            appliedConsequenceReceiptIds: [effectReceiptId], eventIds: [],
+            receiptIds: [effectReceiptId], links: [],
+            auditReasonCode: "consequenceReconcile",
+          });
+          reconciled.state = {
+            ...structuredClone(reconciled.state),
+            resolutionRecords: [...(reconciled.state.resolutionRecords ?? []), resolution],
+          };
+          reconciled.state = completeReceipt(reconciled.state, command.commandId, resultData);
+          try {
+            await persistReconciledEffectState(actor, reconciled);
+            const index = normalizeResolutionIndex(environment.readResolutionIndex!());
+            await appendResolutionLocator({
+              resolutionId, domain: "effects", status: resolution.status,
+              actorUuids: [actor.uuid], documentUuid: actor.uuid,
+              recordPath: "system.effectReceipt", updatedAt: now, links: [],
+            }, index.revision, environment.readResolutionIndex!, environment.writeResolutionIndex!);
+          } catch (error) {
+            await actor.update({
+              "system.effects": effectStateBefore,
+              "system.conditions": conditionsBefore,
+            }).catch(() => undefined);
+            throw error;
+          }
+          return success(command.type, resultData, event(environment, "resolution.consequenceApplied", resultData));
         }
         case "effect.contribution.remove": {
           requireGm(environment, "remove an effect contribution");
@@ -546,6 +886,15 @@ function sameIds(left: readonly string[], right: readonly string[]): boolean {
   return left.length === right.length && left.every((value, index) => value === right[index]);
 }
 
+function assertCheckRollV2Fields(command: Extract<WitchIronCommand, { type: "check.rollV2" }>): void {
+  const allowedFields = new Set([
+    "type", "commandId", "previewId", "sourceRevision", "contextDigest",
+    "selectedIds", "expectedGrantLedgerRevision", "roll", "reverse",
+    "luckModifier", "createChatMessage",
+  ]);
+  if (Object.keys(command).some((key) => !allowedFields.has(key))) throw new Error("CHECK_ROLL_FIELD_INVALID");
+}
+
 function getActorCheckTarget(actor: FoundryActorDocument, statId: ActorCheckStatId | undefined): number {
   if (!statId) throw new Error("Actor Checks require a stat ID.");
   if (statId === "score") {
@@ -570,8 +919,23 @@ async function getActor(
 ): Promise<FoundryActorDocument> {
   const actor = await environment.resolveActor(uuid);
   if (!actor || actor.documentName !== "Actor") throw new Error(`Actor not found: ${uuid}`);
-  if (requireOwnership && !actor.isOwner) throw new Error(`You do not own ${actor.name}.`);
+  if (requireOwnership && !actorOwnedByEnvironmentUser(actor, environment)) {
+    throw new Error(`You do not own ${actor.name}.`);
+  }
   return actor;
+}
+
+function actorOwnedByEnvironmentUser(
+  actor: FoundryActorDocument,
+  environment: CommandEnvironment,
+): boolean {
+  const user = environment.user?.();
+  if (!user) return false;
+  if (actor.testUserPermission) {
+    const foundryUser = typeof game === "undefined" ? undefined : game.users?.get(user.id);
+    return actor.testUserPermission(foundryUser ?? user.id, "OWNER");
+  }
+  return actor.isOwner && (user.isGM || typeof game === "undefined" || game.user?.id === user.id);
 }
 
 function getEmbeddedItem(
@@ -669,6 +1033,74 @@ function stableHash(value: unknown): string {
     hash = Math.imul(hash, 16777619);
   }
   return `fnv1a:${(hash >>> 0).toString(16).padStart(8, "0")}`;
+}
+
+function commandReceiptId(command: WitchIronCommand): string {
+  return `command-receipt-${stableHash(command).replace(":", "-")}`;
+}
+
+function createPainEffectResolution(
+  actor: FoundryActorDocument,
+  before: ActorEffectState,
+  reconciled: ReconciledEffectState,
+  command: Extract<WitchIronCommand, { type: "condition.apply" | "condition.reduce" }>,
+  environment: CommandEnvironment,
+): ResolutionRecordV1 {
+  const aggregatePain = reconciled.conditions
+    .filter((entry) => entry.id === "pain")
+    .reduce((sum, entry) => sum + entry.rating, 0);
+  const evaluation = painConsequenceEvaluation(
+    actor.uuid, reconciled.state.revision, aggregatePain,
+    [...injuryContributions(actor), ...reconciled.state.manualContributions, ...reconciled.state.anatomyOverrides],
+  );
+  const derivedId = `derived:pain:helpless:${actor.uuid}`;
+  const existed = before.manualContributions.some((entry) => entry.id === derivedId && entry.lifecycle === "active");
+  const exists = reconciled.state.manualContributions.some((entry) => entry.id === derivedId && entry.lifecycle === "active");
+  const action = exists ? (existed ? "retained" : "created") : "removed";
+  const now = environment.now();
+  const resolutionId = environment.createId();
+  const receiptId = `effect-consequence-receipt:${stableRuleDigest([
+    command.commandId, actor.uuid, evaluation.evaluationId,
+  ])}`;
+  const consequenceId = evaluation.declaredConsequences[0]?.consequenceId
+    ?? `consequence:pain:helpless:${stableRuleDigest([actor.uuid, evaluation.evaluationId])}`;
+  return validateResolutionRecord({
+    schemaVersion: 1, resolutionId, revision: 0, domain: "effects",
+    status: "completed", commandId: command.commandId!, commandType: command.type,
+    actingUserId: environment.user!().id, createdAt: now, updatedAt: now,
+    actorUuids: [actor.uuid], itemUuids: [],
+    sourceRevisions: [{
+      documentUuid: actor.uuid, revisionKind: "effect", revision: String(before.revision),
+    }],
+    contextDigest: evaluation.contextDigest, evaluation,
+    inputSnapshot: {
+      kind: "effectConsequence", actorUuid: actor.uuid,
+      effectRevision: String(before.revision), consequenceId,
+      owningEvaluationId: evaluation.evaluationId, conditionId: "helpless", minimumRating: 1,
+    },
+    outputSnapshot: {
+      kind: "effectConsequence", actorUuid: actor.uuid, contributionId: derivedId,
+      action, effectRevisionAfter: String(reconciled.state.revision),
+    },
+    declaredCosts: [], committedCostReceiptIds: [],
+    declaredConsequences: evaluation.declaredConsequences,
+    appliedConsequenceReceiptIds: [receiptId], eventIds: [], receiptIds: [receiptId],
+    links: [], auditReasonCode: "consequenceReconcile",
+  });
+}
+
+async function indexActorEffectResolution(
+  record: ResolutionRecordV1,
+  actorUuid: string,
+  environment: CommandEnvironment,
+): Promise<void> {
+  const index = normalizeResolutionIndex(environment.readResolutionIndex!());
+  if (index.locators.some((entry) => entry.resolutionId === record.resolutionId)) return;
+  await appendResolutionLocator({
+    resolutionId: record.resolutionId, domain: "effects", status: record.status,
+    actorUuids: [actorUuid], documentUuid: actorUuid,
+    recordPath: "system.effectReceipt", updatedAt: record.updatedAt, links: [],
+  }, index.revision, environment.readResolutionIndex!, environment.writeResolutionIndex!);
 }
 
 function stableStringify(value: unknown): string {
@@ -774,6 +1206,446 @@ function event(
   environment.emit(value);
   return value;
 }
+
+async function executeCheckCorrection(
+  command: Extract<WitchIronCommand, { type: "check.correct" | "check.resetOriginal" }>,
+  environment: CommandEnvironment,
+): Promise<CommandResult> {
+  const priorCommand = await environment.findResolutionByCommandId!(command.commandId);
+  if (priorCommand) {
+    const record = validateResolutionRecord(priorCommand.record);
+    if (!record.receiptIds.includes(commandReceiptId(command))) throw new Error("COMMAND_ID_REUSE_CONFLICT");
+    await ensureResolutionIndexed(record, priorCommand.documentUuid, environment);
+    return { ok: true, commandType: command.type, data: record, events: [] };
+  }
+  const lookupId = command.type === "check.correct" ? command.originalResolutionId : command.currentResolutionId;
+  const located = await environment.findResolution!(lookupId);
+  if (!located) throw new Error("CHECK_RESOLUTION_NOT_FOUND");
+  const current = validateResolutionRecord(located.record);
+  if (current.domain !== "check" || current.inputSnapshot.kind !== "check" || current.outputSnapshot?.kind !== "check") throw new Error("CHECK_RESOLUTION_INVALID");
+  if (current.revision !== command.expectedResolutionRevision) throw new Error("RESOLUTION_REVISION_STALE");
+  const resolutionIndex = normalizeResolutionIndex(environment.readResolutionIndex!());
+  const hasCommittedDependentCost = resolutionIndex.locators.some((locator) =>
+    locator.links.some((link) => link.relation === "consumed" && link.resolutionId === current.resolutionId)
+    && locator.links.some((link) => link.relation === "committedCost"));
+  if (current.committedCostReceiptIds.length || hasCommittedDependentCost) {
+    throw new Error("CORRECTION_COMMITTED_COST_REQUIRES_COMPENSATION");
+  }
+  const actor = await getActor(environment, current.inputSnapshot.actorUuid, true);
+  assertCurrentResolutionSources(actor, current);
+  const user = environment.user!();
+  let input = structuredClone(current.inputSnapshot);
+  let output = structuredClone(current.outputSnapshot);
+  let evaluation = current.evaluation ? structuredClone(current.evaluation) : undefined;
+  let auditReasonCode: ResolutionRecordV1["auditReasonCode"] = "userCorrection";
+  let luckBefore: number | undefined;
+  let luckAfter: number | undefined;
+  let selectedGrantId: string | undefined;
+
+  if (command.type === "check.resetOriginal") {
+    const originalLocated = await environment.findResolution!(command.originalResolutionId);
+    if (!originalLocated) throw new Error("CHECK_ORIGINAL_NOT_FOUND");
+    const original = validateResolutionRecord(originalLocated.record);
+    if (original.domain !== "check" || original.inputSnapshot.kind !== "check" || original.outputSnapshot?.kind !== "check"
+      || !sameIds(original.actorUuids, current.actorUuids)) throw new Error("CHECK_ORIGINAL_MISMATCH");
+    input = structuredClone(original.inputSnapshot);
+    output = structuredClone(original.outputSnapshot);
+    evaluation = original.evaluation ? structuredClone(original.evaluation) : undefined;
+    auditReasonCode = "resetOriginal";
+    const luck = actor.system.luck;
+    const currentLuck = Math.abs(current.inputSnapshot.luckModifier);
+    const originalLuck = Math.abs(original.inputSnapshot.luckModifier);
+    if (currentLuck !== originalLuck) {
+      if (!luck) throw new Error("CHECK_LUCK_UNAVAILABLE");
+      luckBefore = Number(luck.value);
+      luckAfter = luckBefore + currentLuck - originalLuck;
+      if (luckAfter < 0 || luckAfter > Number(luck.max)) throw new Error("CHECK_LUCK_REFUND_INVALID");
+    }
+  } else {
+    if (command.note !== undefined) validateNote(command.note);
+    const correction = command.correction;
+    if (["roll", "targetGrant", "hitsGrant"].includes(correction.kind) && !user.isGM && correction.kind === "roll") throw new Error("GM_CORRECTION_REQUIRED");
+    let target = output.modifiedTarget;
+    let hitModifier = output.outcome === "success" || output.outcome === "critical" ? output.hits - output.naturalHits : 0;
+    let roll: number | undefined = output.originalRoll;
+    let reverse = input.reverse;
+    let luckModifier = input.luckModifier;
+    if (correction.kind === "roll") roll = correction.roll;
+    if (correction.kind === "reroll") roll = undefined;
+    if (correction.kind === "reverse") reverse = correction.enabled;
+    if (correction.kind === "luck") {
+      if (!Number.isSafeInteger(correction.amount) || correction.amount < -100 || correction.amount > 100) throw new Error("CHECK_LUCK_INVALID");
+      const luck = actor.system.luck;
+      if (!luck) throw new Error("CHECK_LUCK_UNAVAILABLE");
+      luckBefore = Number(luck.value);
+      luckAfter = luckBefore + Math.abs(luckModifier) - Math.abs(correction.amount);
+      if (luckAfter < 0 || luckAfter > Number(luck.max)) throw new Error("CHECK_LUCK_INSUFFICIENT");
+      luckModifier = correction.amount;
+    }
+    if (correction.kind === "targetGrant" || correction.kind === "hitsGrant") {
+      const ledger = normalizeSituationalGrantLedger(environment.readSituationalGrants!());
+      const grant = ledger.grants.find((entry) => entry.grantId === correction.situationalGrantId);
+      if (!grant || grant.status !== "active" || grant.actorUuid !== actor.uuid || !grant.actionIds.includes(input.actionId)) throw new Error("SITUATIONAL_GRANT_NOT_APPLICABLE");
+      if (!user.isGM && grant.visibility === "gmOnly") throw new Error("SITUATIONAL_GRANT_NOT_VISIBLE");
+      if (correction.kind === "targetGrant") target += grant.targetDelta;
+      else hitModifier += grant.hitsDelta;
+      evaluation = appendCorrectionGrantTrace(evaluation, grant, correction.kind);
+      selectedGrantId = grant.grantId;
+    }
+    const result = resolveCheck({ target, ...(roll === undefined ? {} : { roll }), reverse, luckModifier, hitModifier }, environment.random);
+    input = { ...input, originalRollIntent: roll === undefined ? "system" : "manual", reverse, luckModifier };
+    output = {
+      kind: "check", target: output.target, modifiedTarget: result.modifiedTarget,
+      originalRoll: result.originalRoll, roll: result.roll, reversed: result.reversed,
+      naturalHits: result.naturalHits, hits: result.hits, outcome: result.outcome,
+      evaluationId: evaluation?.evaluationId ?? output.evaluationId,
+    };
+    auditReasonCode = user.isGM ? "gmCorrection" : command.reasonCode === "resetOriginal" ? "resetOriginal" : "userCorrection";
+  }
+
+  if (evaluation) {
+    const correctionDigest = `rules-${stableRuleDigest({
+      priorContextDigest: current.contextDigest ?? evaluation.contextDigest,
+      commandType: command.type,
+      commandId: command.commandId,
+    })}`;
+    evaluation = freezeDeep({
+      ...structuredClone(evaluation),
+      evaluationId: `evaluation:${stableRuleDigest([evaluation.evaluationId, correctionDigest])}`,
+      contextDigest: correctionDigest,
+    });
+    output = { ...output, evaluationId: evaluation.evaluationId };
+  }
+
+  const now = environment.now();
+  const resolutionId = environment.createId();
+  const relation = command.type === "check.resetOriginal" ? "amended" as const : "corrected" as const;
+  const createdEvent = event(environment, command.type === "check.resetOriginal" ? "resolution.amended" : "resolution.corrected", {
+    resolutionId, priorResolutionId: current.resolutionId, originalResolutionId: command.originalResolutionId,
+  });
+  let record = validateResolutionRecord({
+    ...structuredClone(current), resolutionId, revision: 0, status: current.status,
+    commandId: command.commandId, commandType: command.type, actingUserId: user.id,
+    createdAt: now, updatedAt: now, inputSnapshot: input, outputSnapshot: output,
+    ...(evaluation ? { evaluation, contextDigest: evaluation.contextDigest } : {}),
+    eventIds: [createdEvent.id],
+    receiptIds: [commandReceiptId(command)],
+    links: [
+      { relation, resolutionId: current.resolutionId },
+      { relation: "superseded", resolutionId: current.resolutionId },
+      ...(command.originalResolutionId !== current.resolutionId ? [{ relation: "originated" as const, resolutionId: command.originalResolutionId }] : []),
+    ],
+    auditReasonCode, ...(command.note ? { note: command.note } : {}),
+  });
+  const ledgerBefore = normalizeSituationalGrantLedger(environment.readSituationalGrants!());
+  let grantLedgerChanged = false;
+  if (luckAfter !== undefined) await actor.update({ "system.luck.value": luckAfter });
+  try {
+    if (selectedGrantId) {
+      const consumed = await consumeOneUseGrants(
+        ledgerBefore, [selectedGrantId], command.commandId, now,
+        environment.createId, environment.writeSituationalGrants!,
+      );
+      grantLedgerChanged = consumed.revision !== ledgerBefore.revision;
+      const consumedReceiptIds = consumed.receiptIds.filter((id) => !ledgerBefore.receiptIds.includes(id));
+      if (consumedReceiptIds.length) {
+        record = validateResolutionRecord({
+          ...structuredClone(record),
+          receiptIds: [...record.receiptIds, ...consumedReceiptIds],
+          links: [
+            ...record.links,
+            ...consumedReceiptIds.map((receiptId) => ({
+              relation: "consumed" as const, resolutionId, receiptId,
+            })),
+          ],
+        });
+      }
+    }
+    const documentUuid = await environment.persistResolution!(record, renderResolutionCard(record));
+    const index = normalizeResolutionIndex(environment.readResolutionIndex!());
+    await appendResolutionLocator({
+      resolutionId, domain: "check", status: record.status, actorUuids: [...record.actorUuids],
+      documentUuid, recordPath: "flags.witch-iron.resolution", updatedAt: now,
+      links: record.links.map(({ relation: linkRelation, resolutionId: linkedId }) => ({ relation: linkRelation, resolutionId: linkedId })),
+    }, index.revision, environment.readResolutionIndex!, environment.writeResolutionIndex!);
+  } catch (error) {
+    if (luckBefore !== undefined) await actor.update({ "system.luck.value": luckBefore });
+    if (grantLedgerChanged) await environment.writeSituationalGrants!(ledgerBefore);
+    throw error;
+  }
+  return { ok: true, commandType: command.type, data: record, events: [createdEvent] };
+}
+
+async function executeResolutionCommand(
+  command: Extract<WitchIronCommand, { type: `resolution.${string}` }>,
+  environment: CommandEnvironment,
+): Promise<CommandResult> {
+  const priorCommand = await environment.findResolutionByCommandId!(command.commandId);
+  if (priorCommand) {
+    const record = validateResolutionRecord(priorCommand.record);
+    if (!record.receiptIds.includes(commandReceiptId(command))) throw new Error("COMMAND_ID_REUSE_CONFLICT");
+    await ensureResolutionIndexed(record, priorCommand.documentUuid, environment);
+    return { ok: true, commandType: command.type, data: record, events: [] };
+  }
+  const located = await environment.findResolution!(command.resolutionId);
+  if (!located) throw new Error("RESOLUTION_NOT_FOUND");
+  const source = validateResolutionRecord(located.record);
+  if (source.revision !== command.expectedResolutionRevision) throw new Error("RESOLUTION_REVISION_STALE");
+  const user = environment.user?.();
+  if (!user) throw new Error("RESOLUTION_PERMISSION_DENIED");
+  if (command.type === "resolution.inverse.execute") {
+    requireGm(environment, "execute a resolution inverse");
+    const eligibility = inverseEligibility(source);
+    if (!eligibility.eligible) throw new Error(`RESOLUTION_INVERSE_INELIGIBLE:${eligibility.reasonCode}`);
+    throw new Error("RESOLUTION_INVERSE_DOMAIN_PLAN_REQUIRED");
+  }
+  if (command.type === "resolution.correct") {
+    requireGm(environment, "correct a resolution");
+    validateResolutionChangeReason(command.reasonCode);
+    const index = normalizeResolutionIndex(environment.readResolutionIndex!());
+    if (index.locators.some((locator) => locator.resolutionId !== source.resolutionId
+      && locator.links.some((link) => link.relation === "superseded" && link.resolutionId === source.resolutionId))) {
+      throw new Error("RESOLUTION_ALREADY_SUPERSEDED");
+    }
+    const replacementLocated = await environment.findResolution!(command.replacementResolutionId);
+    if (!replacementLocated) throw new Error("RESOLUTION_REPLACEMENT_NOT_FOUND");
+    const replacement = validateResolutionRecord(replacementLocated.record);
+    if (replacement.status !== "completed" || replacement.domain !== source.domain || !sameIds([...replacement.actorUuids].sort(), [...source.actorUuids].sort())) {
+      throw new Error("RESOLUTION_REPLACEMENT_MISMATCH");
+    }
+  }
+  if (command.type === "resolution.amend" && !user.isGM
+    && !await canViewResolution(source, environment)) {
+    throw new Error("RESOLUTION_PERMISSION_DENIED");
+  }
+  if (command.type === "resolution.amend" && command.amendment.kind === "auditAnnotation") {
+    validateResolutionChangeReason(command.amendment.reasonCode);
+    if (command.amendment.note !== undefined) validateNote(command.amendment.note);
+  }
+  if (command.type === "resolution.amend" && command.amendment.kind === "linkExistingResolution") {
+    const relatedLocated = await environment.findResolution!(command.amendment.relatedResolutionId);
+    if (!relatedLocated) throw new Error("RESOLUTION_RELATED_NOT_FOUND");
+    const related = validateResolutionRecord(relatedLocated.record);
+    if (!user.isGM && !await canViewResolution(related, environment)) throw new Error("RESOLUTION_PERMISSION_DENIED");
+  }
+  if (command.type === "resolution.correct" && command.note !== undefined) validateNote(command.note);
+  const now = environment.now();
+  const resolutionId = environment.createId();
+  const relation = command.type === "resolution.correct" ? "corrected" as const : "amended" as const;
+  const eventType = command.type === "resolution.correct" ? "resolution.corrected" : "resolution.amended";
+  const createdEvent = event(environment, eventType, { resolutionId, sourceResolutionId: source.resolutionId });
+  const links = command.type === "resolution.correct"
+    ? [{ relation, resolutionId: source.resolutionId }, { relation: "superseded" as const, resolutionId: source.resolutionId }, { relation: "corrected" as const, resolutionId: command.replacementResolutionId }]
+    : command.amendment.kind === "linkExistingResolution"
+      ? [{ relation: command.amendment.relation, resolutionId: command.amendment.relatedResolutionId }, { relation, resolutionId: source.resolutionId }]
+      : [{ relation, resolutionId: source.resolutionId }];
+  const record = validateResolutionRecord({
+    ...structuredClone(source), resolutionId, revision: 0, status: "completed",
+    commandId: command.commandId, commandType: command.type, actingUserId: environment.user!().id,
+    createdAt: now, updatedAt: now, eventIds: [createdEvent.id],
+    receiptIds: [commandReceiptId(command)],
+    links, auditReasonCode: command.type === "resolution.correct"
+      ? "gmCorrection" : "userCorrection",
+    ...(command.type === "resolution.correct" && command.note ? { note: command.note }
+      : command.type === "resolution.amend" && command.amendment.kind === "auditAnnotation" && command.amendment.note
+        ? { note: command.amendment.note } : {}),
+  });
+  const documentUuid = await environment.persistResolution!(record, renderResolutionCard(record));
+  const index = normalizeResolutionIndex(environment.readResolutionIndex!());
+  await appendResolutionLocator({
+    resolutionId, domain: record.domain, status: record.status, actorUuids: [...record.actorUuids],
+    documentUuid, recordPath: "flags.witch-iron.resolution", updatedAt: now,
+    links: links.map(({ relation: linkRelation, resolutionId: linkedId }) => ({ relation: linkRelation, resolutionId: linkedId })),
+  }, index.revision, environment.readResolutionIndex!, environment.writeResolutionIndex!);
+  return { ok: true, commandType: command.type, data: record, events: [createdEvent] };
+}
+
+async function canViewResolution(
+  record: ResolutionRecordV1,
+  environment: CommandEnvironment,
+): Promise<boolean> {
+  for (const actorUuid of record.actorUuids) {
+    const actor = await environment.resolveActor(actorUuid);
+    if (actor?.documentName === "Actor" && actorOwnedByEnvironmentUser(actor, environment)) return true;
+  }
+  return false;
+}
+
+async function findResolutionDefault(resolutionId: string): Promise<{ record: ResolutionRecordV1; documentUuid: string } | undefined> {
+  for (const message of game.messages ?? []) {
+    const record = (message as any).flags?.["witch-iron"]?.resolution
+      ?? (message as any).flags?.witchIron?.resolution;
+    if (record?.resolutionId === resolutionId) return { record: validateResolutionRecord(record), documentUuid: message.uuid };
+    const workflowRecords = (message as any).flags?.witchIron?.combatWorkflow?.resolutionRecords;
+    if (Array.isArray(workflowRecords)) {
+      const workflowRecord = workflowRecords.find((entry: ResolutionRecordV1) => entry?.resolutionId === resolutionId);
+      if (workflowRecord) return { record: validateResolutionRecord(workflowRecord), documentUuid: message.uuid };
+    }
+  }
+  for (const actor of game.actors ?? []) {
+    const effectRecords = (actor as any).system?.effects?.resolutionRecords;
+    if (!Array.isArray(effectRecords)) continue;
+    const effectRecord = effectRecords.find((entry: ResolutionRecordV1) => entry?.resolutionId === resolutionId);
+    if (effectRecord) return { record: validateResolutionRecord(effectRecord), documentUuid: actor.uuid };
+  }
+  const medical = normalizeMedicalState(environmentMedicalSetting());
+  for (const treatment of medical.treatmentCases) {
+    const record = treatment.resolutionRecords?.find((entry) => entry.resolutionId === resolutionId);
+    if (record) return {
+      record: validateResolutionRecord(record),
+      documentUuid: `Setting.witch-iron.medicalState.Case.${treatment.caseId}`,
+    };
+  }
+  return undefined;
+}
+
+async function findResolutionByCommandIdDefault(commandId: string): Promise<{ record: ResolutionRecordV1; documentUuid: string } | undefined> {
+  for (const message of game.messages ?? []) {
+    const record = (message as any).flags?.["witch-iron"]?.resolution
+      ?? (message as any).flags?.witchIron?.resolution;
+    if (record?.commandId === commandId) return { record: validateResolutionRecord(record), documentUuid: message.uuid };
+    const workflowRecords = (message as any).flags?.witchIron?.combatWorkflow?.resolutionRecords;
+    if (Array.isArray(workflowRecords)) {
+      const workflowRecord = workflowRecords.find((entry: ResolutionRecordV1) => entry?.commandId === commandId);
+      if (workflowRecord) return { record: validateResolutionRecord(workflowRecord), documentUuid: message.uuid };
+    }
+  }
+  for (const actor of game.actors ?? []) {
+    const effectRecords = (actor as any).system?.effects?.resolutionRecords;
+    if (!Array.isArray(effectRecords)) continue;
+    const effectRecord = effectRecords.find((entry: ResolutionRecordV1) => entry?.commandId === commandId);
+    if (effectRecord) return { record: validateResolutionRecord(effectRecord), documentUuid: actor.uuid };
+  }
+  const medical = normalizeMedicalState(environmentMedicalSetting());
+  for (const treatment of medical.treatmentCases) {
+    const record = treatment.resolutionRecords?.find((entry) => entry.commandId === commandId);
+    if (record) return {
+      record: validateResolutionRecord(record),
+      documentUuid: `Setting.witch-iron.medicalState.Case.${treatment.caseId}`,
+    };
+  }
+  return undefined;
+}
+
+function environmentMedicalSetting(): unknown {
+  return game.settings.get("witch-iron", MEDICAL_SETTING);
+}
+
+function sameCheckRollCommand(
+  record: ResolutionRecordV1,
+  command: Extract<WitchIronCommand, { type: "check.rollV2" }>,
+): boolean {
+  if (record.domain !== "check" || record.commandType !== "check.rollV2"
+    || record.inputSnapshot.kind !== "check" || record.outputSnapshot?.kind !== "check") return false;
+  const input = record.inputSnapshot;
+  return input.previewId === command.previewId
+    && input.contextDigest === command.contextDigest
+    && stableStringify([...input.selectedIds].sort()) === stableStringify([...command.selectedIds].sort())
+    && input.reverse === (command.reverse === true)
+    && input.luckModifier === (command.luckModifier ?? 0)
+    && (command.roll === undefined
+      ? input.originalRollIntent === "system"
+      : input.originalRollIntent === "manual" && record.outputSnapshot.originalRoll === command.roll);
+}
+
+function assertCurrentResolutionSources(actor: FoundryActorDocument, record: ResolutionRecordV1): void {
+  for (const source of record.sourceRevisions) {
+    if (source.revisionKind === "actor") {
+      const actual = `actor-${stableRuleDigest([
+        actor.uuid, actor.system.conditions ?? [], actor.system.effects ?? null, actor.system.inventory ?? null,
+      ])}`;
+      if (source.documentUuid !== actor.uuid || source.revision !== actual) throw new Error("RESOLUTION_SOURCE_REVISION_STALE");
+      continue;
+    }
+    if (source.revisionKind === "item") {
+      const item = [...actor.items].find((entry) => entry.uuid === source.documentUuid);
+      if (!item) throw new Error("RESOLUTION_SOURCE_REVISION_STALE");
+      const actual = /^-?\d+$/.test(source.revision)
+        ? String(item.system.revision ?? 0)
+        : `item-${stableRuleDigest([
+          item.uuid, item.system.catalogId, item.system.quantity, item.system.inventoryLocation,
+          item.system.equipped, item.system.configurationStatus, item.system.traitIds,
+        ])}`;
+      if (source.revision !== actual) throw new Error("RESOLUTION_SOURCE_REVISION_STALE");
+      continue;
+    }
+    throw new Error("RESOLUTION_SOURCE_REVISION_STALE");
+  }
+}
+
+async function ensureResolutionIndexed(
+  record: ResolutionRecordV1,
+  documentUuid: string,
+  environment: CommandEnvironment,
+): Promise<void> {
+  const index = normalizeResolutionIndex(environment.readResolutionIndex!());
+  if (index.locators.some((entry) => entry.resolutionId === record.resolutionId)) return;
+  await appendResolutionLocator({
+    resolutionId: record.resolutionId, domain: record.domain, status: record.status,
+    actorUuids: [...record.actorUuids], documentUuid,
+    recordPath: "flags.witch-iron.resolution", updatedAt: record.updatedAt,
+    links: record.links.map(({ relation, resolutionId }) => ({ relation, resolutionId })),
+  }, index.revision, environment.readResolutionIndex!, environment.writeResolutionIndex!);
+}
+
+async function persistResolutionDefault(record: ResolutionRecordV1, content: string): Promise<string> {
+  const message = await ChatMessage.create({
+    speaker: ChatMessage.getSpeaker(),
+    content,
+    flags: { "witch-iron": { type: "resolution", resolution: structuredClone(record) } },
+  });
+  return message.uuid;
+}
+
+function renderResolutionCard(record: ResolutionRecordV1): string {
+  const output = record.outputSnapshot?.kind === "check" ? record.outputSnapshot : undefined;
+  const traces = record.evaluation?.traces ?? [];
+  return `<article class="witch-iron chat-card resolution-card" data-resolution-id="${escapeHtml(record.resolutionId)}">
+    <header><strong>${record.status === "provisional" ? "Provisional " : ""}Check Resolution</strong></header>
+    ${output ? `<dl><dt>Roll</dt><dd>${output.roll}</dd><dt>Target</dt><dd>${output.modifiedTarget}%</dd><dt>Hits</dt><dd>${signedNumber(output.hits)}</dd><dt>Outcome</dt><dd>${escapeHtml(output.outcome)}</dd></dl>` : ""}
+    <details class="wi-rule-traces"><summary>Rule contributions</summary><ul>
+      ${traces.map((trace) => `<li aria-label="${escapeHtml(`${trace.state} ${trace.source.label} ${trace.numericContribution ?? 0}`)}"><strong>${escapeHtml(trace.source.label)}</strong> · ${escapeHtml(trace.state)}${trace.numericContribution === undefined ? "" : ` · ${signedNumber(trace.numericContribution)}`}</li>`).join("") || "<li>No declarative contributions</li>"}
+    </ul></details>
+  </article>`;
+}
+
+function appendCorrectionGrantTrace(
+  evaluation: ResolutionRecordV1["evaluation"],
+  grant: import("@witch-iron/contracts").SituationalModifierGrantV1,
+  kind: "targetGrant" | "hitsGrant",
+): ResolutionRecordV1["evaluation"] {
+  if (!evaluation) return undefined;
+  const next = structuredClone(evaluation) as import("@witch-iron/contracts").RuleEvaluationResultV1;
+  const value = kind === "targetGrant" ? grant.targetDelta : grant.hitsDelta;
+  const traceId = `trace:correction:${grant.grantId}:${kind}`;
+  (next as any).evaluationId = `${evaluation.evaluationId}:correction:${grant.grantId}`;
+  (next as any).traces = [...next.traces, {
+    schemaVersion: 1, traceId, ordinal: next.traces.length,
+    ruleKey: kind === "targetGrant" ? "grant.situational.checkTarget" : "grant.situational.checkHits",
+    ruleKind: "numeric", phase: kind === "targetGrant" ? "checkTarget" : "checkSuccessHits",
+    selector: kind === "targetGrant" ? { kind: "checkTarget", field: "percent" } : { kind: "checkSuccessHits", field: "hits" },
+    source: {
+      sourceInstanceId: `grant:${grant.grantId}:${kind}`, kind: "situationalGrant", role: "situationalGrant",
+      ruleKey: kind === "targetGrant" ? "grant.situational.checkTarget" : "grant.situational.checkHits",
+      actorUuid: grant.actorUuid, stableSourceId: grant.grantId, sourceRevision: String(grant.revision),
+      rating: 1, numericValue: value, label: grant.label,
+    },
+    state: "applied", priority: 10,
+    stackingGroup: kind === "targetGrant" ? "grant.situational.checkTarget" : "grant.situational.checkHits",
+    predicateResult: true, numericContribution: value, reasonCode: "APPLIED", relatedTraceIds: [],
+  }];
+  if (kind === "targetGrant") (next as any).targetDelta += value;
+  else (next as any).successHitsDelta += value;
+  return freezeDeep(next);
+}
+
+function validateNote(value: string): void {
+  if (!value.trim() || value.length > 500 || /[<>]/.test(value)) throw new Error("RESOLUTION_NOTE_INVALID");
+}
+function escapeHtml(value: string): string {
+  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+function signedNumber(value: number): string { return value >= 0 ? `+${value}` : String(value); }
 
 function freezeDeep<T>(value: T): T {
   if (value && typeof value === "object" && !Object.isFrozen(value)) {
