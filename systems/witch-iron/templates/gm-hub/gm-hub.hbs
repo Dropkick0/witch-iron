@@ -1,5 +1,5 @@
-<form class="gm-hub-shell" data-tooltip-direction="UP">
-  <header class="gm-hub-target-bar">
+<form class="gm-hub-shell wi-app-shell{{#if (eq state.activeTab "harm")}} is-harm-prototype{{/if}}" data-tooltip-direction="UP" data-wi-surface="{{surfaceId}}">
+  {{#unless (eq state.activeTab "harm")}}<header class="gm-hub-target-bar">
     <strong><i class="fa-solid fa-crosshairs"></i> Targets</strong>
     <select name="targetMode" aria-label="Target mode">
       <option value="selectedTokens">Selected Tokens</option>
@@ -10,17 +10,23 @@
       <option value="sceneActors">Scene Actors</option>
       <option value="savedGroup">Saved Group</option>
     </select>
-    <input name="actorUuids" placeholder="Actor UUIDs (comma separated)" aria-label="Actor UUIDs">
-    <label>Random <input name="randomCount" type="number" min="1" step="1" value="1"></label>
-    <input name="sceneUuid" placeholder="Scene UUID" aria-label="Scene UUID">
-    <input name="savedGroupId" placeholder="Saved group ID" aria-label="Saved group ID">
-    <label>Mob <select name="mobFilter"><option value="include">Include</option><option value="exclude">Exclude</option><option value="only">Only</option></select></label>
-    <label>Has Condition <select name="conditionFilterId"><option value="">Any</option>{{#each conditionIds}}<option value="{{id}}">{{label}}</option>{{/each}}</select></label>
+    <details data-wi-level="advanced" class="gm-hub-target-disclosure wi-local-disclosure">
+      <summary>Advanced targeting</summary>
+      <div class="gm-hub-target-advanced">
+        <input name="actorUuids" placeholder="Actor UUIDs (comma separated)" aria-label="Actor UUIDs">
+        <label>Random <input name="randomCount" type="number" min="1" step="1" value="1"></label>
+        <input name="sceneUuid" placeholder="Scene UUID" aria-label="Scene UUID">
+        <input name="savedGroupId" placeholder="Saved group ID" aria-label="Saved group ID">
+        <label>Mob <select name="mobFilter"><option value="include">Include</option><option value="exclude">Exclude</option><option value="only">Only</option></select></label>
+        <label>Has Condition <select name="conditionFilterId"><option value="">Any</option>{{#each conditionIds}}<option value="{{id}}">{{label}}</option>{{/each}}</select></label>
+      </div>
+    </details>
     <button type="button" data-action="togglePin" title="Pin window"><i class="fa-solid fa-thumbtack"></i></button>
     <button type="button" data-action="toggleCompact" title="Compact layout"><i class="fa-solid fa-compress"></i></button>
     <button type="button" data-action="resetPosition" title="Reset window position"><i class="fa-solid fa-arrows-rotate"></i></button>
     <button type="button" data-action="openShop" title="Open Trappings Shop for selected Actor"><i class="fa-solid fa-scale-balanced"></i></button>
-  </header>
+    <button type="button" data-action="openShowroom" title="Open UI component showroom" aria-label="Open UI component showroom"><i class="fa-solid fa-swatchbook"></i></button>
+  </header>{{/unless}}
 
   <nav class="gm-hub-tabs" aria-label="GM Hub sections">
     {{#each tabs}}<button type="button" data-action="selectTab" data-tab="{{id}}" class="{{#if active}}active{{/if}}"><i class="fa-solid {{icon}}"></i><span>{{label}}</span></button>{{/each}}
@@ -32,7 +38,7 @@
       <section class="gm-hub-medical">
         <header><h2>Medicine, Disease &amp; Recovery</h2><button type="button" data-action="openMedicine"><i class="fa-solid fa-kit-medical"></i> Open selected Actor</button></header>
         {{#if medicalProfile}}
-          <p><strong>{{medicalActorName}}</strong> · {{medicalProfile.injuries.length}} Injuries · {{medicalProfile.diseases.length}} Diseases · mortality total {{medicalProfile.mortalityTotal}}</p>
+          <p><strong>{{medicalActorName}}</strong> · {{medicalProfile.injuries.length}} Injuries · {{medicalProfile.diseases.length}} Diseases</p>
           <h3>Pending Treatment</h3>
           {{#each medicalProfile.activeTreatmentCases}}<p><strong>{{kind}}</strong> — {{phase}} — target {{targetHits}} Hits</p>{{else}}<p>No pending treatment cases.</p>{{/each}}
           <h3>Diseases</h3>
@@ -46,12 +52,96 @@
             <button type="button" data-action="resolveMedicalRest"><i class="fa-solid fa-moon"></i> Resolve Rest / Night</button>
           <button type="button" data-action="recoverMedicalTrauma"><i class="fa-solid fa-dice-d6"></i> Recover Trauma</button>
         </div>
-        <p class="hint">Treatment, nightly resolution, rest, mortality, and recovery execute through revisioned medical commands. Open the Actor Medicine tab for treatment, Condition care, and Disease actions.</p>
+        <p class="hint">Treatment, nightly resolution, rest, end-round hazards, and recovery execute through revisioned medical commands. Open the Actor Medicine tab for treatment, Condition care, and Disease actions.</p>
       </section>
     {{else if (eq state.activeTab "history")}}
       <section class="gm-hub-history">
         <header><h2>Immutable Batch History</h2><button type="button" data-action="refreshHistory"><i class="fa-solid fa-rotate"></i> Refresh</button></header>
         {{#each history}}<article><strong>{{providerId}}</strong> · {{state}} · {{timestamp}}<div>{{batchId}}</div>{{#each targets}}<p><strong>{{displayName}}</strong> — {{state}} — {{summary}}</p>{{/each}}</article>{{else}}<p>No Hub batches yet.</p>{{/each}}
+      </section>
+    {{else if (eq state.activeTab "harm")}}
+      <section class="wi-harm-command-center" data-wi-prototype="gm-hub-harm" data-active-stage="{{harmStage}}">
+        <header class="wi-task-masthead">
+          <h2>Harm &amp; Wear</h2>
+          <nav class="wi-stage-rail" aria-label="Harm and Wear stages">
+            <button type="button" data-action="goToHarmStage" data-stage="task" aria-pressed="{{eq harmStage "task"}}"><b>1</b> Task</button>
+            <button type="button" data-action="goToHarmStage" data-stage="targets" aria-pressed="{{eq harmStage "targets"}}"><b>2</b> Targets</button>
+            <button type="button" data-action="goToHarmStage" data-stage="configure" aria-pressed="{{eq harmStage "configure"}}"><b>3</b> Configure</button>
+            <button type="button" data-action="goToHarmStage" data-stage="preview" aria-pressed="{{eq harmStage "preview"}}" {{#unless preview}}disabled{{/unless}}><b>4</b> Preview</button>
+          </nav>
+        </header>
+
+        {{#if (eq harmStage "task")}}<section class="wi-task-stage" aria-labelledby="wi-harm-task-title">
+          <header><h3 id="wi-harm-task-title">Choose an operation</h3></header>
+          <div class="wi-task-tile-grid">
+            {{#each harmTasks}}<button type="button" data-action="selectProvider" data-provider="{{id}}" aria-pressed="{{selected}}" {{#unless availability.enabled}}disabled{{/unless}}><i class="fa-solid {{icon}}" aria-hidden="true"></i><span><strong>{{label}}</strong><small>{{availability.reason}}</small></span></button>{{/each}}
+          </div>
+        </section>{{/if}}
+
+        {{#if (eq harmStage "targets")}}<section class="wi-task-stage" aria-labelledby="wi-harm-target-title">
+          <header><h3 id="wi-harm-target-title">Confirm targets</h3></header>
+          <input type="hidden" name="targetMode" value="selectedTokens">
+          <div class="wi-target-chip-row">
+            {{#each selectedTargetChips}}<span class="wi-target-chip"><img src="{{img}}" alt=""><strong>{{name}}</strong><i class="fa-solid fa-check" aria-hidden="true"></i></span>{{else}}<span class="wi-empty-row"><i class="fa-solid fa-crosshairs"></i><strong>No Tokens selected.</strong><span>Control one or more Tokens on the canvas.</span></span>{{/each}}
+          </div>
+          <details class="wi-local-disclosure" data-wi-level="advanced"><summary>Advanced targeting</summary>
+            <label>Target mode <select name="targetMode"><option value="selectedTokens">Selected Tokens</option><option value="chosenPlayerCharacters">Chosen player characters</option><option value="allPlayerCharacters">All player characters</option><option value="sceneActors">Scene Actors</option></select></label>
+          </details>
+          <footer class="wi-task-step__action"><button type="button" class="wi-primary-action" data-action="goToHarmStage" data-stage="configure" {{#unless hasSelectedTargets}}disabled{{/unless}}>Continue</button></footer>
+        </section>{{/if}}
+
+        {{#if (eq harmStage "configure")}}<section class="wi-task-stage" aria-labelledby="wi-harm-input-title">
+          <input type="hidden" name="targetMode" value="selectedTokens">
+          <header><h3 id="wi-harm-input-title">{{provider.label}}</h3><span>{{selectedTargetChips.length}} target{{#unless (eq selectedTargetChips.length 1)}}s{{/unless}}</span></header>
+          {{#if isHarm}}
+            {{#if isDirectInjury}}
+              <div class="wi-composed-fields">
+                <label>Canonical Injury <input name="injuryTargetId" value="head-skull" aria-label="Canonical Injury target"></label>
+                <label>Severity rank <input name="damage" type="number" min="1" max="10" step="1" value="3"></label>
+                <label class="wide">Player-facing note <input name="publicNote" placeholder="Optional context for the resulting Injury"></label>
+              </div>
+            {{else}}
+              <div class="wi-harm-composer">
+                <fieldset><legend>Damage</legend>
+                  <label class="wi-segment-choice"><input type="radio" name="damageSourceKind" value="fixed" checked><span>Fixed</span></label>
+                  <label class="wi-segment-choice"><input type="radio" name="damageSourceKind" value="dice"><span>Dice</span></label>
+                  <label class="wi-segment-choice"><input type="radio" name="damageSourceKind" value="fixedPlusDice"><span>Fixed + Dice</span></label>
+                  <div class="wi-inline-numbers"><label>Amount <input name="damage" type="number" min="0" step="1" value="6"></label><label>Dice <input name="diceCount" type="number" min="0" step="1" value="0"></label><label>d <input name="dieFaces" type="number" min="1" step="1" value="6"></label></div>
+                </fieldset>
+                <fieldset><legend>Location</legend>
+                  <label>Method <select name="locationKind"><option value="general">Choose location</option><option value="randomGeneral">Random general location</option><option value="randomSpecific">Random specific location</option><option value="canonicalTarget">Canonical Injury target</option></select></label>
+                  <label>Location <select name="location"><option value="torso">Torso</option>{{#each locations}}{{#unless (eq id "torso")}}<option value="{{id}}">{{label}}</option>{{/unless}}{{/each}}</select></label>
+                </fieldset>
+              </div>
+              <details class="wi-local-disclosure" data-wi-level="advanced"><summary>Advanced damage options</summary><div class="wi-composed-fields">
+                <label>Damage roll policy <select name="rollPolicy"><option value="shared">One shared roll</option><option value="perTarget">Roll per target</option></select></label>
+                <label>Location roll policy <select name="locationRollPolicy"><option value="perTarget">Per target</option><option value="shared">Shared</option></select></label>
+                <label>Area radius (ft) <input name="areaRadiusFeet" type="number" min="0" max="500" step="5" value="0"></label>
+                {{#if isIncomingHarm}}<label>Weapon Battle Wear <input name="weaponWear" type="number" min="0" step="1" value="0"></label>{{/if}}
+                <label class="wide">Authoritative override reason <textarea name="reason" placeholder="Required only for a correction or bypass"></textarea></label>
+                <label>Visibility <select name="visibility"><option value="public">Public</option><option value="gmOnly">GM only</option><option value="whisperAffectedOwners">Affected owners</option><option value="auditOnly">Audit only</option></select></label>
+              </div></details>
+              <details class="wi-debug-inspector" data-wi-level="debug"><summary>Debug sources and revisions</summary><div class="wi-composed-fields"><label>Attacker Actor UUID <input name="attackerActorUuid"></label><label>Weapon Item UUID <input name="weaponItemUuid"></label><label>Combat Message UUID <input name="workflowMessageUuid"></label><label>Armor allocations <textarea name="armorWearAllocations"></textarea></label><label>Canonical target ID <input name="injuryTargetId"></label></div></details>
+            {{/if}}
+          {{/if}}
+          {{#if isWear}}
+            <div class="wi-composed-fields">
+              <label class="wide">Equipment <select name="itemUuid">{{#each selectedTargetItems}}<option value="{{uuid}}">{{actorName}} · {{name}} ({{type}})</option>{{else}}<option value="">Select a target with equipment</option>{{/each}}</select></label>
+              <label>Wear to apply <input name="wear" type="number" min="0" step="1" value="1"></label>
+              <label>Armor location <select name="location"><option value="">Weapon / whole Item</option>{{#each locations}}<option value="{{id}}">{{label}}</option>{{/each}}</select></label>
+              {{#if (eq provider.id "wear.correct")}}<label class="wide">Correction reason <textarea name="reason" required></textarea></label>{{/if}}
+            </div>
+          {{/if}}
+          <footer class="wi-task-step__action"><button type="submit" class="wi-primary-action" data-action="prepare" {{#unless availability.available}}disabled{{/unless}} {{#unless provider.availability.enabled}}disabled{{/unless}}><i class="fa-solid fa-eye"></i> Preview Consequences</button></footer>
+        </section>{{/if}}
+
+        {{#if (eq harmStage "preview")}}<section class="wi-task-stage wi-preview-stage" aria-labelledby="wi-harm-preview-title">
+          <header><h3 id="wi-harm-preview-title">Authoritative Preview</h3><span>Nothing changes until commit.</span></header>
+          {{#if preview}}
+            <div class="wi-consequence-list">{{#each previewTargets}}<article class="{{#unless legal}}is-danger{{/unless}}"><strong>{{displayName}}</strong><span>{{consequence}}</span>{{#each warnings}}<small>{{this}}</small>{{/each}}</article>{{/each}}</div>
+            <footer class="wi-prototype-actions"><button type="button" data-action="cancelPreview">Discard</button><button type="button" class="wi-primary-action" data-action="apply">Apply to {{previewTargets.length}}</button></footer>
+          {{else}}<p class="wi-empty-state"><strong>No preview prepared.</strong><span>Choose a task, confirm targets, and preview the exact result.</span></p>{{/if}}
+        </section>{{/if}}
       </section>
     {{else}}
       <section class="gm-hub-procedure">
@@ -65,14 +155,23 @@
             <label>Rating / amount <input name="rating" type="number" min="1" step="1" value="1"></label>
             <label>Location <select name="location"><option value="">None</option>{{#each locations}}<option value="{{id}}">{{label}}</option>{{/each}}</select></label>
             {{/if}}
-            {{#if isContributionAction}}
-            <label class="wide">Exact contribution IDs <textarea name="contributionIds" placeholder="Actor.uuid = contribution-id" required></textarea></label>
-            {{/if}}
-            {{#unless isReconcile}}
-            <label>Source <select name="sourceKind"><option value="gmManual">GM Manual</option><option value="environmental">Environmental</option></select></label>
-            <label class="wide">Source label <input name="sourceLabel" value="GM Operations Hub"></label>
-            {{/unless}}
-            <label class="wide">Audit reason <textarea name="reason"></textarea></label>
+            <details class="wide gm-hub-audit-disclosure wi-local-disclosure" {{#if isContributionAction}}open{{/if}}{{#if isReconcile}}open{{/if}}>
+              <summary>Advanced / Audit</summary>
+              <div class="gm-hub-audit-fields">
+                {{#if isContributionAction}}
+                <label class="wide">Exact contribution IDs <textarea name="contributionIds" placeholder="Actor.uuid = contribution-id" required></textarea></label>
+                {{/if}}
+                {{#if isConditionRating}}
+                <label>Source <select name="sourceKind"><option value="gmManual">GM Manual</option><option value="environmental">Environmental</option></select></label>
+                <label>Source label <input name="sourceLabel" value="GM Operations Hub"></label>
+                <label class="wide">Public note <textarea name="publicNote" placeholder="Optional player-facing context"></textarea></label>
+                <label class="wide">GM audit note <textarea name="gmAuditNote" placeholder="Optional internal context"></textarea></label>
+                {{/if}}
+                {{#if isReconcile}}
+                <label class="wide">Required reconciliation reason <textarea name="reason" required></textarea></label>
+                {{/if}}
+              </div>
+            </details>
           </div>
         {{/if}}
         {{#if isQuarrel}}
@@ -125,26 +224,36 @@
             <label>Fixed Damage <input name="damage" type="number" min="0" step="1" value="0"></label>
             <label>Dice count <input name="diceCount" type="number" min="0" step="1" value="0"></label>
             <label>Die faces <input name="dieFaces" type="number" min="1" step="1" value="6"></label>
-            <label class="wide">Attacker Actor UUID <input name="attackerActorUuid"></label>
-            <label class="wide">Equipped Weapon Item UUID <input name="weaponItemUuid"></label>
-            <label class="wide">Existing combat ChatMessage UUID <input name="workflowMessageUuid"></label>
             <label>Location mode <select name="locationKind"><option value="general">General</option><option value="canonicalTarget">Canonical target</option><option value="randomGeneral">Random general</option><option value="randomSpecific">Random specific</option></select></label>
             <label>Location <select name="location">{{#each locations}}<option value="{{id}}">{{label}}</option>{{/each}}</select></label>
             <label>Location roll <select name="locationRollPolicy"><option value="perTarget">Per target</option><option value="shared">Shared</option></select></label>
             <label>Weapon Battle Wear <input name="weaponWear" type="number" min="0" step="1" value="0"></label>
             <label>Roll policy <select name="rollPolicy"><option value="shared">Shared roll</option><option value="perTarget">Per target</option></select></label>
             <label>Independent Area radius (ft) <input name="areaRadiusFeet" type="number" min="0" max="500" step="5" value="0"></label>
-            <label class="wide">Armor Wear allocations <textarea name="armorWearAllocations" placeholder="Actor UUID | Armor Item UUID | torso | 1"></textarea></label>
-            <label class="wide">Canonical Injury target ID <input name="injuryTargetId" placeholder="e.g. left-eye"></label>
-            <label class="wide">GM bypass reason <textarea name="reason"></textarea></label>
+            <details class="wide gm-hub-audit-disclosure wi-local-disclosure" {{#if isFinalDamage}}open{{/if}}{{#if isDirectInjury}}open{{/if}}>
+              <summary>Advanced / Audit</summary>
+              <div class="gm-hub-audit-fields">
+                <label class="wide">Attacker Actor UUID <input name="attackerActorUuid"></label>
+                <label class="wide">Equipped Weapon Item UUID <input name="weaponItemUuid"></label>
+                <label class="wide">Existing combat ChatMessage UUID <input name="workflowMessageUuid"></label>
+                <label class="wide">Armor Wear allocations <textarea name="armorWearAllocations" placeholder="Actor UUID | Armor Item UUID | torso | 1"></textarea></label>
+                <label class="wide">Canonical Injury target ID <input name="injuryTargetId" placeholder="e.g. left-eye"></label>
+                <label class="wide">GM bypass reason <textarea name="reason" {{#if isFinalDamage}}required{{/if}}></textarea></label>
+              </div>
+            </details>
           </div>
         {{/if}}
         {{#if isWear}}
           <div class="gm-hub-grid">
-            <label class="wide">Embedded Item UUID <input name="itemUuid" required></label>
             <label>Wear <input name="wear" type="number" min="0" step="1" value="1"></label>
             <label>Armor location <select name="location"><option value="">Weapon / none</option>{{#each locations}}<option value="{{id}}">{{label}}</option>{{/each}}</select></label>
-            <label class="wide">Correction reason <textarea name="reason"></textarea></label>
+            <details class="wide gm-hub-audit-disclosure wi-local-disclosure" open>
+              <summary>Advanced / Audit</summary>
+              <div class="gm-hub-audit-fields">
+                <label class="wide">Embedded Item UUID <input name="itemUuid" required></label>
+                <label class="wide">Correction reason <textarea name="reason"></textarea></label>
+              </div>
+            </details>
           </div>
         {{/if}}
         {{#if isMob}}<p>Preview the selected Mob’s authoritative projection or current Rout checkpoint. These controls do not invent a Rout result.</p>{{/if}}

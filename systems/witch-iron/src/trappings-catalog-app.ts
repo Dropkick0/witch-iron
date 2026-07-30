@@ -50,7 +50,7 @@ export class TrappingsCatalogApp extends Base {
     const entry = api().inventory.catalog.get(catalogId);
     if (!entry) return ui.notifications.error("Catalog entry not found.");
     const DialogV2 = (foundry.applications.api as unknown as { DialogV2: { wait(options: Record<string, unknown>): Promise<unknown> } }).DialogV2;
-    await DialogV2.wait({ window: { title: entry.name }, content: inspectHtml(entry), buttons: [{ action: "close", label: "Close", default: true }] });
+    await DialogV2.wait({ classes: ["witch-iron", "wi-dialog"], window: { title: entry.name }, content: inspectHtml(entry), buttons: [{ action: "close", label: "Close", default: true }] });
   }
   private async add(catalogId: string): Promise<void> {
     if (!this.actorUuid) return ui.notifications.error("Open the Catalog from an Actor sheet to add an Item.");

@@ -2,6 +2,7 @@ import { ABILITY_IDS, HIT_LOCATIONS, type ArmorData, type HitLocation, type Weap
 import { armorDurability, procedureForInjuryId, weaponDurability } from "@witch-iron/rules";
 import { DISEASES } from "@witch-iron/rules";
 import { createCommandId } from "../ids.ts";
+import { startAttackWithWeapon } from "../weapon-use.ts";
 
 const ItemSheetBase = foundry.applications.api.HandlebarsApplicationMixin(
   foundry.applications.sheets.ItemSheetV2,
@@ -21,7 +22,7 @@ function label(id: string): string {
 abstract class WitchIronItemSheet extends ItemSheetBase {
   static DEFAULT_OPTIONS = {
     classes: ["witch-iron", "item-sheet"],
-    position: { width: 620, height: 680 },
+    position: { width: 700, height: 720 as number | "auto" },
     tag: "form",
     form: { closeOnSubmit: false, submitOnChange: true },
   };
@@ -51,14 +52,88 @@ abstract class WitchIronItemSheet extends ItemSheetBase {
 }
 
 export class WeaponSheet extends WitchIronItemSheet {
+  static DEFAULT_OPTIONS = {
+    classes: ["witch-iron", "item-sheet", "wi-weapon-sheet"],
+    position: { width: 760, height: 620 },
+    tag: "form",
+    form: { closeOnSubmit: false, submitOnChange: true },
+    actions: {
+      setWeaponMode(this: WeaponSheet, _event: PointerEvent, target: HTMLElement) {
+        const mode = target.dataset.mode;
+        this.presentationMode = mode === "advanced" || mode === "debug" ? mode : "normal";
+        void (this as unknown as { render(options?: boolean): Promise<unknown> }).render(true);
+      },
+      async useWeapon(this: WeaponSheet) {
+        const actor = this.item.parent;
+        if (actor?.documentName !== "Actor") return ui.notifications.warn("Place this Weapon on an Actor before using it.");
+        await startAttackWithWeapon(actor, this.item.id);
+      },
+      async toggleWeaponEquipped(this: WeaponSheet) {
+        const actor = this.item.parent;
+        if (actor?.documentName !== "Actor") return ui.notifications.warn("Place this Weapon on an Actor before equipping it.");
+        const result = await game.witchIron!.api.commands.execute({
+          type: "inventory.equip",
+          commandId: createCommandId(),
+          actorUuid: actor.uuid,
+          expectedRevision: Number(actor.system.inventory?.revision ?? 0),
+          itemId: this.item.id,
+          equipped: this.item.system.equipped !== true,
+        });
+        if (!result.ok) ui.notifications.error(result.error ?? "The Weapon state could not be changed.");
+      },
+      async progressWeapon(this: WeaponSheet, _event: PointerEvent, target: HTMLElement) {
+        const actor = this.item.parent;
+        if (actor?.documentName !== "Actor") return ui.notifications.warn("Place this Weapon on an Actor before changing readiness.");
+        const kind = target.dataset.kind === "ready" ? "ready" : "reload";
+        const result = await game.witchIron!.api.commands.execute({
+          type: `inventory.${kind}.advance`,
+          commandId: createCommandId(),
+          actorUuid: actor.uuid,
+          expectedRevision: Number(actor.system.inventory?.revision ?? 0),
+          itemId: this.item.id,
+          attacks: 1,
+        } as any);
+        if (!result.ok) ui.notifications.error(result.error ?? `The Weapon could not ${kind}.`);
+      },
+    },
+  };
   static PARTS = { main: { template: "systems/witch-iron/templates/item/weapon.hbs" } };
+  presentationMode: "normal" | "advanced" | "debug" = "normal";
 
   async _prepareContext(options: Record<string, unknown>): Promise<Record<string, unknown>> {
     const system = this.item.system as WeaponData;
+    const parent = this.item.parent?.documentName === "Actor" ? this.item.parent : undefined;
+    const use = system.weaponUse ?? {
+      loadedShots: 0,
+      shotCapacity: 0,
+      reloadAttacksRequired: 0,
+      reloadAttacksSpent: 0,
+      readyAttacksRequired: 0,
+      readyAttacksSpent: 0,
+    };
+    const requiresReload = use.shotCapacity > 0 && use.loadedShots === 0;
+    const requiresReady = use.readyAttacksSpent < use.readyAttacksRequired;
+    const primaryAction = requiresReload
+      ? { label: `Reload ${use.reloadAttacksSpent}/${use.reloadAttacksRequired}`, action: "progressWeapon", kind: "reload", icon: "fa-arrows-rotate" }
+      : requiresReady
+        ? { label: `Ready ${use.readyAttacksSpent}/${use.readyAttacksRequired}`, action: "progressWeapon", kind: "ready", icon: "fa-hand" }
+        : { label: "Attack", action: "useWeapon", icon: "fa-crosshairs" };
     return {
       ...await super._prepareContext(options),
       durability: weaponDurability(system),
-      traitIdsText: system.traitIds.join(", "),
+      presentationMode: this.presentationMode,
+      normalMode: this.presentationMode === "normal",
+      advancedMode: this.presentationMode === "advanced",
+      debugMode: this.presentationMode === "debug",
+      owner: Boolean(parent && (game.user.isGM || parent.testUserPermission?.(game.user, "OWNER") === true)),
+      actorName: parent?.name,
+      primaryAction,
+      readinessLabel: system.equipped
+        ? requiresReload ? "Unloaded" : requiresReady ? "Needs Ready Action" : "Ready"
+        : "Carried",
+      ammunitionLabel: use.shotCapacity > 0 ? `${use.loadedShots}/${use.shotCapacity} loaded` : "No ammunition",
+      qualityChips: (system.traitIds ?? []).map((id) => ({ id, label: id.replace(/[-:]/gu, " ").replace(/\b\w/gu, (letter) => letter.toUpperCase()) })),
+      traitIdsText: (system.traitIds ?? []).join(", "),
       attackModes: ["melee", "ranged"].map((id) => ({ id, label: label(id), selected: (system.attackMode ?? "melee") === id })),
       checkStats: [...ABILITY_IDS, "score"].map((id) => ({ id, label: label(id), selected: (system.checkStatId ?? "muscle") === id })),
       damageBonusStats: ["muscle", "quickness", "none"].map((id) => ({ id, label: id === "none" ? "None (fixed)" : label(id), selected: (system.damageBonusStatId ?? "muscle") === id })),
@@ -121,7 +196,7 @@ export class ArmorSheet extends WitchIronItemSheet {
 export class InjurySheet extends WitchIronItemSheet {
   static DEFAULT_OPTIONS = {
     classes: ["witch-iron", "item-sheet"],
-    position: { width: 620, height: 680 },
+    position: { width: 700, height: 720 },
     tag: "form",
     form: { closeOnSubmit: false, submitOnChange: true },
     actions: {
@@ -159,15 +234,23 @@ export class InjurySheet extends WitchIronItemSheet {
 }
 
 export class TrappingSheet extends WitchIronItemSheet {
+  static DEFAULT_OPTIONS = {
+    classes: ["witch-iron", "item-sheet"],
+    position: { width: 700, height: "auto" as const },
+    tag: "form",
+    form: { closeOnSubmit: false, submitOnChange: true },
+    window: { resizable: true },
+  };
   static PARTS = { main: { template: "systems/witch-iron/templates/item/trapping.hbs" } };
 }
 
 export class DiseaseSheet extends WitchIronItemSheet {
   static DEFAULT_OPTIONS = {
     classes: ["witch-iron", "item-sheet"],
-    position: { width: 620, height: 680 },
+    position: { width: 700, height: "auto" as const },
     tag: "form",
     form: { closeOnSubmit: false, submitOnChange: true },
+    window: { resizable: true },
     actions: {
       openParentMedicine(this: DiseaseSheet) {
         const parent = this.item.parent;

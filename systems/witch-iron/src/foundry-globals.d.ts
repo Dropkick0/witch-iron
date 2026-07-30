@@ -5,7 +5,10 @@ declare const Hooks: {
 };
 
 declare const game: {
-  witchIron?: { api: import("@witch-iron/contracts").WitchIronSystemApi };
+  witchIron?: {
+    api: import("@witch-iron/contracts").WitchIronSystemApi;
+    themes: import("./ui-foundation.ts").WitchIronThemeApi;
+  };
   settings: {
     register(namespace: string, key: string, data: Record<string, unknown>): void;
     get(namespace: string, key: string): unknown;

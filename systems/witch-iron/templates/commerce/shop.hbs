@@ -1,56 +1,80 @@
-<section class="wi-commerce-shell">
+<section class="wi-commerce-shell wi-shop-workflow wi-app-shell" data-wi-surface="commerce-shop" data-wi-prototype="trappings-shop" data-task="{{task}}">
   {{#if missingActor}}
-    <p class="wi-warning">Choose an Actor before opening the Trappings Shop.</p>
+    <p class="wi-empty-state"><strong>Choose an Actor.</strong><span>The shop needs a buyer, seller, or trader.</span></p>
   {{else}}
-    <header class="wi-commerce-header">
-      <div><h1>Trappings Shop</h1><p>Unlimited rulebook catalog access · one atomic transaction</p></div>
+    <header class="wi-commerce-header wi-prototype-masthead">
+      <div><p class="wi-eyebrow">Market &amp; exchange</p><h1>Trappings Shop</h1><p>Browse, review consequences, then commit one atomic transaction.</p></div>
       <div class="wi-commerce-wallet"><strong>{{inventory.wallet.silver}}s</strong><span>{{inventory.totalEncumbrance}} / {{inventory.capacity}} Enc</span></div>
     </header>
-    <div class="wi-commerce-book">
-      <section class="wi-commerce-page wi-commerce-sell">
-        <h2>Sell from Inventory</h2>
-        <p class="hint">Full listed cost. Stateful Items are disclosed before their state is removed.</p>
-        <div class="wi-commerce-list">
-          {{#each sellable}}
-            <article class="wi-commerce-row">
-              <div><strong>{{name}}</strong><small>{{quantity}} owned · {{location}} · {{listedCostSilver}}s per sale unit</small>{{#if warningLabel}}<em class="wi-warning">{{warningLabel}}</em>{{/if}}</div>
-              <span>{{encumbrance}} Enc</span>
-              <div class="wi-quantity"><button type="button" data-action="removeSell" data-item-id="{{itemId}}" aria-label="Remove one">−</button><output>{{selected}}</output><button type="button" data-action="addSell" data-item-id="{{itemId}}" aria-label="Sell one">+</button></div>
-            </article>
-          {{else}}<p>No sellable inventory.</p>{{/each}}
-        </div>
-      </section>
-      <section class="wi-commerce-page wi-commerce-buy">
-        <header><h2>Buy Trappings</h2><input type="search" data-commerce-search value="{{query}}" placeholder="Search Trappings" aria-label="Search Trappings"></header>
-        <nav class="wi-commerce-tabs" aria-label="Catalog categories">
-          {{#each tabs}}<button type="button" data-action="setCategory" data-category="{{type}}" class="{{#if active}}active{{/if}}">{{label}}</button>{{/each}}
-        </nav>
-        <select data-commerce-subgroup aria-label="Table subgroup"><option value="">All table groups</option>{{#each subgroups}}<option value="{{value}}" {{#if active}}selected{{/if}}>{{value}}</option>{{/each}}</select>
-        <div class="wi-commerce-list">
-          {{#each entries}}
-            <article class="wi-commerce-row" data-commerce-row data-search="{{search}}">
-              <div><button type="button" class="wi-item-name" data-action="inspect" data-catalog-id="{{id}}">{{name}}</button><small>{{subgroup}} · {{priceSilver}}s · {{encumbrance}} Enc · {{statLabel}}</small><span>{{qualityLabel}}</span>{{#if availabilityLabel}}<em class="wi-warning">{{availabilityLabel}}</em>{{/if}}</div>
-              {{#if availabilityLabel}}<button type="button" data-action="resolveRestriction" data-catalog-id="{{id}}" title="Resolve purchase requirement"><i class="fa-solid fa-lock"></i></button>{{/if}}
-              {{#if service}}
-                <button type="button" data-action="selectService" data-catalog-id="{{id}}" class="{{#if selected}}active{{/if}}">{{#if selected}}Selected{{else}}Hire{{/if}}</button>
-              {{else}}
-                <div class="wi-quantity"><button type="button" data-action="removeBuy" data-catalog-id="{{id}}" aria-label="Remove one">−</button><output>{{selected}}</output><button type="button" data-action="addBuy" data-catalog-id="{{id}}" aria-label="Buy one">+</button></div>
+
+    <nav class="wi-shop-task-switch" aria-label="Commerce task">
+      <button type="button" data-action="setTask" data-task="buy" aria-pressed="{{isBuy}}"><i class="fa-solid fa-basket-shopping"></i><span>Buy</span></button>
+      <button type="button" data-action="setTask" data-task="sell" aria-pressed="{{isSell}}"><i class="fa-solid fa-coins"></i><span>Sell</span></button>
+      <button type="button" data-action="setTask" data-task="trade" aria-pressed="{{isTrade}}"><i class="fa-solid fa-people-arrows"></i><span>Trade</span></button>
+    </nav>
+
+    <main class="wi-shop-stage">
+      {{#if isBuy}}
+            <section class="wi-shop-browser">
+          <header><div><h2>Choose a Trapping</h2><p>Search the rulebook catalog or narrow by table.</p></div><input type="search" data-commerce-search value="{{query}}" placeholder="Search name, quality, or use…" aria-label="Search Trappings"></header>
+          <nav class="wi-commerce-tabs" aria-label="Catalog categories">{{#each tabs}}<button type="button" data-action="setCategory" data-category="{{type}}" class="{{#if active}}active{{/if}}">{{label}}</button>{{/each}}</nav>
+          <select data-commerce-subgroup aria-label="Table subgroup"><option value="">All table groups</option>{{#each subgroups}}<option value="{{value}}" {{#if active}}selected{{/if}}>{{value}}</option>{{/each}}</select>
+          <div class="wi-commerce-list wi-shop-results">
+            {{#each entries}}
+              <article class="wi-shop-result{{#if selected}} is-selected{{/if}}" data-commerce-row data-search="{{search}}">
+                <button type="button" class="wi-item-identity" data-action="inspect" data-catalog-id="{{id}}"><strong>{{name}}</strong><span>{{subgroup}} · {{priceSilver}}s · {{encumbrance}} Enc</span><small>{{qualityLabel}}</small></button>
+                {{#if availabilityLabel}}<button type="button" class="wi-lock-action" data-action="resolveRestriction" data-catalog-id="{{id}}" title="{{availabilityLabel}}"><i class="fa-solid fa-lock"></i></button>{{/if}}
+                {{#if service}}<button type="button" data-action="selectService" data-catalog-id="{{id}}" class="{{#if selected}}active{{/if}}">{{#if selected}}Selected{{else}}Hire{{/if}}</button>
+                {{else}}<div class="wi-quantity"><button type="button" data-action="removeBuy" data-catalog-id="{{id}}" aria-label="Remove one {{name}}">−</button><output>{{selected}}</output><button type="button" data-action="addBuy" data-catalog-id="{{id}}" aria-label="Add one {{name}}">+</button></div>{{/if}}
+              </article>
+            {{else}}<p class="wi-empty-state"><strong>No Trappings found.</strong><span>Try another search or category.</span></p>{{/each}}
+              </div>
+              {{#if hiredServices.length}}
+                <details class="wi-shop-services">
+                  <summary>Hired services ({{hiredServices.length}})</summary>
+                  {{#each hiredServices}}<div class="wi-item-row"><strong>{{serviceName}}</strong><span>{{upkeepLabel}}</span></div>{{/each}}
+                </details>
               {{/if}}
-            </article>
-          {{else}}<p>No entries match this category.</p>{{/each}}
-        </div>
-      </section>
-    </div>
-    <footer class="wi-commerce-summary">
-      {{#if preview}}
-        <div><strong>Sell +{{preview.saleSilver}}s</strong><strong>Buy −{{preview.purchaseSilver}}s</strong><strong>Service −{{preview.serviceSilver}}s</strong><strong>Result {{preview.resultingSilver}}s</strong></div>
-        <div><span>Encumbrance {{preview.resultingEncumbrance}} / {{preview.capacity}}</span>{{#if preview.overCapacity}}<strong class="wi-warning">Over Capacity: Speed 5, −40% Checks</strong>{{/if}}</div>
-        {{#each preview.errors}}<p class="wi-warning">{{this}}</p>{{/each}}
-        {{#each preview.warnings}}<p class="wi-warning">{{this}}</p>{{/each}}
+            </section>
+        <aside class="wi-shop-inspector" aria-label="Selected Trapping">
+          {{#if inspectedEntry}}
+            <p class="wi-eyebrow">{{inspectedEntry.subgroup}}</p><h2>{{inspectedEntry.name}}</h2>
+            <dl class="wi-stat-ribbon"><div><dt>Price</dt><dd>{{inspectedEntry.priceSilver}}s</dd></div><div><dt>Enc</dt><dd>{{inspectedEntry.encumbrance}}</dd></div><div><dt>Value</dt><dd>{{inspectedEntry.statLabel}}</dd></div></dl>
+            <p>{{#if inspectedEntry.description}}{{inspectedEntry.description}}{{else}}No additional use text is listed.{{/if}}</p>
+            <div class="wi-chip-row">{{#each inspectedEntry.qualities}}<span class="wi-chip">{{id}}{{#if rating}} {{rating}}{{/if}}</span>{{else}}<span class="wi-chip is-muted">No special qualities</span>{{/each}}</div>
+            {{#if inspectedEntry.availabilityLabel}}<aside class="wi-callout"><strong>Purchase requirement</strong><span>{{inspectedEntry.availabilityLabel}}</span></aside>{{/if}}
+            {{#if inspectedEntry.service}}<button type="button" class="wi-primary-action" data-action="selectService" data-catalog-id="{{inspectedEntry.id}}">{{#if inspectedEntry.selected}}Remove Service{{else}}Hire Service{{/if}}</button>
+            {{else}}<div class="wi-inspector-purchase"><span>Quantity</span><div class="wi-quantity"><button type="button" data-action="removeBuy" data-catalog-id="{{inspectedEntry.id}}">−</button><output>{{inspectedEntry.selected}}</output><button type="button" data-action="addBuy" data-catalog-id="{{inspectedEntry.id}}">+</button></div></div>{{/if}}
+          {{/if}}
+        </aside>
+      {{else if isSell}}
+        <section class="wi-shop-single-task"><header><h2>Sell from Inventory</h2><p>State that will be removed is disclosed before the sale.</p></header><div class="wi-commerce-list">
+          {{#each sellable}}<article class="wi-shop-result"><div class="wi-item-identity"><strong>{{name}}</strong><span>{{quantity}} owned · {{location}} · {{listedCostSilver}}s each</span>{{#if warningLabel}}<small class="wi-warning">{{warningLabel}}</small>{{/if}}</div><span>{{encumbrance}} Enc</span><div class="wi-quantity"><button type="button" data-action="removeSell" data-item-id="{{itemId}}" aria-label="Remove one">−</button><output>{{selected}}</output><button type="button" data-action="addSell" data-item-id="{{itemId}}" aria-label="Sell one">+</button></div></article>
+          {{else}}<p class="wi-empty-state"><strong>Nothing is available to sell.</strong><span>Stored and protected Items may not be eligible.</span></p>{{/each}}
+        </div></section>
+      {{else}}
+        <section class="wi-shop-single-task wi-trade-workflow"><header><h2>Actor Trade</h2><p>Both owners must accept the exact same revision before anything moves.</p><button type="button" class="wi-primary-action" data-action="openTrade">Propose Trade</button></header>
+          {{#each trades}}<article class="wi-trade-card"><div><strong>{{participantsLabel}}</strong><span>{{summary}}</span><small>{{status}}</small></div>{{#if canRespond}}<div><button type="button" data-action="amendTrade" data-transaction-id="{{transactionId}}">Change</button><button type="button" class="wi-primary-action" data-action="acceptTrade" data-transaction-id="{{transactionId}}" {{#if acceptedHere}}disabled{{/if}}>{{#if acceptedHere}}Accepted{{else}}Accept{{/if}}</button><button type="button" data-action="rejectTrade" data-transaction-id="{{transactionId}}">Reject</button><button type="button" data-action="cancelTrade" data-transaction-id="{{transactionId}}">Cancel</button></div>{{/if}}</article>
+          {{else}}<p class="wi-empty-state"><strong>No active trade proposals.</strong><span>Start a trade to choose the other Actor and what you offer.</span></p>{{/each}}
+        </section>
       {{/if}}
-      <div class="wi-commerce-actions"><button type="button" data-action="openTrade">Actor Trade</button><button type="button" data-action="clear">Clear Cart</button><button type="button" data-action="commit" class="primary" {{#unless preview.valid}}disabled{{/unless}}>Confirm Atomic Transaction ({{cartCount}})</button></div>
+    </main>
+
+    <footer class="wi-shop-cart">
+      {{#if preview}}
+        <div class="wi-shop-cart__summary"><strong>{{cartCount}} selections · {{preview.purchaseSilver}}s to buy · {{preview.saleSilver}}s returned</strong><span>Silver {{inventory.wallet.silver}} → {{preview.resultingSilver}} · Enc {{inventory.totalEncumbrance}} → {{preview.resultingEncumbrance}}/{{preview.capacity}}</span></div>
+        {{#if preview.overCapacity}}<strong class="wi-warning">This leaves the Actor Over Capacity: Speed 5 and −40% to Checks.</strong>{{/if}}
+        {{#each preview.errors}}<p class="wi-warning">{{this}}</p>{{/each}}{{#each preview.warnings}}<p class="wi-warning">{{this}}</p>{{/each}}
+      {{else}}<div class="wi-shop-cart__summary"><strong>Your cart is empty.</strong><span>Choose a Trapping to begin.</span></div>{{/if}}
+      <details class="wi-local-disclosure wi-shop-cart__details" data-wi-level="advanced">
+        <summary>Advanced transaction rules</summary>
+        <p>Availability overrides staged: {{restrictionCount}}. Purchases, sales, services, silver, and Encumbrance commit atomically.</p>
+      </details>
+      <details class="wi-local-disclosure wi-shop-cart__details" data-wi-level="debug">
+        <summary>Debug transaction record</summary>
+        <dl class="wi-debug-grid"><div><dt>Actor UUID</dt><dd>{{actorUuid}}</dd></div><div><dt>Inventory revision</dt><dd>{{inventory.revision}}</dd></div><div><dt>Transaction ID</dt><dd>{{transactionId}}</dd></div></dl>
+      </details>
+      <div class="wi-commerce-actions"><button type="button" data-action="clear">Clear</button><button type="button" data-action="commit" class="wi-primary-action" {{#unless preview.valid}}disabled{{/unless}}>Complete Transaction</button></div>
     </footer>
-    {{#if hiredServices.length}}<details class="wi-hired-services"><summary>Hired services and future upkeep</summary>{{#each hiredServices}}<p><strong>{{serviceName}}</strong> · {{upkeepLabel}} · {{status}}</p>{{/each}}</details>{{/if}}
-    {{#if trades.length}}<details class="wi-hired-services" open><summary>Actor trade proposals</summary>{{#each trades}}<article class="wi-trade-summary"><div><strong>{{participantsLabel}}</strong> · {{status}} · revision {{revision}}<small>{{summary}}</small></div>{{#if canRespond}}<div><button type="button" data-action="amendTrade" data-transaction-id="{{transactionId}}">Amend</button><button type="button" data-action="acceptTrade" data-transaction-id="{{transactionId}}" {{#if acceptedHere}}disabled{{/if}}>{{#if acceptedHere}}Accepted{{else}}Accept Exact Revision{{/if}}</button><button type="button" data-action="rejectTrade" data-transaction-id="{{transactionId}}">Reject</button><button type="button" data-action="cancelTrade" data-transaction-id="{{transactionId}}">Cancel</button></div>{{/if}}</article>{{/each}}</details>{{/if}}
   {{/if}}
 </section>

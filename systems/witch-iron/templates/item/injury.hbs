@@ -1,4 +1,4 @@
-<div class="wi-sheet-content">
+<div class="wi-sheet-content wi-item-sheet wi-app-body" data-wi-surface="item-injury">
 <header class="wi-sheet-header">
   <img src="{{item.img}}" alt="" width="80" height="80">
   <div>
@@ -9,10 +9,10 @@
 
 <section class="wi-section wi-form-grid">
   <h2>Injury</h2>
-  <label>Canonical ID <input type="text" value="{{system.canonicalEntryId}}" disabled></label>
+  <label data-wi-level="debug">Canonical ID <input type="text" value="{{system.canonicalEntryId}}" disabled></label>
   <label>General Location <select name="system.generalLocation" disabled>{{selectOptions locations selected=system.generalLocation valueAttr="id" labelAttr="label"}}</select></label>
   <input name="system.specificLocationId" type="hidden" value="{{system.specificLocationId}}">
-  <label>Anatomy target <input type="text" value="{{system.specificLocationId}}" disabled></label>
+  <label data-wi-level="debug">Anatomy target <input type="text" value="{{system.specificLocationId}}" disabled></label>
   <label>Specific Location <input name="system.specificLocationLabel" type="text" value="{{system.specificLocationLabel}}" disabled></label>
   <label>Damage <input name="system.damage" type="number" min="0" step="1" value="{{system.damage}}" disabled></label>
   <label>Severity <select name="system.severity" disabled>{{selectOptions severities selected=system.severity valueAttr="id" labelAttr="label"}}</select></label>
@@ -42,26 +42,26 @@
   </dl>
 </section>{{/if}}
 
-<section class="wi-section">
-  <h2>Structured Effects</h2>
+<details class="wi-section wi-local-disclosure" data-wi-level="debug">
+  <summary>Debug · Structured Effects</summary>
   <p><strong>Active/reversible:</strong> {{activeEffects.length}} · <strong>Permanent:</strong> {{permanentEffects.length}}</p>
   <pre class="wi-structured-data">{{resolvedEffectsJson}}</pre>
-</section>
+</details>
 
 {{#if editable}}<footer class="wi-medical-actions">
   <button type="button" data-action="openParentMedicine"><i class="fa-solid fa-kit-medical"></i> Open Treatment Actions</button>
 </footer>{{/if}}
 
-<section class="wi-section">
-  <h2>Treatment Cases</h2>
+<details class="wi-section wi-local-disclosure" data-wi-level="advanced">
+  <summary>Advanced · Treatment Cases</summary>
   {{#each treatmentCases}}<p><strong>{{kind}}</strong> · {{phase}} · target {{targetHits}} Hits</p>
   {{else}}<p>No Treatment Case is linked to this Injury.</p>{{/each}}
-</section>
+</details>
 
-<section class="wi-section">
-  <h2>Effects</h2>
+<details class="wi-section wi-local-disclosure" data-wi-level="advanced">
+  <summary>Advanced · Effects</summary>
   <label>Description <textarea name="system.description" rows="4" {{#unless editable}}disabled{{/unless}}>{{system.description}}</textarea></label>
   <label>Mechanical Effect <textarea name="system.effect" rows="4" {{#unless editable}}disabled{{/unless}}>{{system.effect}}</textarea></label>
   <p>Applied Conditions: {{#each system.appliedConditions}}{{id}} {{rating}}{{#unless @last}}, {{/unless}}{{else}}None{{/each}}</p>
-</section>
+</details>
 </div>

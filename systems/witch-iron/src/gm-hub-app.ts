@@ -14,6 +14,7 @@ import {
 import { createCommandId } from "./ids.ts";
 import { openTrappingsShop } from "./commerce-app.ts";
 import { openCheckBuilder } from "./check-builder-dialog.ts";
+import { notifyUiError } from "./ui-errors.ts";
 
 const Base = foundry.applications.api.HandlebarsApplicationMixin(foundry.applications.api.ApplicationV2);
 const SETTING = "gmHubClientState";
@@ -28,7 +29,7 @@ export class GmOperationsHub extends Base {
   static DEFAULT_OPTIONS = {
     id: "witch-iron-gm-operations-hub",
     classes: ["witch-iron", "witch-iron-gm-hub"],
-    position: { width: 760, height: 690, top: 70, left: 110 },
+    position: { width: 960, height: 620, top: 56, left: 96 },
     window: { title: "GM Operations Hub", minimizable: true, resizable: true },
     actions: {
       selectTab(this: GmOperationsHub, _event: PointerEvent, target: HTMLElement) {
@@ -36,9 +37,17 @@ export class GmOperationsHub extends Base {
         void this.persistClientState();
         void this.render(true);
       },
-      selectProvider(this: GmOperationsHub, event: Event) {
-        this.providerId = (event.target as HTMLSelectElement).value as GmHubProviderId;
+      selectProvider(this: GmOperationsHub, event: Event, target: HTMLElement) {
+        this.providerId = (target.dataset.provider ?? (event.target as HTMLSelectElement).value) as GmHubProviderId;
         this.preview = undefined;
+        if (this.clientState.activeTab === "harm") this.harmStage = selectedActors().length ? "configure" : "targets";
+        void this.render(true);
+      },
+      goToHarmStage(this: GmOperationsHub, _event: PointerEvent, target: HTMLElement) {
+        const stage = target.dataset.stage;
+        if (!["task", "targets", "configure", "preview"].includes(stage ?? "")) return;
+        if (stage === "preview" && !this.preview) return;
+        this.harmStage = stage as typeof this.harmStage;
         void this.render(true);
       },
       async prepare(this: GmOperationsHub, event: Event) { await this.prepareFromForm(event); },
@@ -52,8 +61,9 @@ export class GmOperationsHub extends Base {
         this.clientState.compact = !this.clientState.compact;
         void this.persistClientState(); void this.render(true);
       },
+      openShowroom() { game.witchIron?.themes.openShowroom(); },
       resetPosition(this: GmOperationsHub) {
-        Object.assign(this.clientState, { left: 110, top: 70, width: 760, height: 690, compact: false, pinned: false });
+        Object.assign(this.clientState, { left: 96, top: 56, width: 960, height: 620, compact: false, pinned: false });
         void this.persistClientState(); void this.render(true);
       },
       async refreshHistory(this: GmOperationsHub) { this.history = await api().gmHub.getHistory({ limit: 100 }); void this.render(true); },
@@ -131,6 +141,7 @@ export class GmOperationsHub extends Base {
   clientState: GmHubClientStateV1 = readClientState();
   providerId: GmHubProviderId = "condition.apply";
   preview: GmHubPreviewV1 | undefined;
+  harmStage: "task" | "targets" | "configure" | "preview" = "task";
   history: readonly unknown[] = [];
   providers: readonly GmHubProviderDescriptorV1[] = [];
 
@@ -143,9 +154,29 @@ export class GmOperationsHub extends Base {
     if (this.clientState.activeTab === "history" && !this.history.length) this.history = await api().gmHub.getHistory({ limit: 100 });
     const selectedMedicalActor = canvas.tokens.controlled[0]?.actor;
     const medicalProfile = selectedMedicalActor ? await api().medical.getActorProfile(selectedMedicalActor.uuid) : undefined;
+    const selectedTargetChips = selectedActors().map((actor) => ({ actorUuid: actor.uuid, name: actor.name, img: actor.img ?? "icons/svg/mystery-man.svg" }));
+    const selectedTargetItems = selectedActors().flatMap((actor) => [...actor.items]
+      .filter((item) => item.type === "weapon" || item.type === "armor")
+      .map((item) => ({ uuid: item.uuid, name: item.name, actorName: actor.name, type: item.type })));
+    const actorNames = new Map([...(game.actors ?? [])].map((actor) => [actor.uuid, actor.name]));
+    const previewTargets = this.preview?.targetPlans.map((plan) => ({
+      ...plan,
+      displayName: actorNames.get(plan.actorUuid) ?? "Scene Actor",
+      consequence: plan.steps.map((step) => step.label).join(" → "),
+    }));
+    const surfaceId = ({
+      conditions: "gm-hub-conditions",
+      medicine: "gm-hub-medicine",
+      quarrels: "gm-hub-quarrels",
+      harm: "gm-hub-harm-wear",
+      world: "gm-hub-world",
+      campaign: "gm-hub-campaign",
+      history: "gm-hub-history",
+    } as const)[this.clientState.activeTab];
     return {
       availability,
       state: this.clientState,
+      surfaceId,
       tabs: [
         ["conditions", "Conditions", "fa-heart-pulse"],
         ["medicine", "Medicine", "fa-kit-medical"],
@@ -156,10 +187,22 @@ export class GmOperationsHub extends Base {
         ["history", "History", "fa-clock-rotate-left"],
       ].map(([id, label, icon]) => ({ id, label, icon, active: id === this.clientState.activeTab })),
       providers: tabProviders.map((provider) => ({ ...provider, selected: provider.id === this.providerId })),
+      harmTasks: tabProviders.filter((provider) => provider.availability.enabled && !provider.id.startsWith("mob.")).map((provider) => ({
+        ...provider,
+        selected: provider.id === this.providerId,
+        icon: provider.id === "harm.incomingDamage" || provider.id === "harm.finalNetDamage" ? "fa-burst"
+          : provider.id === "harm.createCanonicalInjury" ? "fa-bone"
+            : provider.id.startsWith("wear.") ? "fa-hammer" : "fa-heart",
+      })),
       provider: this.providers.find((provider) => provider.id === this.providerId),
       conditionIds: RATED_CONDITION_IDS.map((id) => ({ id, label: label(id) })),
       locations: HIT_LOCATIONS.map((id) => ({ id, label: label(id) })),
       preview: this.preview,
+      harmStage: this.preview ? "preview" : this.harmStage,
+      hasSelectedTargets: selectedTargetChips.length > 0,
+      previewTargets,
+      selectedTargetChips,
+      selectedTargetItems,
       history: this.history,
       isCondition: this.providerId.startsWith("condition.") || this.providerId === "effect.reconcile",
       isConditionRating: this.providerId === "condition.apply" || this.providerId === "condition.reduce" || this.providerId === "condition.removeReversible",
@@ -170,6 +213,8 @@ export class GmOperationsHub extends Base {
       isFixedHitsQuarrel: this.providerId === "quarrel.fixedHits",
       isHarm: this.providerId.startsWith("harm."),
       isIncomingHarm: this.providerId === "harm.incomingDamage",
+      isFinalDamage: this.providerId === "harm.finalNetDamage",
+      isDirectInjury: this.providerId === "harm.createCanonicalInjury",
       isWear: this.providerId.startsWith("wear."),
       isMob: this.providerId.startsWith("mob."),
       applyLabel: this.providerId === "mob.inspect"
@@ -196,26 +241,80 @@ export class GmOperationsHub extends Base {
     element.classList.toggle("gm-hub-compact", this.clientState.compact);
     element.classList.toggle("gm-hub-pinned", this.clientState.pinned);
     const width = Math.min(this.clientState.width, Math.max(360, window.innerWidth - 16));
-    const height = this.clientState.compact ? 150 : Math.min(this.clientState.height, Math.max(300, window.innerHeight - 16));
+    const stagedHarmHeight = this.clientState.activeTab === "harm"
+      ? ({ task: 300, targets: 250, configure: 620, preview: 560 } as const)[this.harmStage]
+      : undefined;
+    const preferredHeight = stagedHarmHeight ?? this.clientState.height;
+    const height = this.clientState.compact ? 150 : Math.min(preferredHeight, Math.max(300, window.innerHeight - 16));
     const left = Math.max(8, Math.min(this.clientState.left, window.innerWidth - width - 8));
     const top = Math.max(8, Math.min(this.clientState.top, window.innerHeight - height - 8));
     Object.assign(this.clientState, { width, height, left, top });
+    element.style.minHeight = this.clientState.activeTab === "harm" && ["task", "targets"].includes(this.harmStage)
+      ? "210px"
+      : "";
     element.style.left = `${left}px`;
     element.style.top = `${top}px`;
     element.style.width = `${width}px`;
     element.style.height = `${height}px`;
+    if (!this.clientState.compact && this.clientState.activeTab === "harm") {
+      const measuredHeight = this.measureActiveHarmStageHeight(element);
+      if (measuredHeight !== undefined) {
+        element.style.height = `${measuredHeight}px`;
+        element.style.top = `${Math.max(8, Math.min(top, window.innerHeight - measuredHeight - 8))}px`;
+      }
+    }
     if (this.clientState.pinned) {
       const header = element.querySelector<HTMLElement>(".window-header");
       header?.addEventListener("pointerdown", (event) => event.stopImmediatePropagation(), true);
     }
     const observer = new ResizeObserver(() => {
       const rect = element.getBoundingClientRect();
+      if (!this.clientState.compact && this.clientState.activeTab === "harm") {
+        const measuredHeight = this.measureActiveHarmStageHeight(element);
+        if (measuredHeight !== undefined && Math.abs(rect.height - measuredHeight) > 1) {
+          element.style.height = `${measuredHeight}px`;
+          element.style.top = `${Math.max(8, Math.min(rect.top, window.innerHeight - measuredHeight - 8))}px`;
+          return;
+        }
+      }
       this.clientState.width = Math.round(rect.width);
-      if (!this.clientState.compact) this.clientState.height = Math.round(rect.height);
+      // Harm & Wear deliberately sizes each active stage to its actual work.
+      // Do not let that temporary stage height overwrite the user's normal
+      // Hub height for the other operational sections.
+      if (!this.clientState.compact && this.clientState.activeTab !== "harm") this.clientState.height = Math.round(rect.height);
       this.clientState.left = Math.round(rect.left); this.clientState.top = Math.round(rect.top);
       void this.persistClientState();
     });
     observer.observe(element);
+  }
+
+  private measureActiveHarmStageHeight(element: HTMLElement): number | undefined {
+    const stage = element.querySelector<HTMLElement>(".wi-task-stage");
+    const masthead = element.querySelector<HTMLElement>(".wi-task-masthead");
+    const tabs = element.querySelector<HTMLElement>(".gm-hub-tabs");
+    if (!stage || !masthead || !tabs) return undefined;
+    const windowHeader = element.querySelector<HTMLElement>(".window-header");
+    const lastStageChild = stage.lastElementChild as HTMLElement | null;
+    const stageRect = stage.getBoundingClientRect();
+    const stageStyle = getComputedStyle(stage);
+    const naturalStageHeight = lastStageChild
+      ? Math.ceil(
+          lastStageChild.getBoundingClientRect().bottom
+          - stageRect.top
+          + (Number.parseFloat(stageStyle.paddingBottom) || 0),
+        )
+      : stage.scrollHeight;
+    // Task and empty-target stages should hug their real content. Configure
+    // and Preview use the same measurement but remain bounded by the viewport;
+    // their stage owns scrolling when its content is taller than that bound.
+    const desired = Math.ceil(
+      (windowHeader?.getBoundingClientRect().height ?? 0)
+      + tabs.getBoundingClientRect().height
+      + masthead.getBoundingClientRect().height
+      + naturalStageHeight
+      + 32,
+    );
+    return Math.max(210, Math.min(desired, Math.max(210, window.innerHeight - 16)));
   }
 
   private async prepareFromForm(event: Event): Promise<void> {
@@ -240,9 +339,10 @@ export class GmOperationsHub extends Base {
       });
       if (!result.ok || !result.data) return ui.notifications.error(result.error ?? "Preview failed.");
       this.preview = result.data;
+      this.harmStage = "preview";
       void this.render(true);
     } catch (error) {
-      ui.notifications.error(error instanceof Error ? error.message : String(error));
+      notifyUiError(error, "The preview could not be prepared.");
     }
   }
 
@@ -265,6 +365,7 @@ export class GmOperationsHub extends Base {
       }
     }
     this.preview = undefined;
+    this.harmStage = "task";
     this.history = await api().gmHub.getHistory({ limit: 100 });
     void this.render(true);
   }
@@ -275,7 +376,7 @@ export class GmOperationsHub extends Base {
     if (availability.hubRevision === undefined) return;
     const result = await api().commands.execute({ type: "gmHub.preview.cancel", schemaVersion: 1, commandId: createCommandId(), expectedHubRevision: availability.hubRevision, previewId: this.preview.previewId });
     if (!result.ok) return ui.notifications.error(result.error ?? "Preview cancellation failed.");
-    this.preview = undefined; void this.render(true);
+    this.preview = undefined; this.harmStage = "configure"; void this.render(true);
   }
 
   private async persistClientState(): Promise<void> {
@@ -294,6 +395,7 @@ async function requestMedicalTargets(title: string): Promise<FoundryActorDocumen
     .map((user: any) => [user.character.uuid, user.character as FoundryActorDocument])).values()];
   const DialogV2 = (foundry.applications.api as any).DialogV2;
   const value = await DialogV2.wait({
+    classes: ["witch-iron", "wi-dialog"],
     window: { title },
     content: `<fieldset><legend>Targeting</legend>
       <label><input type="radio" name="mode" value="selected" checked> Selected tokens (${selected.length})</label>
@@ -321,6 +423,7 @@ async function requestMedicalTargets(title: string): Promise<FoundryActorDocumen
 async function requestMedicalValue(title: string, label: string, action: string): Promise<string | undefined> {
   const DialogV2 = (foundry.applications.api as any).DialogV2;
   const value = await DialogV2.wait({
+    classes: ["witch-iron", "wi-dialog"],
     window: { title }, content: `<label>${label} <input name="value" required maxlength="80"></label>`,
     buttons: [
       { action: "confirm", label: action, default: true, callback: (_event: Event, button: HTMLButtonElement) =>
@@ -334,6 +437,7 @@ async function requestMedicalValue(title: string, label: string, action: string)
 async function requestMedicalRestDetails(): Promise<{ quality: "good" | "poor" | "interrupted"; evidence: string } | undefined> {
   const DialogV2 = (foundry.applications.api as any).DialogV2;
   const value = await DialogV2.wait({
+    classes: ["witch-iron", "wi-dialog"],
     window: { title: "Rest Evidence" },
     content: `<label>Rest quality <select name="quality"><option value="good">Good night's rest</option><option value="poor">Poor</option><option value="interrupted">Interrupted</option></select></label>
       <label>Shelter / bedding evidence <textarea name="evidence" placeholder="Clean Bedding, shelter, camp record, or GM declaration"></textarea></label>
@@ -361,6 +465,7 @@ async function requestContagionFields(
     `<label>${escapeHtml(actor.name)} Hardship Ability <select name="stat:${escapeHtml(actor.uuid)}">${hardshipStats(actor)
       .map((id) => `<option value="${id}">${escapeHtml(label(id))}</option>`).join("")}</select></label>`).join("");
   const value = await DialogV2.wait({
+    classes: ["witch-iron", "wi-dialog"],
     window: { title: "Resolve Contagion" },
     content: `<p>Only explicitly selected Actors are candidates. The chosen source Actor is excluded automatically.</p>
       <label>Source Disease <select name="source">${sourceOptions}</select></label>
@@ -454,6 +559,7 @@ async function createContagionCheckMessage(
 async function confirmMedicalTargets(action: string, actors: readonly FoundryActorDocument[]): Promise<boolean> {
   const DialogV2 = (foundry.applications.api as any).DialogV2;
   return Boolean(await DialogV2.confirm({
+    classes: ["witch-iron", "wi-dialog"],
     window: { title: action },
     content: `<p>This will affect:</p><ul>${actors.map((actor) => `<li>${escapeHtml(actor.name)}</li>`).join("")}</ul>`,
     yes: { label: action }, no: { label: "Cancel" },

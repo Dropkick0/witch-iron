@@ -28,15 +28,24 @@ test("the GM Operations Hub template has one root, complete tabs, target modes, 
 });
 
 test("Hub presentation is scoped, responsive, resizable, pinnable, and compact", async () => {
-  const [css, app] = await Promise.all([source("styles/witch-iron.css"), source("src/gm-hub-app.ts")]);
+  const [css, app] = await Promise.all([
+    Promise.all([
+      source("styles/components/legacy.css"),
+      source("styles/components/foundation.css"),
+    ]).then((parts) => parts.join("\n")),
+    source("src/gm-hub-app.ts"),
+  ]);
   assert.match(css, /\.witch-iron-gm-hub/);
-  assert.match(css, /@media \(max-width: 700px\)/);
+  assert.match(css, /@container wi-gm-hub \(max-width: 699px\)/);
   assert.match(css, /\.gm-hub-compact/);
   assert.match(app, /resizable: true/);
   assert.match(app, /gm-hub-pinned/);
   assert.match(app, /select\[name="providerId"\].*addEventListener\("change"/s);
   assert.match(app, /window\.innerWidth/);
   assert.match(app, /scope: "client"/);
+  assert.match(app, /measureActiveHarmStageHeight/);
+  assert.match(app, /scrollHeight/);
+  assert.match(app, /element\.style\.minHeight[\s\S]*\["task", "targets"\]\.includes/);
 });
 
 test("the launcher and application both deny non-GMs", async () => {

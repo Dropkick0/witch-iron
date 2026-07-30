@@ -48,7 +48,7 @@ async function resolveCompletedTurn(combat: any): Promise<void> {
   if (existingMortalityCard(turnId)) return;
   await ChatMessage.create({
     speaker: ChatMessage.getSpeaker({ actor }),
-    content: `<article class="witch-iron chat-card medical-card"><header><strong>Mortality Check Required</strong></header>
+    content: `<article class="witch-iron chat-card medical-card"><header><strong>End-Round Hazard Check Required</strong></header>
       <p>${escapeHtml(actor.name)} rolled <strong>${mortalityRoll}</strong> against Aflame + Bleed + Poison <strong>${profile.mortalityTotal}</strong>.</p>
       <button type="button" data-wi-medical-mortality>Make Hardship Quarrel</button></article>`,
     flags: { "witch-iron": { type: "medical", medicalMortality: {
@@ -100,20 +100,20 @@ async function resolveMortalityCheck(pending: {
   mortalityRollReceiptUuid: string;
 }): Promise<void> {
   const actor = await fromUuid(pending.actorUuid) as FoundryActorDocument | null;
-  if (!actor) throw new Error("The mortality Actor no longer exists.");
-  if (!game.user.isGM && actor.testUserPermission?.(game.user, "OWNER") !== true) throw new Error("Only the Actor owner or GM may roll this mortality Check.");
+  if (!actor) throw new Error("The end-round hazard Actor no longer exists.");
+  if (!game.user.isGM && actor.testUserPermission?.(game.user, "OWNER") !== true) throw new Error("Only the Actor owner or GM may roll this end-round hazard Check.");
   const statId: ActorCheckStatId = actor.type === "npc" ? "score" : "robustness";
   const context: CheckContext = { actorUuid: actor.uuid, statId, purpose: "quarrel", tags: ["physical"] };
-  openCheckBuilder(context, "Mortality · Hardship", undefined, async (assembledContext, setup) => {
+  openCheckBuilder(context, "End-Round Hazard · Hardship", undefined, async (assembledContext, setup) => {
     const check = await medicalApi().commands.execute({
-      type: "check.roll", actorUuid: actor.uuid, statId, label: "Mortality · Hardship",
+      type: "check.roll", actorUuid: actor.uuid, statId, label: "End-Round Hazard · Hardship",
       request: {}, context: assembledContext, setup, createChatMessage: false,
     });
-    if (!check.ok || !check.data) throw new Error(check.error ?? "The mortality Check failed.");
+    if (!check.ok || !check.data) throw new Error(check.error ?? "The end-round hazard Check failed.");
     const result = structuredClone(check.data) as Record<string, unknown>;
     const message = await ChatMessage.create({
       speaker: ChatMessage.getSpeaker({ actor }),
-      content: `<article class="witch-iron chat-card check-card"><header><strong>Mortality · Hardship</strong></header><p>Hits: <strong>${Number(result.hits)}</strong></p></article>`,
+      content: `<article class="witch-iron chat-card check-card"><header><strong>End-Round Hazard · Hardship</strong></header><p>Hits: <strong>${Number(result.hits)}</strong></p></article>`,
       flags: { "witch-iron": { type: "check", result } },
     }) as FoundryChatMessageDocument;
     await executeRound(actor, pending.actorTurnId, pending.mortalityRoll, message.uuid, pending.mortalityRollReceiptUuid);

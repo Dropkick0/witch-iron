@@ -5,7 +5,7 @@ import { renderRuleTraces } from "../src/chat/rule-traces.ts";
 
 test("rule traces render compact expandable, keyboard-native, screen-reader-labeled, escaped explanations", () => {
   const evaluation: RuleEvaluationResultV1 = {
-    schemaVersion: 1, evaluationId: "evaluation-1", registryVersion: "1.5.0",
+    schemaVersion: 1, evaluationId: "evaluation-1", registryVersion: "1.6.0",
     contextId: "context-1", contextDigest: "rules-1", evaluationKind: "check",
     phasesEvaluated: ["contextValidation", "checkTarget", "checkSuccessHits", "finalize"],
     valid: true, final: false, targetDelta: -20, successHitsDelta: 1, protectionAv: 0,
@@ -27,7 +27,7 @@ test("rule traces render compact expandable, keyboard-native, screen-reader-labe
     }],
   };
   const html = renderRuleTraces(evaluation);
-  assert.match(html, /<details class="wi-rule-traces">/);
+  assert.match(html, /<details class="wi-rule-traces"[^>]*data-wi-surface="inspector-rule-traces"[^>]*data-wi-level="advanced">/);
   assert.match(html, /Rule contributions · Provisional/);
   assert.match(html, /aria-label="applied Pain &lt;unsafe&gt; -20"/);
   assert.doesNotMatch(html, /Pain <unsafe>/);

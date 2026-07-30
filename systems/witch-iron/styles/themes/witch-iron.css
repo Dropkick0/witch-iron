@@ -1,0 +1,90 @@
+@font-face {
+  font-family: "WI IM FELL English";
+  src: url("../../fonts/IMFellEnglish-Regular.ttf") format("truetype");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "WI IM FELL English";
+  src: url("../../fonts/IMFellEnglish-Italic.ttf") format("truetype");
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "WI IM FELL English SC";
+  src: url("../../fonts/IMFellEnglishSC-Regular.ttf") format("truetype");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "WI EB Garamond";
+  src: url("../../fonts/EBGaramond-Variable.ttf") format("truetype");
+  font-style: normal;
+  font-weight: 400 800;
+  font-display: swap;
+}
+
+:root[data-wi-theme="witch-iron"],
+[data-wi-theme="witch-iron"] {
+  --wi-color-surface: #e8dcc5;
+  --wi-color-surface-raised: #f6eedf;
+  --wi-color-overlay: rgba(17, 16, 14, 0.86);
+  --wi-color-ink: #24282b;
+  --wi-color-ink-muted: #625b52;
+  --wi-color-divider: #9b8b75;
+  --wi-color-border: #6c5948;
+  --wi-color-frame: #11100e;
+  --wi-color-accent: #741d21;
+  --wi-color-accent-strong: #4d1115;
+  --wi-color-focus: #9b6b14;
+  --wi-color-success: #315f45;
+  --wi-color-warning: #8a5b08;
+  --wi-color-danger: #9c252c;
+  --wi-color-pending: #3e5e75;
+  --wi-color-disabled: #857a6d;
+  --wi-color-on-strong: #f4ead7;
+  --wi-color-on-strong-muted: #cdbfa9;
+  --wi-color-on-frame-heading: #fff3dc;
+  --wi-color-on-frame-metadata: #d8c9b2;
+  --wi-color-value: #24282b;
+  --wi-color-value-emphasis: #4d1115;
+  --wi-color-row-alt: #ddd0b8;
+  --wi-color-field: #fff7e8;
+  --wi-color-field-readonly: #ded3bf;
+  --wi-font-display: "WI IM FELL English SC", Georgia, serif;
+  --wi-font-heading: "WI IM FELL English SC", Georgia, serif;
+  --wi-font-body: "WI IM FELL English", Georgia, serif;
+  --wi-font-label: "WI IM FELL English SC", Georgia, serif;
+  --wi-font-numeric: "WI EB Garamond", Georgia, serif;
+  --wi-font-code: ui-monospace, monospace;
+  --wi-font-readable: "WI EB Garamond", Georgia, serif;
+  --wi-radius-small: 1px;
+  --wi-radius-medium: 2px;
+  --wi-radius-large: 4px;
+  --wi-shadow-raised: 0 0.18rem 0.65rem rgba(17, 16, 14, 0.28);
+  --wi-shadow-overlay: 0 0.6rem 1.8rem rgba(17, 16, 14, 0.52);
+  --wi-texture-surface:
+    radial-gradient(circle at 18% 12%, rgba(255,255,255,0.18), transparent 28%),
+    linear-gradient(105deg, rgba(116,29,33,0.025), transparent 33%, rgba(17,16,14,0.025));
+  --wi-texture-identity:
+    linear-gradient(90deg, rgba(255,255,255,0.09), transparent 28%),
+    linear-gradient(180deg, #1b1a18, #0f0f0e);
+  --wi-texture-frame:
+    linear-gradient(180deg, #1b1a18, #0f0f0e);
+  --wi-asset-anatomy: none;
+  --wi-asset-empty: none;
+}
+
+:root[data-wi-reduced-ornament="true"],
+[data-wi-reduced-ornament="true"] {
+  --wi-texture-surface: none;
+  --wi-texture-identity: none;
+  --wi-texture-frame: var(--wi-color-frame);
+  --wi-shadow-raised: none;
+}

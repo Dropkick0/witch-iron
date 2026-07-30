@@ -1,29 +1,43 @@
-<div class="wi-sheet-content wi-sheet-tab tab scrollable{{#if tab.active}} active{{/if}}" data-group="{{tab.group}}" data-tab="{{tab.id}}">
-<section class="wi-panel">
-  <h2>Abilities</h2>
-  <div class="wi-stat-grid">
+<div class="wi-sheet-content wi-sheet-tab wi-app-body wi-descendant-overview tab scrollable{{#if tab.active}} active{{/if}}" data-group="{{tab.group}}" data-tab="{{tab.id}}" data-wi-surface="actor-descendant-overview" data-wi-prototype="descendant-overview">
+<header class="wi-overview-command">
+  <div><p class="wi-eyebrow">Current state</p><h2>Overview</h2></div>
+  <div class="wi-overview-alerts" aria-label="Urgent character state">
+    {{#if urgentSummary.hasAlerts}}
+      {{#if urgentSummary.injuryCount}}<button type="button" class="wi-alert-chip" data-tab="medicine"><i class="fa-solid fa-bone"></i> {{urgentSummary.injuryCount}} Combat Injury records</button>{{/if}}
+      {{#if urgentSummary.diseaseCount}}<button type="button" class="wi-alert-chip" data-tab="medicine"><i class="fa-solid fa-virus"></i> {{urgentSummary.diseaseCount}} Diseases</button>{{/if}}
+      {{#if urgentSummary.overCapacity}}<span class="wi-alert-chip is-danger"><i class="fa-solid fa-weight-hanging"></i> Over Capacity</span>{{/if}}
+    {{else}}<span class="wi-chip is-muted"><i class="fa-solid fa-check"></i> No urgent alerts</span>{{/if}}
+  </div>
+</header>
+
+<section class="wi-overview-section wi-ability-workbench">
+  <header><div><p class="wi-eyebrow">Frequently rolled</p><h3>Abilities</h3></div><span>Click a name to Check</span></header>
+  <div class="wi-ability-table">
     {{#each abilities}}
-      <div class="wi-stat">
+      <div class="wi-ability-row">
         <button type="button" data-action="rollStat" data-stat-id="{{id}}" data-label="{{label}}">{{label}}</button>
-        <input name="system.abilities.{{id}}.value" type="number" min="0" max="100" value="{{value}}" {{#unless ../editable}}disabled{{/unless}}>
-        <span title="Ability Bonus">+{{bonus}}</span>
+        <label><span class="sr-only">{{label}} score</span><input name="system.abilities.{{id}}.value" type="number" min="0" max="100" value="{{value}}" {{#unless ../editable}}disabled{{/unless}}></label>
+        <output title="{{label}} Ability Bonus">+{{bonus}} Hits</output>
       </div>
     {{/each}}
   </div>
 </section>
 
-<section class="wi-panel wi-secondary-stats">
-  <h2>Derived &amp; Adventuring</h2>
-  <label>Luck <input name="system.luck.value" type="number" min="0" value="{{system.luck.value}}" {{#unless editable}}disabled{{/unless}}> / {{system.luck.max}}</label>
-  <label>Speed <input name="system.speed" type="number" min="0" value="{{displaySpeed}}" {{#if speedOverriddenByEncumbrance}}disabled title="Over Capacity fixes Speed at 5"{{else}}{{#unless editable}}disabled{{/unless}}{{/if}}></label>
-  <label>Attacks <input name="system.attacks" type="number" min="0" value="{{system.attacks}}" {{#unless editable}}disabled{{/unless}}></label>
-  <label>Magick <input name="system.magick" type="number" value="{{system.magick}}" {{#unless editable}}disabled{{/unless}}></label>
-  <label>Faith <input name="system.faith" type="number" min="0" value="{{system.faith}}" {{#unless editable}}disabled{{/unless}}></label>
-  <label>Encumbrance <strong>{{system.encumbrance.total}} / {{system.encumbrance.capacity}}</strong></label>
+<section class="wi-overview-section">
+  <header><div><p class="wi-eyebrow">Adventuring state</p><h3>Readiness</h3></div></header>
+  <div class="wi-derived-ribbon">
+    <label><span>Luck</span><strong><input name="system.luck.value" type="number" min="0" value="{{system.luck.value}}" {{#unless editable}}disabled{{/unless}}> / {{system.luck.max}}</strong></label>
+    <label><span>Speed</span><strong><input name="system.speed" type="number" min="0" value="{{displaySpeed}}" {{#if speedOverriddenByEncumbrance}}disabled title="Over Capacity fixes Speed at 5"{{else}}{{#unless editable}}disabled{{/unless}}{{/if}}></strong></label>
+    <label><span>Attacks</span><strong><input name="system.attacks" type="number" min="0" value="{{system.attacks}}" {{#unless editable}}disabled{{/unless}}></strong></label>
+    <label><span>Magick</span><strong><input name="system.magick" type="number" value="{{system.magick}}" {{#unless editable}}disabled{{/unless}}></strong></label>
+    <label><span>Faith</span><strong><input name="system.faith" type="number" min="0" value="{{system.faith}}" {{#unless editable}}disabled{{/unless}}></strong></label>
+    <span><small>Encumbrance</small><strong>{{equipment.inventory.carriedEncumbrance}} / {{equipment.inventory.capacity}}</strong></span>
+    <span><small>Instant Access</small><strong>{{equipment.inventory.instantAccess.used}} / {{equipment.inventory.instantAccess.capacity}}</strong></span>
+  </div>
 </section>
 
-<section class="wi-panel">
-  <h2>Conditions</h2>
+<section class="wi-overview-section wi-current-conditions">
+  <header><div><p class="wi-eyebrow">Active effects</p><h3>Conditions</h3></div><span>{{urgentSummary.conditionCount}} active</span></header>
   <div class="wi-condition-list">
     {{#each conditions}}
       <div class="wi-condition">
@@ -35,18 +49,14 @@
       <p class="wi-empty">No active Conditions.</p>
     {{/each}}
   </div>
-  {{#if editable}}
+  {{#if editable}}<details class="wi-local-disclosure" data-wi-level="advanced">
+    <summary>Advanced · Adjust Conditions</summary>
     <div class="wi-condition-entry" data-condition-entry>
       <select data-condition-id>{{#each conditionOptions}}<option value="{{id}}">{{label}}</option>{{/each}}</select>
       <input data-condition-rating type="number" min="1" step="1" value="1" aria-label="Condition rating">
       <select data-condition-location><option value="">No location</option>{{#each hitLocations}}<option value="{{id}}">{{label}}</option>{{/each}}</select>
       <button type="button" data-action="applyCondition">Apply</button>
-    </div>
-  {{/if}}
+    </div></details>{{/if}}
 </section>
 
-<section class="wi-panel">
-  <h2>Biography</h2>
-  <textarea name="system.biography" rows="6" {{#unless editable}}disabled{{/unless}}>{{system.biography}}</textarea>
-</section>
 </div>

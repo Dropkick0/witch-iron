@@ -1,89 +1,90 @@
-<section class="wi-section wi-equipment wi-sheet-tab tab scrollable{{#if tab.active}} active{{/if}}" data-group="{{tab.group}}" data-tab="{{tab.id}}">
-  <header class="wi-section-heading">
-    <h2>Inventory, Equipment &amp; Injuries</h2>
-    {{#if editable}}
-      <div class="wi-create-buttons">
-        <button type="button" data-action="createItem" data-item-type="weapon">+ Weapon</button>
-        <button type="button" data-action="createItem" data-item-type="armor">+ Armor</button>
-        <button type="button" data-action="createItem" data-item-type="injury">+ Injury</button>
-        <button type="button" data-action="openShop"><i class="fa-solid fa-scale-balanced"></i> Shop / Trade</button>
-        <button type="button" data-action="openCatalog"><i class="fa-solid fa-book-open"></i> Catalog</button>
-      </div>
-    {{/if}}
+<section class="wi-sheet-tab wi-app-body wi-actor-equipment-task tab scrollable{{#if tab.active}} active{{/if}}" data-wi-surface="{{#if isDescendant}}actor-descendant-combat-gear{{else}}actor-npc-combat-gear{{/if}}" data-group="{{tab.group}}" data-tab="{{tab.id}}">
+  <header class="wi-task-masthead">
+    <div><p class="wi-eyebrow">Ready decisions</p><h2>Combat &amp; Equipment</h2><p>Act with what is ready now, then manage what you carry.</p></div>
+    <div class="wi-inventory-vitals" aria-label="Inventory summary">
+      <span><strong>{{equipment.inventory.wallet.silver}}s</strong> Silver</span>
+      <span><strong>{{equipment.inventory.carriedEncumbrance}}/{{equipment.inventory.capacity}}</strong> Enc</span>
+      <span><strong>{{equipment.inventory.instantAccess.used}}/{{equipment.inventory.instantAccess.capacity}}</strong> Ready</span>
+    </div>
   </header>
-  <div class="wi-inventory-summary">
-    <strong>Silver {{equipment.inventory.wallet.silver}}s <small>({{equipment.inventory.wallet.encumbrance}} Enc)</small></strong>
-    <strong>Carried {{equipment.inventory.carriedEncumbrance}} / {{equipment.inventory.capacity}}</strong>
-    <strong>Instant Access {{equipment.inventory.instantAccess.used}} / {{equipment.inventory.instantAccess.capacity}}</strong>
-  </div>
-  {{#if equipment.inventory.overCapacity}}<p class="wi-warning wi-over-capacity"><strong>Over Capacity:</strong> Speed 5 and −40% to every Check.</p>{{/if}}
-  {{#each equipment.inventory.warnings}}<p class="wi-warning">{{this}}</p>{{/each}}
 
-  <h3>Weapons</h3>
-  {{#if equipment.ambiguousWeaponItemIds.length}}<p class="wi-warning">Multiple Weapons are equipped; select one explicitly when requesting a combat profile.</p>{{/if}}
-  <div class="wi-item-list">
-    {{#each equipment.weapons}}
-      <div class="wi-item-row {{#if destroyed}}wi-destroyed{{/if}}">
-        <button type="button" class="wi-item-name" data-action="openItem" data-item-id="{{itemId}}">{{name}}</button>
-        <span>Damage {{effectiveDamage}} / {{baseDamage}}</span>
-        <span>Wear {{wearState.current}} / {{wearState.maximum}}</span>
-        <span>{{attackMode}} · {{checkStatId}} Check · {{damageBonusStatId}} Damage</span>
-        {{#if needsConfiguration}}<span class="wi-warning">Review mechanics</span>{{/if}}
-        {{#if ../editable}}<button type="button" data-action="toggleEquipped" data-item-id="{{itemId}}" data-equipped="{{equipped}}">{{#if equipped}}Unequip{{else}}Equip{{/if}}</button>{{else}}<span>{{#if equipped}}Equipped{{else}}Stored{{/if}}</span>{{/if}}
-        {{#if ../editable}}<button type="button" data-action="inventoryInstantAccess" data-item-id="{{itemId}}" data-enabled="{{instantAccess}}" title="Instant Access">{{#if instantAccess}}Ready at hand{{else}}Prepare{{/if}}</button><button type="button" data-action="inventoryMove" data-item-id="{{itemId}}" data-location="stored">Store</button>{{/if}}
-        {{#if weaponUse.shotCapacity}}<span>Loaded {{weaponUse.loadedShots}}/{{weaponUse.shotCapacity}} · Reload {{weaponUse.reloadAttacksSpent}}/{{weaponUse.reloadAttacksRequired}}</span>{{/if}}
-        {{#if equipped}}{{#if configured}}{{#if ../editable}}{{#if usableForAttack}}<button type="button" class="wi-primary-action wi-weapon-attack" data-action="startAttack" data-item-id="{{itemId}}"><i class="fa-solid fa-crosshairs" aria-hidden="true"></i> Attack</button>{{else}}<span class="wi-warning">Reload or Ready required</span>{{/if}}{{/if}}{{/if}}{{/if}}
+  {{#if equipment.inventory.overCapacity}}
+    <aside class="wi-callout is-danger"><strong>Over Capacity</strong><span>Speed falls to 5 and every Check suffers −40% until the load is reduced.</span></aside>
+  {{/if}}
+  {{#if equipment.configurationIssueCount}}
+    <aside class="wi-issue-summary"><div><strong>{{equipment.configurationIssueCount}} Items need review</strong><span>Unresolved mechanics are kept out of combat until configured.</span></div><button type="button" data-action="openCatalog">Review Items</button></aside>
+  {{/if}}
+
+  <section class="wi-ready-actions" aria-labelledby="wi-ready-actions-title">
+    <header><h3 id="wi-ready-actions-title">Ready actions</h3><span>Target an Actor to attack</span></header>
+    <div class="wi-weapon-action-list">
+      {{#each equipment.weapons}}
+        {{#if equipped}}
+          <article class="wi-weapon-action-row {{#unless usableForAttack}}needs-attention{{/unless}}">
+            <button type="button" class="wi-item-identity" data-action="openItem" data-item-id="{{itemId}}"><strong>{{name}}</strong><span>{{attackMode}} · {{checkStatId}} Check</span></button>
+            <div class="wi-weapon-metrics"><span><small>Damage</small><strong>{{effectiveDamage}}</strong></span><span><small>Wear</small><strong>{{wearState.current}}/{{wearState.maximum}}</strong></span>{{#if weaponUse.shotCapacity}}<span><small>Loaded</small><strong>{{weaponUse.loadedShots}}/{{weaponUse.shotCapacity}}</strong></span>{{/if}}</div>
+            {{#if configured}}
+              {{#if usableForAttack}}<button type="button" class="wi-primary-action" data-action="startAttack" data-item-id="{{itemId}}"><i class="fa-solid fa-crosshairs" aria-hidden="true"></i> Attack</button>
+              {{else}}<span class="wi-action-needed">Reload or Ready</span>{{/if}}
+            {{else}}<span class="wi-action-needed">Needs configuration</span>{{/if}}
+          </article>
+        {{/if}}
+      {{else}}<p class="wi-empty-state"><strong>No Weapon equipped.</strong><span>Equip a carried Weapon to add its action here.</span></p>{{/each}}
+    </div>
+  </section>
+
+  <section class="wi-equipment-groups" aria-label="Equipment groups">
+    <details open>
+      <summary><span>Equipped</span><small>Weapons and protection in active use</small></summary>
+      <div class="wi-compact-item-list">
+        {{#each equipment.weapons}}{{#if equipped}}<article class="wi-compact-item-row">
+          <button type="button" class="wi-item-identity" data-action="openItem" data-item-id="{{itemId}}"><strong>{{name}}</strong><span>Damage {{effectiveDamage}} · Wear {{wearState.current}}/{{wearState.maximum}}</span></button>
+          <span class="wi-chip">{{#if usableForAttack}}Ready{{else}}Attention{{/if}}</span>
+          {{#if ../editable}}<button type="button" data-action="toggleEquipped" data-item-id="{{itemId}}" data-equipped="true">Unequip</button>{{/if}}
+        </article>{{/if}}{{/each}}
+        {{#each equipment.armor}}{{#if equipped}}<article class="wi-compact-item-row">
+          <button type="button" class="wi-item-identity" data-action="openItem" data-item-id="{{itemId}}"><strong>{{name}}</strong><span>AV {{effectiveArmorLabel}}</span></button>
+          <span class="wi-chip">Equipped</span>
+          {{#if ../editable}}<button type="button" data-action="toggleEquipped" data-item-id="{{itemId}}" data-equipped="true">Unequip</button>{{/if}}
+        </article>{{/if}}{{/each}}
       </div>
-    {{else}}<p class="wi-empty">No Weapons.</p>{{/each}}
-  </div>
+    </details>
 
-  <h3>Armor</h3>
-  <div class="wi-item-list">
-    {{#each equipment.armor}}
-      <div class="wi-item-row {{#if destroyed}}wi-destroyed{{/if}}">
-        <button type="button" class="wi-item-name" data-action="openItem" data-item-id="{{itemId}}">{{name}}</button>
-        <span>Coverage {{coverageLabel}}</span>
-        <span>Effective AV {{effectiveArmorLabel}}</span>
-        <span>Wear {{wearLabel}}</span>
-        {{#if ../editable}}<button type="button" data-action="toggleEquipped" data-item-id="{{itemId}}" data-equipped="{{equipped}}">{{#if equipped}}Unequip{{else}}Equip{{/if}}</button>{{else}}<span>{{#if equipped}}Equipped{{else}}Stored{{/if}}</span>{{/if}}
-        {{#if ../editable}}<button type="button" data-action="inventoryInstantAccess" data-item-id="{{itemId}}" data-enabled="{{instantAccess}}">{{#if instantAccess}}Ready at hand{{else}}Prepare{{/if}}</button><button type="button" data-action="inventoryMove" data-item-id="{{itemId}}" data-location="stored">Store</button>{{/if}}
+    <details open>
+      <summary><span>Ready Access</span><small>{{equipment.inventory.instantAccess.used}} of {{equipment.inventory.instantAccess.capacity}} slots</small></summary>
+      <div class="wi-compact-item-list">
+        {{#each equipment.readyAccess}}<article class="wi-compact-item-row">
+          <button type="button" class="wi-item-identity" data-action="openItem" data-item-id="{{itemId}}"><strong>{{name}}</strong><span>×{{data.quantity}} · {{totalEncumbrance}} Enc</span></button>
+          <span class="wi-chip">At hand</span>
+          {{#if ../editable}}<button type="button" data-action="inventoryInstantAccess" data-item-id="{{itemId}}" data-enabled="true">Stow</button>{{/if}}
+        </article>{{else}}<p class="wi-empty-state"><strong>Nothing prepared.</strong><span>Mark carried Items as Ready Access to use them without preparation.</span></p>{{/each}}
       </div>
-    {{else}}<p class="wi-empty">No Armor.</p>{{/each}}
-  </div>
+    </details>
 
-  <h3>Ammunition</h3>
-  <div class="wi-item-list">{{#each equipment.ammunition}}<div class="wi-item-row">
-    <button type="button" class="wi-item-name" data-action="openItem" data-item-id="{{itemId}}">{{name}}</button><span>×{{data.quantity}}</span><span>{{totalEncumbrance}} Enc</span>
-    {{#if ../editable}}<button type="button" data-action="inventoryInstantAccess" data-item-id="{{itemId}}" data-enabled="{{data.instantAccess}}">{{#if data.instantAccess}}Ready at hand{{else}}Prepare{{/if}}</button><button type="button" data-action="inventoryMove" data-item-id="{{itemId}}" data-location="stored">Store</button>{{/if}}
-  </div>{{else}}<p class="wi-empty">No carried Ammunition.</p>{{/each}}</div>
-
-  <h3>Concoctions</h3>
-  <div class="wi-item-list">{{#each equipment.concoctions}}<div class="wi-item-row">
-    <button type="button" class="wi-item-name" data-action="openItem" data-item-id="{{itemId}}">{{name}}</button><span>×{{data.quantity}}</span><span>{{totalEncumbrance}} Enc</span>
-    {{#if ../editable}}<button type="button" data-action="inventoryInstantAccess" data-item-id="{{itemId}}" data-enabled="{{data.instantAccess}}">{{#if data.instantAccess}}Ready at hand{{else}}Prepare{{/if}}</button><button type="button" data-action="inventoryMove" data-item-id="{{itemId}}" data-location="stored">Store</button>{{/if}}
-  </div>{{else}}<p class="wi-empty">No carried Concoctions.</p>{{/each}}</div>
-
-  <h3>Trappings</h3>
-  <div class="wi-item-list">{{#each equipment.trappings}}<div class="wi-item-row">
-    <button type="button" class="wi-item-name" data-action="openItem" data-item-id="{{itemId}}">{{name}}</button><span>×{{data.quantity}}</span><span>{{totalEncumbrance}} Enc</span>
-    {{#if ../editable}}<button type="button" data-action="inventoryInstantAccess" data-item-id="{{itemId}}" data-enabled="{{data.instantAccess}}">{{#if data.instantAccess}}Ready at hand{{else}}Prepare{{/if}}</button><button type="button" data-action="inventoryMove" data-item-id="{{itemId}}" data-location="stored">Store</button>{{/if}}
-  </div>{{else}}<p class="wi-empty">No carried Trappings.</p>{{/each}}</div>
-
-  <h3>Stored</h3>
-  <div class="wi-item-list">{{#each equipment.stored}}<div class="wi-item-row">
-    <button type="button" class="wi-item-name" data-action="openItem" data-item-id="{{itemId}}">{{name}}</button><span>×{{data.quantity}}</span><span>{{totalEncumbrance}} Enc (excluded)</span>
-    {{#if ../editable}}<button type="button" data-action="inventoryMove" data-item-id="{{itemId}}" data-location="carried">Carry</button>{{/if}}
-  </div>{{else}}<p class="wi-empty">No stored Items.</p>{{/each}}</div>
-
-  <h3>Injuries</h3>
-  <div class="wi-item-list">
-    {{#each equipment.injuries}}
-      <div class="wi-item-row">
-        <button type="button" class="wi-item-name" data-action="openItem" data-item-id="{{itemId}}">{{name}}</button>
-        <span>{{locationLabel}}</span>
-        <span>{{severity}} ({{damage}} Damage)</span>
-        <span>{{#if treated}}Treated{{else if stabilized}}Stabilized{{else}}Untreated{{/if}}</span>
+    <details>
+      <summary><span>Carried</span><small>Available after preparation</small></summary>
+      <div class="wi-compact-item-list">
+        {{#each equipment.carried}}<article class="wi-compact-item-row">
+          <button type="button" class="wi-item-identity" data-action="openItem" data-item-id="{{itemId}}"><strong>{{name}}</strong><span>×{{data.quantity}} · {{totalEncumbrance}} Enc</span></button>
+          {{#if ../editable}}<button type="button" data-action="inventoryInstantAccess" data-item-id="{{itemId}}" data-enabled="false">Prepare</button><button type="button" data-action="inventoryMove" data-item-id="{{itemId}}" data-location="stored">Store</button>{{/if}}
+        </article>{{else}}<p class="wi-empty-state">No additional carried Items.</p>{{/each}}
       </div>
-    {{else}}<p class="wi-empty">No Injuries.</p>{{/each}}
-  </div>
+    </details>
+
+    <details>
+      <summary><span>Stored</span><small>Excluded from Encumbrance</small></summary>
+      <div class="wi-compact-item-list">
+        {{#each equipment.stored}}<article class="wi-compact-item-row">
+          <button type="button" class="wi-item-identity" data-action="openItem" data-item-id="{{itemId}}"><strong>{{name}}</strong><span>×{{data.quantity}} · stored</span></button>
+          {{#if ../editable}}<button type="button" data-action="inventoryMove" data-item-id="{{itemId}}" data-location="carried">Carry</button>{{/if}}
+        </article>{{else}}<p class="wi-empty-state">No stored Items.</p>{{/each}}
+      </div>
+    </details>
+  </section>
+
+  <footer class="wi-task-footer">
+    {{#if editable}}<button type="button" data-action="openShop"><i class="fa-solid fa-scale-balanced"></i> Shop &amp; Trade</button><button type="button" data-action="openCatalog"><i class="fa-solid fa-book-open"></i> Browse Trappings</button>{{/if}}
+    <details class="wi-local-disclosure" data-wi-level="advanced"><summary>Advanced inventory tools</summary><div class="wi-inline-actions"><button type="button" data-action="createItem" data-item-type="weapon">Create Weapon</button><button type="button" data-action="createItem" data-item-type="armor">Create Armor</button><button type="button" data-action="createItem" data-item-type="injury">Create Injury</button></div></details>
+    <details class="wi-debug-inspector" data-wi-level="debug"><summary>Debug inventory warnings</summary>{{#each equipment.inventory.warnings}}<p>{{this}}</p>{{else}}<p>No unresolved inventory warnings.</p>{{/each}}</details>
+  </footer>
 </section>

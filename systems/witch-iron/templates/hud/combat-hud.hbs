@@ -1,23 +1,74 @@
-<div class="wi-hud-shell wi-hud-scale-{{scale}} {{#if minimized}}is-minimized{{/if}} {{#if pinned}}is-pinned{{/if}}" aria-label="Witch Iron combat HUD">
-  <header class="wi-hud-title wi-black-bar" data-wi-hud-drag><h2>{{#if minimized}}Combat{{else}}Combat Readiness{{/if}}</h2><nav><button type="button" data-action="pinActor" aria-pressed="{{pinned}}" aria-label="{{#if pinned}}Unlock HUD position and follow controlled Actor{{else}}Lock HUD position and pin Actor{{/if}}"><i class="fa-solid fa-thumbtack"></i></button>{{#unless minimized}}<button type="button" data-action="resetHud" aria-label="Reset HUD position and size"><i class="fa-solid fa-rotate-left"></i></button>{{/unless}}<button type="button" data-action="toggleMinimize" aria-label="{{#if minimized}}Expand HUD{{else}}Minimize HUD{{/if}}"><i class="fa-solid {{#if minimized}}fa-window-maximize{{else}}fa-window-minimize{{/if}}"></i></button></nav></header>
-  <div class="wi-hud-collapsible" {{#if minimized}}hidden{{/if}}>
-  {{#if empty}}<p class="wi-hud-empty">Control an owned token or assign a character to see combat readiness.</p>{{else}}
-    <nav class="wi-hud-actor-tabs" aria-label="Controlled Actors">{{#each actors}}<button type="button" data-action="selectActor" data-actor-uuid="{{uuid}}" aria-pressed="{{selected}}">{{name}}</button>{{/each}}</nav>
-    <header class="wi-hud-header"><img src="{{actorImg}}" alt="Portrait of {{actorName}}"><div><button type="button" class="wi-hud-actor-name" data-action="openActor">{{actorName}}</button><p>{{weapon.name}} · Effective Weapon Damage <strong class="wi-number">{{weapon.effectiveDamage}}</strong> · Weapon Wear <span class="wi-number">{{weapon.wear}}/{{weapon.wearMaximum}}</span></p>{{#if weaponAmbiguous}}<small>Multiple Weapons equipped; showing the first.</small>{{/if}}</div></header>
-    {{#if isMob}}
-      <section class="wi-hud-mob" aria-labelledby="wi-hud-mob-heading"><h3 id="wi-hud-mob-heading" class="wi-black-bar">Mob Readiness</h3>
-        <div class="wi-mob-summary"><strong><span class="wi-number">{{mob.bodies}}</span> Bodies</strong><strong>{{mob.scale}}</strong><strong><span class="wi-number">{{mob.attacks}}</span> Attacks</strong></div>
-        <p>Formation: <strong>{{mob.formation.layoutId}}</strong> (visual only) <button type="button" class="wi-secondary-action" data-action="cycleMobFormation">Change</button></p>
-        <p>State: <strong>{{#if mob.routed}}Routed{{else}}{{#if mob.routRequired}}Rout Required{{else}}Steady{{/if}}{{/if}}</strong></p>
-        {{#if weapon.itemId}}<button type="button" data-action="startMobAttack" {{#if mob.routed}}disabled{{/if}}>Start Mob Attack · {{weapon.name}}</button>{{/if}}
-      </section>
+<aside class="wi-action-dock wi-app-shell {{#if minimized}}is-minimized{{/if}}" aria-label="Witch Iron combat actions" data-wi-surface="{{#if minimized}}combat-readiness-hud-minimized{{else}}{{#if isGm}}combat-readiness-hud{{else}}combat-readiness-hud-player{{/if}}{{/if}}" data-wi-prototype="combat-action-dock" data-wi-layout="integrated-hotbar" data-active-drawer="{{activeDrawer}}">
+    <section class="wi-action-dock__drawer" aria-label="Combat control drawer">
+      <div data-drawer-panel="actions">
+        {{#if actors.length}}<nav class="wi-dock-actor-switch" aria-label="Controlled Actors">{{#each actors}}<button type="button" data-action="selectActor" data-actor-uuid="{{uuid}}" aria-pressed="{{selected}}">{{name}}</button>{{/each}}</nav>{{/if}}
+        <div class="wi-dock-row-list">{{#each readyActions}}<button type="button" data-action="{{action}}" data-kind="{{kind}}" data-item-id="{{itemId}}" {{#if disabled}}disabled{{/if}}><strong>{{name}}</strong><span>{{label}} · {{state}}</span></button>{{else}}<span class="wi-empty-state">Equip a configured Weapon to attack.</span>{{/each}}</div>
+      </div>
+      <div data-drawer-panel="readiness" data-wi-surface="drawer-armor-details">
+        <div class="wi-dock-readiness"><strong>{{weapon.name}}</strong><span>Damage {{weapon.effectiveDamage}}</span><span>Wear {{weapon.wear}}/{{weapon.wearMaximum}}</span>{{#if activeCover}}<span>{{activeCover.sourceLabel}} · {{activeCover.locations.length}} covered</span>{{/if}}{{#if diseaseSummary}}<span>{{diseaseSummary.count}} Disease · {{diseaseSummary.highestHits}} Hits</span>{{/if}}</div>
+      </div>
+      <div data-drawer-panel="anatomy">
+        <div class="wi-dock-anatomy">{{#each anatomy}}<span class="{{stateClass}}"><strong>{{label}}</strong><small>Soak {{finalSoak}} · AV {{armorValue}}{{#if stateLabel}} · {{stateLabel}}{{/if}}</small></span>{{/each}}</div>
+      </div>
+      <div data-drawer-panel="effects">
+        <div class="wi-action-dock__drawer-grid"><section><h3>Conditions</h3>{{#each conditions}}<span>{{label}} {{rating}}{{#if location}} · {{location}}{{/if}}</span>{{else}}<span>No active Conditions</span>{{/each}}</section><section><h3>Injuries</h3>{{#each injuries}}<button type="button" class="wi-text-action" data-action="openInjury" data-item-id="{{itemId}}">{{name}} · {{location}}</button>{{else}}<span>No Injuries</span>{{/each}}</section><section><h3>Diseases</h3>{{#each diseases}}<span>{{name}} · {{hits}} Hits</span>{{else}}<span>No active Diseases</span>{{/each}}</section></div>
+      </div>
+      <div data-drawer-panel="gear">
+        <div class="wi-dock-row-list">{{#each readyActions}}<span><strong>{{name}}</strong><small>{{state}}</small></span>{{else}}<span>No equipped combat gear.</span>{{/each}}</div>
+      </div>
+      <div data-drawer-panel="responses">
+        <section class="wi-dock-responses" aria-label="Pending combat responses">
+          <header><div><span class="wi-eyebrow">Exchange</span><strong>{{responseSummary}}</strong></div><span>{{pendingResponses}} defender{{#unless (eq pendingResponses 1)}}s{{/unless}}</span></header>
+          <div class="wi-dock-response-list">
+            {{#if responsePromptOpen}}
+              <p class="wi-empty-state"><i class="fa-solid fa-window-restore" aria-hidden="true"></i> Response controls are open in the owner popup.</p>
+            {{else}}{{#each responseRows}}
+              <article class="wi-dock-response-row{{#unless canRespond}} is-unavailable{{/unless}}" data-response-message="{{messageUuid}}">
+                <span class="wi-response-request__target"><strong>{{defenderName}}</strong>{{#if defenderActorName}}<small>{{defenderActorName}}</small>{{/if}}</span>
+                <span class="wi-response-request__state">{{stateLabel}}</span>
+                {{#if canRespond}}
+                  <select data-response-action aria-label="Legal response for {{defenderName}}">{{#each options}}<option value="{{value}}">{{label}}</option>{{/each}}</select>
+                  <button type="button" data-action="respondFromDock">Prepare</button>
+                {{else}}
+                  <span class="wi-permission-state"><i class="fa-solid fa-lock" aria-hidden="true"></i> Owner-directed</span>
+                {{/if}}
+              </article>
+            {{else}}<p class="wi-empty-state">No response controls are available to this user.</p>{{/each}}{{/if}}
+          </div>
+        </section>
+      </div>
+      <div data-drawer-panel="record" data-wi-surface="drawer-combat-record">
+        <div class="wi-dock-readiness"><strong>{{exchangeLabel}}</strong><span>{{#if hasRecord}}Current combat workflow{{else}}No active combat workflow{{/if}}</span></div>
+      </div>
+    </section>
+
+  {{#unless empty}}
+    <nav class="wi-action-dock__drawer-tabs" aria-label="Combat control drawers">
+      <button type="button" data-dock-drawer data-drawer="actions" aria-pressed="{{eq activeDrawer "actions"}}"><i class="fa-solid fa-bolt"></i><span>Actions</span></button>
+      <button type="button" data-dock-drawer data-drawer="readiness" aria-pressed="{{eq activeDrawer "readiness"}}"><i class="fa-solid fa-shield-halved"></i><span>Readiness</span></button>
+      <button type="button" data-dock-drawer data-drawer="anatomy" aria-pressed="{{eq activeDrawer "anatomy"}}"><i class="fa-solid fa-person"></i><span>Anatomy</span></button>
+      <button type="button" data-dock-drawer data-drawer="effects" aria-pressed="{{eq activeDrawer "effects"}}"><i class="fa-solid fa-notes-medical"></i><span>Effects</span></button>
+      <button type="button" data-dock-drawer data-drawer="gear" aria-pressed="{{eq activeDrawer "gear"}}"><i class="fa-solid fa-toolbox"></i><span>Gear</span></button>
+      {{#if pendingResponses}}<button type="button" data-dock-drawer data-drawer="responses" aria-pressed="{{eq activeDrawer "responses"}}"><i class="fa-solid fa-reply"></i><span>Responses</span><b>{{pendingResponses}}</b></button>{{/if}}
+      <button type="button" data-dock-drawer data-drawer="record" aria-pressed="{{eq activeDrawer "record"}}"><i class="fa-solid fa-scroll"></i><span>Record</span></button>
+    </nav>
+  {{/unless}}
+
+  <div class="wi-action-dock__core{{#if empty}} is-empty{{/if}}">
+    {{#if empty}}
+      <span class="wi-empty-state"><i class="fa-solid fa-crosshairs" aria-hidden="true"></i><strong>No combatant selected.</strong><span>{{#if isGm}}Select a Token to bind the GM dock.{{else}}Select an owned Token or assign a character.{{/if}}</span></span>
     {{else}}
-      <section class="wi-hud-anatomy-section" aria-labelledby="wi-hud-anatomy-heading"><h3 id="wi-hud-anatomy-heading" class="wi-black-bar">Anatomy · Soak (AV)</h3>{{#if activeCover}}<p class="wi-hud-cover"><i class="fa-solid fa-shield" aria-hidden="true"></i> <strong>{{activeCover.sourceLabel}}</strong>: {{#each activeCover.locations}}{{this}}{{#unless @last}}, {{/unless}}{{/each}}</p>{{/if}}<div class="wi-hud-anatomy-grid">{{> "systems/witch-iron/templates/shared/anatomy-body.hbs" body}}<aside class="wi-hud-condition-rail" aria-label="Active Conditions">{{#if conditions.length}}{{#each conditions}}<div title="{{tooltip}}"><i class="fa-solid {{icon}}" role="img" aria-label="{{label}} Condition icon"></i><strong class="wi-number">{{rating}}</strong><small>{{label}}</small></div>{{/each}}{{else}}<span title="No active Conditions">—</span>{{/if}}</aside></div><details class="wi-hud-armor-details"><summary>Armor details</summary>{{#each anatomy}}<div><strong>{{label}}</strong>: {{#if armor.length}}{{#each armor}}{{name}} AV <span class="wi-number">{{armorValue}}</span>, Wear <span class="wi-number">{{wear}}/{{wearMaximum}}</span>{{#unless @last}}; {{/unless}}{{/each}}{{else}}None{{/if}}</div>{{/each}}</details></section>
-      <section class="wi-hud-injuries" aria-labelledby="wi-hud-injuries-heading"><h3 id="wi-hud-injuries-heading" class="wi-black-bar">Injuries</h3>{{#if injuries.length}}<ul class="wi-hud-status-list">{{#each injuries}}<li title="{{effect}}"><i class="fa-solid fa-bone" role="img" aria-label="Injury icon"></i><button type="button" class="wi-hud-injury-link" data-action="openInjury" data-item-id="{{itemId}}" aria-label="Open {{name}} Injury">{{name}} · {{location}} · {{severity}} <strong class="wi-number">{{damage}}</strong></button></li>{{/each}}</ul>{{else}}<p class="wi-hud-empty">No Injuries</p>{{/if}}</section>
-      {{#if diseaseSummary}}<section class="wi-hud-diseases"><h3 class="wi-black-bar">Diseases</h3><p><strong>{{diseaseSummary.count}}</strong> active · highest <strong>{{diseaseSummary.highestHits}} Hits</strong>{{#if diseaseSummary.pending}} · {{diseaseSummary.pending}} treated{{/if}}</p></section>{{/if}}
-      {{#if medicalWarnings}}<section class="wi-hud-medical-warning" aria-label="Medical warnings"><h3 class="wi-black-bar">Medical Warning</h3>
-        <p>{{#if medicalWarnings.afterCarePending}}After Care pending: <strong>{{medicalWarnings.afterCarePending}}</strong>. {{/if}}{{#if medicalWarnings.permanentFailures}}Permanent failures: <strong>{{medicalWarnings.permanentFailures}}</strong>. {{/if}}{{#if medicalWarnings.mortalityTotal}}End-round mortality total: <strong>{{medicalWarnings.mortalityTotal}}</strong>.{{/if}}</p>
-      </section>{{/if}}
+      <img src="{{actorImg}}" alt="Portrait of {{actorName}}">
+      <div class="wi-action-dock__identity"><button type="button" data-action="openActor">{{actorName}}</button><span>{{exchangeLabel}}</span></div>
+      <div class="wi-action-dock__urgent" aria-label="Urgent status">{{#each urgentConditions}}<span title="{{tooltip}}">{{label}} {{rating}}</span>{{/each}}{{#if conditionOverflow}}<span>+{{conditionOverflow}}</span>{{/if}}</div>
+      <div class="wi-action-dock__hotbar-reserve" aria-label="Foundry macro hotbar integration zone"></div>
+      <div class="wi-action-dock__weapon"><strong>{{weapon.name}}</strong><span>Damage {{weapon.effectiveDamage}} · Wear {{weapon.wear}}/{{weapon.wearMaximum}}</span></div>
+      {{#if isMob}}<button type="button" class="wi-primary-action" data-action="startMobAttack" {{#if mob.routed}}disabled{{/if}}>Mob Attack</button><button type="button" data-action="cycleMobFormation" title="Cycle visual formation"><i class="fa-solid fa-people-group"></i></button>{{else}}{{#each primaryActions}}<button type="button" class="wi-primary-action" data-action="{{action}}" data-kind="{{kind}}" data-item-id="{{itemId}}" {{#if disabled}}disabled{{/if}}>{{label}}</button>{{/each}}{{/if}}
+      <button type="button" data-action="openActor" aria-label="Open {{actorName}} sheet"><i class="fa-solid fa-user"></i></button>
+      <button type="button" class="wi-action-dock__minimize-toggle" aria-label="{{#if minimized}}Expand Witch Iron dock{{else}}Minimize Witch Iron dock{{/if}}" title="{{#if minimized}}Expand Witch Iron dock{{else}}Minimize Witch Iron dock{{/if}}">
+        <i class="fa-solid {{#if minimized}}fa-chevron-up{{else}}fa-chevron-down{{/if}}" aria-hidden="true"></i>
+        {{#if minimized}}<span>Expand Dock</span>{{/if}}
+      </button>
     {{/if}}
-  {{/if}}</div>
-</div>
+  </div>
+</aside>

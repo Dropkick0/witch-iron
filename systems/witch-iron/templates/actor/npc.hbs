@@ -1,4 +1,4 @@
-<div class="wi-sheet-content wi-sheet-tab tab scrollable{{#if tab.active}} active{{/if}}" data-group="{{tab.group}}" data-tab="{{tab.id}}">
+<div class="wi-sheet-content wi-sheet-tab wi-app-body tab scrollable{{#if tab.active}} active{{/if}}" data-wi-surface="actor-npc-overview" data-group="{{tab.group}}" data-tab="{{tab.id}}">
 <section class="wi-panel">
   <h2>Profile</h2>
   <div class="wi-stat-grid wi-npc-stats">
@@ -15,8 +15,8 @@
   </div>
 </section>
 
-<section class="wi-panel wi-mob-panel" data-mob-controls>
-  <h2>Persistent Mob</h2>
+<details class="wi-panel wi-mob-panel wi-disclosure-advanced wi-local-disclosure" data-wi-level="advanced" data-mob-controls>
+  <summary>Advanced · Persistent Mob</summary>
   {{#if mob.enabled}}
     <div class="wi-mob-summary" aria-label="Mob combat summary">
       <strong><span class="wi-number">{{mob.bodies}}</span> Bodies</strong>
@@ -66,10 +66,10 @@
       </div>
     {{/if}}
   {{/if}}
-</section>
+</details>
 
-<section class="wi-panel wi-combat-instinct-editor">
-  <h2>Combat Instincts</h2>
+<details class="wi-panel wi-combat-instinct-editor wi-disclosure-advanced wi-local-disclosure" data-wi-level="advanced">
+  <summary>Advanced · Combat Instincts</summary>
   <p class="wi-help"><strong>Propose is the safe default.</strong> Presets rank authoritative legal previews and never calculate combat outcomes themselves.</p>
   <div class="wi-instinct-grid">
     <label>Execution mode
@@ -110,7 +110,7 @@
     <label class="wi-checkbox"><input type="checkbox" name="system.combatInstincts.battleWearPolicy.allowZeroDamagePrevention" {{checked combatInstincts.battleWearPolicy.allowZeroDamagePrevention}} {{#unless canConfigureCombatInstincts}}disabled{{/unless}}> Allow zero-Damage prevention</label>
   </div>
   {{#if (eq combatInstincts.executionMode "autoCommit")}}<p class="wi-warning"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i> Auto-commit submits validated commands only. World permission is currently {{#if worldAutoCommitAllowed}}enabled{{else}}disabled{{/if}}.</p>{{/if}}
-</section>
+</details>
 
 <section class="wi-panel">
   <h2>Conditions</h2>

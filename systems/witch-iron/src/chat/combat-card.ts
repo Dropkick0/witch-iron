@@ -7,7 +7,7 @@ export function renderCombatWorkflowCard(record: CombatWorkflowRecord): string {
   const location = record.location;
   const wear = record.battleWear;
   const controls = phaseControls(record);
-  return `<article class="witch-iron chat-card combat-workflow-card" data-workflow-id="${escape(record.workflowId)}" data-revision="${record.revision}">
+  return `<article class="witch-iron chat-card wi-chat-card combat-workflow-card" data-wi-surface="${combatSurface(record)}" data-wi-component="wi-chat-card" data-workflow-id="${escape(record.workflowId)}" data-revision="${record.revision}">
     <h2 class="wi-black-bar wi-combat-phase">${phaseBar(record)}</h2>
     <header class="wi-combat-header">${duel(record)}</header>
     ${checkStrip(record)}
@@ -17,7 +17,7 @@ export function renderCombatWorkflowCard(record: CombatWorkflowRecord): string {
     ${primaryOutcome(record)}
     ${proposalCard(record)}
     ${controls}
-    <details class="wi-combat-disclosure"><summary>Combat Record</summary><dl class="wi-combat-summary">
+    <details class="wi-combat-disclosure" data-wi-level="debug"><summary>Combat Record</summary><dl class="wi-combat-summary">
       <dt class="wi-record-section">Opposed Checks</dt><dd class="wi-record-section-spacer"></dd>
       ${record.attack ? `<dt>Attack</dt><dd>${label(record.attack.mode)} · ${maneuverLabels(record.attack.maneuvers, record.attack.maneuver)}${record.attack.hitModifier ? ` (${signed(record.attack.hitModifier)} Hits)` : ""}${record.attack.calledShot ? ` · ${escape(record.attack.calledShot.specificLocationLabel)}` : ""}</dd>` : ""}
       <dt>Attack Action</dt><dd>${participantAudit(record.initiator, "Weapon Attack")}</dd>
@@ -43,6 +43,15 @@ export function renderCombatWorkflowCard(record: CombatWorkflowRecord): string {
       ${record.error ? `<dt>Resolution Error</dt><dd>${escape(record.error.message)}; compensation ${record.error.compensationSucceeded ? "succeeded" : "requires recovery"}</dd>` : ""}
     </dl></details>
   </article>`;
+}
+
+function combatSurface(record: CombatWorkflowRecord): string {
+  if (record.resolution || record.status === "resolved") return "chat-combat-resolved";
+  if (record.status === "awaitingBattleWear" || record.status === "readyToResolve") return "chat-combat-battle-wear";
+  if (["awaitingCoverAndInitialLocation", "awaitingCoverReview", "awaitingLocation", "awaitingAdjustment"].includes(record.status)) {
+    return "chat-combat-location-phase";
+  }
+  return "chat-combat-workflow";
 }
 
 function ruleTraceBlocks(record: CombatWorkflowRecord): string {

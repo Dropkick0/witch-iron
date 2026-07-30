@@ -25,7 +25,7 @@ export class CombatLocationDialog extends ApplicationBase {
   static DEFAULT_OPTIONS = {
     id: "witch-iron-combat-location",
     classes: ["witch-iron", "witch-iron-location-dialog"],
-    position: { width: 540, height: 680, top: 40 },
+    position: { width: 720, height: 760, top: 32 },
     window: { title: "Witch Iron Hit Location", resizable: true },
     actions: {
       selectLocation(this: CombatLocationDialog, _event: PointerEvent, target: HTMLElement) {

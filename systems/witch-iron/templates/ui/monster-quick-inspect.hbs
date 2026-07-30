@@ -1,0 +1,22 @@
+<article class="wi-monster-inspect" data-wi-prototype="monster-quick-inspect" data-wi-surface="monster-quick-inspect">
+  <header class="wi-monster-inspect__identity">
+    {{#if hasPortrait}}<img src="{{img}}" alt="Portrait of {{name}}">{{else}}<span class="wi-monster-inspect__portrait-placeholder" role="img" aria-label="{{name}} has no portrait"><i class="fa-solid fa-skull" aria-hidden="true"></i></span>{{/if}}
+    <div><p class="wi-eyebrow">Read-only field projection</p><h1>{{name}}</h1>{{#if mob.enabled}}<span>{{mob.scaleLabel}} Mob · {{mob.bodies}} Bodies</span>{{/if}}</div>
+    <button type="button" data-action="pin" aria-pressed="{{pinned}}" title="{{#if pinned}}Unpin window{{else}}Pin window{{/if}}"><i class="fa-solid fa-thumbtack"></i></button>
+  </header>
+  <div class="wi-monster-inspect__body">
+    <dl class="wi-monster-stat-grid">{{#each stats}}<div><dt>{{label}}</dt><dd>{{value}}</dd></div>{{/each}}</dl>
+    {{#if weapon}}<section class="wi-monster-weapon"><div><p class="wi-eyebrow">Equipped weapon</p><h2>{{weapon.name}}</h2><span>Damage {{weapon.damage}} · Wear {{weapon.wear}} · {{weapon.status}}</span></div></section>{{/if}}
+    <div class="wi-monster-columns">
+      {{#if hasSpecialized}}<section><h2>Specialized</h2><ul>{{#each specialized}}<li>{{this}}</li>{{/each}}</ul></section>{{/if}}
+      {{#if hasInept}}<section><h2>Inept</h2><ul>{{#each inept}}<li>{{this}}</li>{{/each}}</ul></section>{{/if}}
+    </div>
+    {{#if hasQualities}}<section><h2>Qualities</h2><div class="wi-rule-row-list">{{#each qualities}}<span>{{this}}</span>{{/each}}</div></section>{{/if}}
+    {{#if flaw}}<section class="wi-monster-flaw"><h2>Flaw</h2><p>{{flaw}}</p></section>{{/if}}
+    {{#if hasConditions}}<section><h2>Conditions</h2><div class="wi-chip-row">{{#each conditions}}<span class="wi-condition-pill">{{label}} {{rating}}{{#if location}} · {{location}}{{/if}}</span>{{/each}}</div></section>{{/if}}
+    {{#if hasStatuses}}<section><h2>Effects</h2><div class="wi-chip-row">{{#each statuses}}<span class="wi-chip">{{this}}</span>{{/each}}</div></section>{{/if}}
+    {{#unless hasDetails}}<p class="wi-empty-copy">No active traits or effects.</p>{{/unless}}
+    {{#if canSeeDebug}}<details class="wi-local-disclosure" data-wi-level="debug"><summary>Debug identity</summary><code>{{actorUuid}}</code></details>{{/if}}
+  </div>
+  <footer class="wi-monster-inspect__actions">{{#if canControl}}<button type="button" data-action="openSheet">Open Full Sheet</button>{{else}}<span class="wi-permission-state"><i class="fa-solid fa-eye"></i> Read-only projection</span>{{/if}}</footer>
+</article>

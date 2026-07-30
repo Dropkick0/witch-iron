@@ -1,0 +1,248 @@
+import { createHash } from "node:crypto";
+import { readFile, stat } from "node:fs/promises";
+import { resolve } from "node:path";
+
+const VARIANTS = Object.freeze({
+  small: Object.freeze({ width: 1024, height: 768 }),
+  default: Object.freeze({ width: 1440, height: 900 }),
+  expanded: Object.freeze({ width: 1920, height: 1080 })
+});
+const PROOF_SURFACES = new Set([
+  "actor-descendant-overview",
+  "gm-hub-conditions",
+  "workflow-hit-location-cover",
+  "wi-component-showroom"
+]);
+export const CANONICAL_SURFACE_IDS = Object.freeze([
+  "actor-descendant-overview",
+  "actor-descendant-combat-gear",
+  "actor-descendant-medicine",
+  "actor-npc-overview",
+  "actor-npc-combat-gear",
+  "actor-npc-medicine",
+  "actor-line-dashboard",
+  "item-weapon",
+  "item-armor",
+  "item-injury",
+  "item-disease",
+  "item-trapping-service",
+  "combat-readiness-hud",
+  "combat-readiness-hud-minimized",
+  "combat-readiness-hud-player",
+  "drawer-armor-details",
+  "drawer-combat-record",
+  "workflow-check-builder",
+  "workflow-combat-response",
+  "workflow-hit-location-cover",
+  "workflow-medical-treatment",
+  "workflow-campaign-clock-correction",
+  "workflow-line-create",
+  "campaign-clock",
+  "gm-hub-conditions",
+  "gm-hub-medicine",
+  "gm-hub-quarrels",
+  "gm-hub-harm-wear",
+  "gm-hub-world",
+  "gm-hub-campaign",
+  "gm-hub-history",
+  "commerce-actor-selector",
+  "commerce-shop",
+  "commerce-actor-trade",
+  "commerce-item-inspector",
+  "trappings-catalog",
+  "chat-check",
+  "chat-combat-workflow",
+  "chat-combat-location-phase",
+  "chat-combat-battle-wear",
+  "chat-combat-resolved",
+  "chat-medical",
+  "chat-resolution",
+  "inspector-rule-traces",
+  "notification-error-recovery"
+]);
+const MAX_REPORTED_FAILURES = 100;
+
+function invariant(condition, message, failures) {
+  if (!condition) failures.push(message);
+}
+
+function isBox(value) {
+  return value
+    && Number.isFinite(value.x)
+    && Number.isFinite(value.y)
+    && Number.isFinite(value.width)
+    && Number.isFinite(value.height)
+    && value.width > 0
+    && value.height > 0;
+}
+
+function readPngDimensions(bytes) {
+  const signature = "89504e470d0a1a0a";
+  if (bytes.subarray(0, 8).toString("hex") !== signature) {
+    throw new Error("capture is not a PNG");
+  }
+  if (bytes.subarray(12, 16).toString("ascii") !== "IHDR") {
+    throw new Error("capture has no PNG IHDR");
+  }
+  return Object.freeze({
+    width: bytes.readUInt32BE(16),
+    height: bytes.readUInt32BE(20)
+  });
+}
+
+async function inspectCapture(root, entry, failures, label) {
+  invariant(typeof entry.relativePath === "string" && entry.relativePath.length > 0, `${label}: missing relativePath`, failures);
+  if (!entry.relativePath) return null;
+  const absolutePath = resolve(root, entry.relativePath);
+  let bytes;
+  try {
+    bytes = await readFile(absolutePath);
+  } catch {
+    failures.push(`${label}: missing file ${entry.relativePath}`);
+    return null;
+  }
+  let dimensions;
+  try {
+    dimensions = readPngDimensions(bytes);
+  } catch (error) {
+    failures.push(`${label}: ${error.message}`);
+    return null;
+  }
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  invariant(entry.bytes === bytes.byteLength, `${label}: byte count mismatch`, failures);
+  invariant(entry.sha256 === sha256, `${label}: SHA-256 mismatch`, failures);
+  invariant(entry.width === dimensions.width && entry.height === dimensions.height, `${label}: image dimensions mismatch`, failures);
+  return Object.freeze({ sha256, dimensions });
+}
+
+export async function auditVisualCandidate(candidateRoot) {
+  const root = resolve(candidateRoot);
+  const failures = [];
+  let manifest;
+  try {
+    manifest = JSON.parse(await readFile(resolve(root, "manifest.json"), "utf8"));
+  } catch (error) {
+    return Object.freeze({ ok: false, failures: [`manifest.json: ${error.message}`] });
+  }
+
+  invariant(manifest.schemaVersion === 2, "manifest schemaVersion must be 2", failures);
+  invariant(manifest.capture?.foundryVersion === "14 build 365", "Foundry capture version must be 14 build 365", failures);
+  invariant(manifest.capture?.systemVersion === "1.6.0", "system capture version must be 1.6.0", failures);
+  invariant(manifest.capture?.browserZoom === "100%", "browser zoom must be 100%", failures);
+  invariant(manifest.capture?.devicePixelRatio === 1, "devicePixelRatio must be 1", failures);
+  invariant(Array.isArray(manifest.surfaces) && manifest.surfaces.length === 45, "exactly 45 surfaces are required", failures);
+  invariant(Array.isArray(manifest.triads) && manifest.triads.length === 45, "exactly 45 triads are required", failures);
+  invariant(Array.isArray(manifest.screenshots) && manifest.screenshots.length === 135, "exactly 135 primary screenshots are required", failures);
+
+  const surfaceIds = new Set((manifest.surfaces ?? []).map((surface) => surface.id));
+  invariant(surfaceIds.size === 45, "surface IDs must be unique", failures);
+  const canonicalIds = new Set(CANONICAL_SURFACE_IDS);
+  for (const surfaceId of canonicalIds) {
+    invariant(surfaceIds.has(surfaceId), `missing canonical surface ${surfaceId}`, failures);
+  }
+  for (const surfaceId of surfaceIds) {
+    invariant(canonicalIds.has(surfaceId), `unexpected surface ${surfaceId}`, failures);
+  }
+  const screenshotKeys = new Set();
+  const triadHashes = new Map();
+
+  for (const entry of manifest.screenshots ?? []) {
+    const label = `${entry.surfaceId ?? "unknown"}/${entry.variant ?? "unknown"}`;
+    invariant(surfaceIds.has(entry.surfaceId), `${label}: unknown surface ID`, failures);
+    invariant(Object.hasOwn(VARIANTS, entry.variant), `${label}: invalid variant`, failures);
+    const expected = VARIANTS[entry.variant];
+    if (expected) {
+      invariant(entry.viewport?.width === expected.width && entry.viewport?.height === expected.height, `${label}: incorrect viewport`, failures);
+      invariant(entry.width === expected.width && entry.height === expected.height, `${label}: primary capture must be full viewport`, failures);
+    }
+    invariant(entry.browserZoom === "100%", `${label}: capture zoom must be 100%`, failures);
+    invariant(entry.devicePixelRatio === 1, `${label}: capture DPR must be 1`, failures);
+    invariant(isBox(entry.applicationContentBox), `${label}: missing application content box`, failures);
+    invariant(isBox(entry.applicationBoundingBox), `${label}: missing application bounding box`, failures);
+    invariant(typeof entry.role === "string" && entry.role.length > 0, `${label}: missing role`, failures);
+    invariant(typeof entry.state === "string" && entry.state.length > 0, `${label}: missing state`, failures);
+    invariant(["normal", "advanced", "debug"].includes(entry.disclosureLevel), `${label}: invalid disclosure level`, failures);
+    invariant(typeof entry.sourceRevision === "string" && entry.sourceRevision.length > 0, `${label}: missing source revision`, failures);
+    const key = `${entry.surfaceId}:${entry.variant}`;
+    invariant(!screenshotKeys.has(key), `${label}: duplicate manifest entry`, failures);
+    screenshotKeys.add(key);
+    const inspected = await inspectCapture(root, entry, failures, label);
+    if (inspected) {
+      const hashes = triadHashes.get(entry.surfaceId) ?? new Set();
+      invariant(!hashes.has(inspected.sha256), `${label}: duplicate image within triad`, failures);
+      hashes.add(inspected.sha256);
+      triadHashes.set(entry.surfaceId, hashes);
+    }
+    invariant(typeof entry.reviewRelativePath === "string", `${label}: missing cropped review image`, failures);
+    if (entry.reviewRelativePath) {
+      const reviewPath = resolve(root, entry.reviewRelativePath);
+      try {
+        const reviewStat = await stat(reviewPath);
+        invariant(reviewStat.size > 0, `${label}: empty cropped review image`, failures);
+      } catch {
+        failures.push(`${label}: missing cropped review image ${entry.reviewRelativePath}`);
+      }
+    }
+  }
+
+  for (const surfaceId of surfaceIds) {
+    for (const variant of Object.keys(VARIANTS)) {
+      invariant(screenshotKeys.has(`${surfaceId}:${variant}`), `${surfaceId}: missing ${variant} capture`, failures);
+    }
+    invariant(triadHashes.get(surfaceId)?.size === 3, `${surfaceId}: triad does not contain three distinct captures`, failures);
+  }
+
+  const triads = new Map((manifest.triads ?? []).map((triad) => [triad.surfaceId, triad]));
+  invariant(triads.size === 45, "triad surface IDs must be unique", failures);
+  for (const surfaceId of surfaceIds) {
+    const triad = triads.get(surfaceId);
+    invariant(triad?.complete === true, `${surfaceId}: triad is not marked complete`, failures);
+    invariant(JSON.stringify(triad?.variants) === JSON.stringify(Object.keys(VARIANTS)), `${surfaceId}: triad variants are incomplete or out of order`, failures);
+  }
+
+  const neutralProofs = manifest.neutralProofs ?? [];
+  invariant(neutralProofs.length >= 4, "neutralProofs must include the showroom and three proof surfaces", failures);
+  const neutralIds = new Set();
+  for (const entry of neutralProofs) {
+    const label = `neutral/${entry.surfaceId ?? "unknown"}`;
+    invariant(PROOF_SURFACES.has(entry.surfaceId), `${label}: not an approved neutral proof surface`, failures);
+    invariant(entry.themeId === "neutral-proof", `${label}: wrong theme ID`, failures);
+    invariant(!neutralIds.has(entry.surfaceId), `${label}: duplicate neutral proof`, failures);
+    neutralIds.add(entry.surfaceId);
+    await inspectCapture(root, entry, failures, label);
+  }
+  for (const surfaceId of PROOF_SURFACES) {
+    invariant(neutralIds.has(surfaceId), `neutral/${surfaceId}: missing required neutral proof`, failures);
+  }
+
+  return Object.freeze({
+    ok: failures.length === 0,
+    failures: Object.freeze(failures),
+    summary: Object.freeze({
+      surfaces: surfaceIds.size,
+      triads: triads.size,
+      screenshots: screenshotKeys.size,
+      neutralProofs: neutralIds.size
+    })
+  });
+}
+
+if (process.argv[1] && import.meta.url === new URL(`file:///${process.argv[1].replaceAll("\\", "/")}`).href) {
+  const candidateRoot = process.argv[2];
+  if (!candidateRoot) {
+    console.error("Usage: npm run cert:visual -- <candidate-folder>");
+    process.exitCode = 2;
+  } else {
+    const result = await auditVisualCandidate(candidateRoot);
+    if (!result.ok) {
+      console.error(`Visual candidate audit failed with ${result.failures.length} issue(s):`);
+      for (const failure of result.failures.slice(0, MAX_REPORTED_FAILURES)) console.error(`- ${failure}`);
+      if (result.failures.length > MAX_REPORTED_FAILURES) {
+        console.error(`- … ${result.failures.length - MAX_REPORTED_FAILURES} additional issue(s) omitted`);
+      }
+      process.exitCode = 1;
+    } else {
+      console.log(`Visual candidate audit passed: ${result.summary.surfaces} surfaces, ${result.summary.triads} triads, ${result.summary.screenshots} screenshots, ${result.summary.neutralProofs} neutral proofs.`);
+    }
+  }
+}

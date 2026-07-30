@@ -1,15 +1,17 @@
-import { HIT_LOCATIONS, type ActorCombatProfile, type CombatCoverSnapshot, type HitLocation, type RatedCondition } from "@witch-iron/contracts";
+import { HIT_LOCATIONS, type ActorCombatProfile, type CombatCoverSnapshot, type CombatWorkflowRecord, type HitLocation, type RatedCondition } from "@witch-iron/contracts";
 import { buildActorCombatProfile } from "../combat-profile.ts";
 import { buildActorAnatomyProfile } from "../anatomy-profile.ts";
 import { buildMobProjection, normalizeMobState } from "../mob-state.ts";
 import { createCommandId } from "../ids.ts";
 import { MEDICAL_SETTING, normalizeMedicalState } from "../medical-state.ts";
+import { startAttackWithWeapon } from "../weapon-use.ts";
+import { isResponsePromptOpen, respondToWorkflowFromSelection } from "../chat/combat-actions.ts";
 
 const ApplicationBase = foundry.applications.api.HandlebarsApplicationMixin(foundry.applications.api.ApplicationV2);
 const CONDITION_DETAILS: Record<string, { icon: string; tooltip: string }> = {
-  aflame: { icon: "fa-fire", tooltip: "Aflame contributes to the combined end-round mortality trigger." },
-  bleed: { icon: "fa-droplet", tooltip: "Bleed contributes to the combined end-round mortality trigger." },
-  poison: { icon: "fa-flask", tooltip: "Poison contributes to the combined end-round mortality trigger." },
+  aflame: { icon: "fa-fire", tooltip: "Aflame contributes to the combined end-round hazard check." },
+  bleed: { icon: "fa-droplet", tooltip: "Bleed contributes to the combined end-round hazard check." },
+  poison: { icon: "fa-flask", tooltip: "Poison contributes to the combined end-round hazard check." },
   blind: { icon: "fa-eye-slash", tooltip: "Blind applies −10% per rating to visual Checks and decays by one each hour." },
   deaf: { icon: "fa-ear-deaf", tooltip: "Deaf applies −10% per rating to auditory Checks and decays by one each hour." },
   pain: { icon: "fa-heart-crack", tooltip: "Pain applies −10% per rating to Checks and decays by one each hour." },
@@ -23,8 +25,33 @@ const CONDITION_DETAILS: Record<string, { icon: string; tooltip: string }> = {
 };
 let hud: CombatHud | undefined;
 let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+// ApplicationV2 may replace its rendered part tree during a forced render.
+// Keep this client-only presentation state outside the part instance so a
+// drawer cannot flash open and then be lost during that replacement.
+let activeHudDrawer = "";
+
+export interface HudRect { x: number; y: number; width: number; height: number }
+export function clampHudRect(rect: HudRect, viewport: { width: number; height: number }, margin = 8): HudRect {
+  const width = Math.min(Math.max(220, rect.width), Math.max(220, viewport.width - margin * 2));
+  const height = Math.min(Math.max(40, rect.height), Math.max(40, viewport.height - margin * 2));
+  const x = Math.min(Math.max(margin, rect.x), Math.max(margin, viewport.width - width - margin));
+  const y = Math.min(Math.max(margin, rect.y), Math.max(margin, viewport.height - height - margin));
+  return { x, y, width, height };
+}
 
 export interface CombatHudActorCandidate { readonly uuid: string; readonly name: string; readonly img?: string; readonly actor: FoundryActorDocument }
+export interface CombatHudTokenRef { readonly sceneId: string; readonly tokenId: string }
+
+export function parseCombatHudTokenRef(value: unknown): CombatHudTokenRef | undefined {
+  if (typeof value !== "string" || !value) return undefined;
+  try {
+    const parsed = JSON.parse(value) as Partial<CombatHudTokenRef>;
+    if (typeof parsed.sceneId !== "string" || !parsed.sceneId || typeof parsed.tokenId !== "string" || !parsed.tokenId) return undefined;
+    return Object.freeze({ sceneId: parsed.sceneId, tokenId: parsed.tokenId });
+  } catch {
+    return undefined;
+  }
+}
 
 export function eligibleHudActors(controlled: readonly { actor?: FoundryActorDocument }[], character?: FoundryActorDocument | null): readonly CombatHudActorCandidate[] {
   const actors = new Map<string, FoundryActorDocument>();
@@ -33,6 +60,23 @@ export function eligibleHudActors(controlled: readonly { actor?: FoundryActorDoc
   // Foundry is still hydrating its effective ownership level after reload.
   if (actors.size === 0 && character) actors.set(character.uuid, character);
   return Object.freeze([...actors.values()].map((actor) => Object.freeze({ uuid: actor.uuid, name: actor.name, ...(actor.img ? { img: actor.img } : {}), actor })));
+}
+
+export function tokenHudActors(
+  controlled: readonly { actor?: FoundryActorDocument }[],
+  character: FoundryActorDocument | null | undefined,
+  isGm: boolean,
+): readonly CombatHudActorCandidate[] {
+  if (!isGm) return eligibleHudActors(controlled, character);
+  const actors = new Map<string, FoundryActorDocument>();
+  for (const token of controlled) if (token.actor) actors.set(token.actor.uuid, token.actor);
+  if (actors.size === 0 && character) actors.set(character.uuid, character);
+  return Object.freeze([...actors.values()].map((actor) => Object.freeze({
+    uuid: actor.uuid,
+    name: actor.name,
+    ...(actor.img ? { img: actor.img } : {}),
+    actor,
+  })));
 }
 
 export function assignedHudActor(user: FoundryUser, actors?: Iterable<FoundryActorDocument> & { get?(id: string): FoundryActorDocument | undefined }): FoundryActorDocument | null {
@@ -49,6 +93,63 @@ export function assignedHudActor(user: FoundryUser, actors?: Iterable<FoundryAct
   // is available. Recover only the unambiguous case; never guess among Actors.
   const owned = [...actors].filter((actor) => actor.isOwner);
   return owned.length === 1 ? owned[0]! : null;
+}
+
+export async function pendingHudResponses(
+  workflows: readonly CombatWorkflowRecord[],
+  user: FoundryUser,
+  resolveActor: (uuid: string) => Promise<FoundryActorDocument | null>,
+): Promise<number> {
+  const awaiting = workflows.filter((record) => record.status === "awaitingResponse");
+  if (user.isGM) return awaiting.length;
+  const actors = await Promise.all(awaiting.map((record) => resolveActor(record.opposition.actorUuid)));
+  return actors.filter((actor) => actor?.documentName === "Actor"
+    && (actor.isOwner || actor.testUserPermission?.(user, "OWNER") === true)).length;
+}
+
+export interface HudResponseRow {
+  readonly messageUuid: string;
+  readonly attackerName: string;
+  readonly defenderName: string;
+  readonly defenderActorName?: string;
+  readonly actionLabel: string;
+  readonly stateLabel: string;
+  readonly canRespond: boolean;
+  readonly options: readonly { value: string; label: string }[];
+}
+
+export async function buildHudResponseRows(
+  workflows: readonly { messageUuid: string; record: CombatWorkflowRecord }[],
+  user: FoundryUser,
+  resolveActor: (uuid: string) => Promise<FoundryActorDocument | null>,
+  users: readonly FoundryUser[],
+): Promise<readonly HudResponseRow[]> {
+  const rows: HudResponseRow[] = [];
+  for (const { messageUuid, record } of workflows) {
+    if (record.status !== "awaitingResponse") continue;
+    const actor = await resolveActor(record.opposition.actorUuid);
+    if (!actor || actor.documentName !== "Actor") continue;
+    const owns = actor.isOwner || actor.testUserPermission?.(user, "OWNER") === true;
+    if (!user.isGM && !owns) continue;
+    const activeOwner = users.find((candidate) =>
+      candidate.active && !candidate.isGM && actor.testUserPermission?.(candidate, "OWNER") === true);
+    const canRespond = owns && !(user.isGM && activeOwner);
+    const weapons = buildActorCombatProfile(actor).weapons
+      .filter((weapon) => weapon.equipped && weapon.configurationStatus === "configured" && !weapon.destroyed)
+      .map((weapon) => ({ value: `weapon:${weapon.itemId}`, label: `${weapon.name} · Weapon Response` }));
+    rows.push(Object.freeze({
+      messageUuid,
+      attackerName: record.initiator.actorName,
+      defenderName: record.opposition.tokenName ?? record.opposition.actorName,
+      ...(record.opposition.tokenName && record.opposition.tokenName !== record.opposition.actorName
+        ? { defenderActorName: record.opposition.actorName } : {}),
+      actionLabel: record.attack ? `${label(record.attack.maneuver)} ${label(record.attack.mode)}` : "Attack",
+      stateLabel: canRespond ? "Pending" : activeOwner ? `Awaiting ${activeOwner.name}` : "Unavailable",
+      canRespond,
+      options: Object.freeze([{ value: "dodge", label: "Dodge" }, ...weapons]),
+    }));
+  }
+  return Object.freeze(rows);
 }
 
 export function buildCombatHudView(actor: FoundryActorDocument, selectedWeaponItemId?: string, cover?: CombatCoverSnapshot): Readonly<Record<string, unknown>> {
@@ -71,22 +172,37 @@ export function buildCombatHudView(actor: FoundryActorDocument, selectedWeaponIt
     .filter((entry) => entry.patientActorUuid === actor.uuid);
   const afterCarePending = medicalCases.filter((entry) => entry.phase === "awaitingAfterCare").length;
   const permanentFailures = medicalCases.filter((entry) => entry.phase === "failedPermanent").length;
-  const mortalityTotal = (actor.system.conditions ?? [])
-    .filter((entry) => ["aflame", "bleed", "poison"].includes(entry.id))
-    .reduce((sum, entry) => sum + Number(entry.rating ?? 0), 0);
+  const conditions = (actor.system.conditions ?? []).filter((condition) => condition.rating > 0).map(conditionView);
+  const readyActions = profile.weapons.filter((item) => item.equipped).map((item) => {
+    const reload = item.weaponUse.shotCapacity > 0 && item.weaponUse.loadedShots === 0;
+    const ready = item.weaponUse.readyAttacksSpent < item.weaponUse.readyAttacksRequired;
+    return {
+      itemId: item.itemId,
+      name: item.name,
+      label: reload ? "Reload" : ready ? "Ready" : "Attack",
+      action: reload || ready ? "progressWeapon" : "startAttack",
+      kind: reload ? "reload" : ready ? "ready" : "attack",
+      disabled: item.configurationStatus !== "configured" || item.destroyed,
+      state: reload ? "Unloaded" : ready ? "Not ready" : `Damage ${item.effectiveDamage}`,
+    };
+  });
   return freezeDeep({
     actorUuid: actor.uuid, actorName: actor.name, actorImg: actor.img ?? "icons/svg/mystery-man.svg",
     weapon: weapon ? { name: weapon.name, effectiveDamage: weapon.effectiveDamage, wear: weapon.wearState.current, wearMaximum: weapon.wearState.maximum } : { name: "Unarmed", effectiveDamage: 0, wear: 0, wearMaximum: 0 },
     weaponAmbiguous: profile.equippedWeapons.length > 1,
+    readyActions,
+    primaryActions: readyActions.slice(0, 1),
     anatomy: HIT_LOCATIONS.map((location) => anatomyView(profile, anatomyProfile, location, cover)),
     body: { interactive: false, compact: true, cover: cover?.locations, locations: HIT_LOCATIONS.map((location) => anatomyView(profile, anatomyProfile, location, cover)) },
     ...(cover ? { activeCover: { sourceLabel: cover.sourceLabel ?? "Cover", locations: HIT_LOCATIONS.filter((location) => cover.locations[location]).map(label) } } : {}),
-    conditions: (actor.system.conditions ?? []).filter((condition) => condition.rating > 0).map(conditionView),
+    conditions,
+    urgentConditions: conditions.slice(0, 2),
+    conditionOverflow: Math.max(0, conditions.length - 2),
     injuries: profile.injuries.map((injury) => ({ itemId: injury.itemId, name: injury.name, location: injury.specificLocationLabel, severity: label(injury.severity), damage: injury.damage, effect: injury.effect })),
     diseases,
     diseaseSummary: diseases.length ? { count: diseases.length, highestHits: Math.max(...diseases.map((entry) => entry.hits)), pending: diseases.filter((entry) => entry.treatmentPending).length } : undefined,
-    medicalWarnings: (afterCarePending || permanentFailures || mortalityTotal)
-      ? { afterCarePending, permanentFailures, mortalityTotal }
+    medicalWarnings: (afterCarePending || permanentFailures)
+      ? { afterCarePending, permanentFailures }
       : undefined,
   });
 }
@@ -103,8 +219,37 @@ export class CombatHud extends ApplicationBase {
         if (!item || item.type !== "injury") return ui.notifications.error("That Injury is no longer available on the selected Actor.");
         item.sheet?.render(true);
       },
-      toggleMinimize(this: CombatHud) { void game.settings.set("witch-iron", "combatHudMinimized", !game.settings.get("witch-iron", "combatHudMinimized")); },
-      pinActor(this: CombatHud) { void game.settings.set("witch-iron", "combatHudPinnedActor", game.settings.get("witch-iron", "combatHudPinnedActor") === this.selectedActor?.uuid ? "" : this.selectedActor?.uuid ?? ""); },
+      async startAttack(this: CombatHud, _event: PointerEvent, target: HTMLElement) {
+        const actor = this.selectedActor;
+        const itemId = target.dataset.itemId;
+        if (actor && itemId) await startAttackWithWeapon(actor, itemId);
+      },
+      async progressWeapon(this: CombatHud, _event: PointerEvent, target: HTMLElement) {
+        const actor = this.selectedActor;
+        const itemId = target.dataset.itemId;
+        if (!actor || !itemId) return;
+        const kind = target.dataset.kind === "ready" ? "ready" : "reload";
+        const result = await game.witchIron!.api.commands.execute({
+          type: `inventory.${kind}.advance`,
+          commandId: createCommandId(),
+          actorUuid: actor.uuid,
+          expectedRevision: Number(actor.system.inventory?.revision ?? 0),
+          itemId,
+          attacks: 1,
+        } as any);
+        if (!result.ok) ui.notifications.error(result.error ?? `The Weapon could not ${kind}.`);
+      },
+      async respondFromDock(this: CombatHud, _event: PointerEvent, target: HTMLElement) {
+        const row = target.closest<HTMLElement>("[data-response-message]");
+        const messageUuid = row?.dataset.responseMessage;
+        const responseAction = row?.querySelector<HTMLSelectElement>("select[data-response-action]")?.value;
+        if (!messageUuid || !responseAction) return;
+        await respondToWorkflowFromSelection(messageUuid, responseAction);
+      },
+      async toggleMinimize(this: CombatHud) {
+        await game.settings.set("witch-iron", "combatHudMinimized", !game.settings.get("witch-iron", "combatHudMinimized"));
+        await this.render(true);
+      },
       resetHud(this: CombatHud) { void Promise.all([game.settings.set("witch-iron", "combatHudPosition", ""), game.settings.set("witch-iron", "combatHudSize", "")]); },
       async startMobAttack(this: CombatHud) {
         const actor = this.selectedActor;
@@ -150,24 +295,67 @@ export class CombatHud extends ApplicationBase {
   get selectedActor(): FoundryActorDocument | undefined { return this.candidates.find((candidate) => candidate.uuid === this.selectedActorUuid)?.actor ?? this.candidates[0]?.actor; }
 
   async _prepareContext(): Promise<Record<string, unknown>> {
-    this.candidates = eligibleHudActors(canvas?.tokens?.controlled ?? [], assignedHudActor(game.user, game.actors));
-    const storedPinnedUuid = String(game.settings.get("witch-iron", "combatHudPinnedActor") ?? "");
-    // Linked Actors use Actor.* UUIDs while unlinked token Actors use
-    // Scene.*.Token.* synthetic UUIDs. Both are valid pin targets.
-    const pinnedUuid = storedPinnedUuid;
-    if (pinnedUuid && !this.candidates.some((candidate) => candidate.uuid === pinnedUuid)) {
-      const pinned = await fromUuid(pinnedUuid).catch(() => null);
-      if (pinned?.documentName === "Actor" && pinned.isOwner) this.candidates = Object.freeze([...this.candidates, { uuid: pinned.uuid, name: pinned.name, ...(pinned.img ? { img: pinned.img } : {}), actor: pinned }]);
+    const controlled = canvas?.tokens?.controlled ?? [];
+    const currentSceneId = String((canvas as any)?.scene?.id ?? "");
+    const storedRef = parseCombatHudTokenRef(game.settings.get("witch-iron", "combatHudLastToken"));
+    const orderedControlled = [...controlled].sort((left: any, right: any) => {
+      const leftId = String(left?.id ?? left?.document?.id ?? "");
+      const rightId = String(right?.id ?? right?.document?.id ?? "");
+      return leftId === storedRef?.tokenId ? -1 : rightId === storedRef?.tokenId ? 1 : 0;
+    });
+    const hasRecentControlledToken = storedRef?.sceneId === currentSceneId
+      && orderedControlled.some((token: any) =>
+        String(token?.id ?? token?.document?.id ?? "") === storedRef.tokenId);
+    this.candidates = tokenHudActors(orderedControlled, null, game.user.isGM);
+    if (this.candidates.length === 0 && storedRef?.sceneId === currentSceneId) {
+      const token = await fromUuid(`Scene.${storedRef.sceneId}.Token.${storedRef.tokenId}`).catch(() => null) as any;
+      const lastActor = token?.documentName === "Token" ? token.actor : null;
+      if (lastActor?.documentName === "Actor" && (game.user.isGM || lastActor.isOwner)) {
+        this.candidates = tokenHudActors([{ actor: lastActor }], null, game.user.isGM);
+      }
     }
-    if (pinnedUuid) this.selectedActorUuid = pinnedUuid;
-    if (!this.candidates.some((candidate) => candidate.uuid === this.selectedActorUuid)) this.selectedActorUuid = this.candidates[0]?.uuid;
+    if (this.candidates.length === 0 && !game.user.isGM) {
+      this.candidates = eligibleHudActors([], assignedHudActor(game.user, game.actors));
+    }
+    if (hasRecentControlledToken || !this.candidates.some((candidate) => candidate.uuid === this.selectedActorUuid)) {
+      this.selectedActorUuid = this.candidates[0]?.uuid;
+    }
     const actor = this.selectedActor;
-    const activeCover = actor ? [...(game.messages ?? [])].reverse().map((message) => message.flags.witchIron?.combatWorkflow)
-      .find((record) => record?.cover?.actingDefenderActorUuid === actor.uuid && !["resolved", "blockedByCover", "cancelled"].includes(record.status))?.cover : undefined;
+    if (!actor) activeHudDrawer = "";
+    const actorUuid = actor?.uuid;
+    const workflowMessages = [...(game.messages ?? [])].reverse()
+      .map((message) => ({ messageUuid: message.uuid, record: message.flags.witchIron?.combatWorkflow }))
+      .filter((entry): entry is { messageUuid: string; record: CombatWorkflowRecord } => Boolean(entry.record));
+    const workflows = workflowMessages.map((entry) => entry.record);
+    const activeWorkflow = actor ? workflows
+      .find((record) => record && !["resolved", "blockedByCover", "cancelled"].includes(record.status)
+        && actorUuid !== undefined
+        && [record.initiator.actorUuid, record.opposition.actorUuid].includes(actorUuid)) : undefined;
+    const pendingResponses = await pendingHudResponses(workflows, game.user, async (uuid) => {
+      const document = await fromUuid(uuid).catch(() => null);
+      return document?.documentName === "Actor" ? document as FoundryActorDocument : null;
+    });
+    const responseRows = await buildHudResponseRows(workflowMessages, game.user, async (uuid) => {
+      const document = await fromUuid(uuid).catch(() => null);
+      return document?.documentName === "Actor" ? document as FoundryActorDocument : null;
+    }, [...game.users]);
+    if (activeHudDrawer === "responses" && pendingResponses === 0) activeHudDrawer = "";
+    const workflowCover = activeWorkflow?.cover;
+    const activeCover = workflowCover?.actingDefenderActorUuid === actor?.uuid ? workflowCover : undefined;
     return {
       empty: !actor, scale: game.settings.get("witch-iron", "combatHudScale") === "compact" ? "compact" : "normal",
-      minimized: game.settings.get("witch-iron", "combatHudMinimized") === true, pinned: Boolean(actor && pinnedUuid === actor.uuid),
+      isGm: game.user.isGM,
+      minimized: game.settings.get("witch-iron", "combatHudMinimized") === true,
+      activeDrawer: activeHudDrawer,
+      pendingResponses,
+      responsePromptOpen: isResponsePromptOpen(),
+      responseRows,
+      responseSummary: responseRows[0]
+        ? `${responseRows[0].attackerName} · ${responseRows[0].actionLabel}`
+        : "Combat responses",
+      hasRecord: Boolean(activeWorkflow),
       actors: this.candidates.map((candidate) => ({ uuid: candidate.uuid, name: candidate.name, selected: candidate.uuid === actor?.uuid })),
+      exchangeLabel: activeWorkflow ? label(activeWorkflow.status) : "Ready",
       ...(actor ? buildCombatHudView(actor, this.selectedWeaponItemId, activeCover) : {}),
     };
   }
@@ -175,44 +363,119 @@ export class CombatHud extends ApplicationBase {
   _onRender(): void {
     const element = (this as unknown as { element?: HTMLElement }).element; if (!element) return;
     const minimized = game.settings.get("witch-iron", "combatHudMinimized") === true;
-    const pinned = Boolean(game.settings.get("witch-iron", "combatHudPinnedActor"));
+    const nativeHotbar = typeof document !== "undefined" ? document.getElementById("hotbar") : null;
+    if (typeof document !== "undefined") {
+      document.body.classList.add("wi-integrated-hotbar");
+      if (nativeHotbar && nativeHotbar.parentElement !== document.body) {
+        // Keep Foundry's actual hotbar, its bound handlers, slot state, pages,
+        // drag/drop behavior, and keyboard shortcuts. Reparenting only removes
+        // the ui-middle stacking context so the shared drawer can open above
+        // the dock without painting over those native controls.
+        nativeHotbar.dataset.wiIntegrated = "true";
+        document.body.append(nativeHotbar);
+      }
+      const hotbarReserve = element.querySelector<HTMLElement>(".wi-action-dock__hotbar-reserve");
+      const reserveRect = hotbarReserve?.getBoundingClientRect();
+      const hotbarCenter = reserveRect && reserveRect.width > 0
+        ? reserveRect.left + (reserveRect.width / 2)
+        : document.documentElement.clientWidth / 2;
+      document.body.style.setProperty("--wi-hotbar-center-x", `${hotbarCenter}px`);
+    }
     element.classList.toggle("wi-hud-minimized", minimized);
-    element.classList.toggle("wi-hud-pinned", pinned);
-    const saved = String(game.settings.get("witch-iron", "combatHudPosition") ?? "");
-    if (saved) try { const position = JSON.parse(saved); element.style.left = `${position.x}px`; element.style.top = `${position.y}px`; element.style.bottom = "auto"; } catch {}
-    const savedSize = String(game.settings.get("witch-iron", "combatHudSize") ?? "");
-    if (!minimized && savedSize) try { const size = JSON.parse(savedSize); element.style.width = `${size.width}px`; element.style.height = `${size.height}px`; } catch {}
-    const handle = element.querySelector<HTMLElement>("[data-wi-hud-drag]");
-    handle?.addEventListener("pointerdown", (event) => {
-      if (pinned || (event.target as HTMLElement).closest("button")) return;
-      const rect = element.getBoundingClientRect(); const offsetX = event.clientX - rect.left; const offsetY = event.clientY - rect.top;
-      const move = (value: PointerEvent) => { const x = Math.max(0, Math.min(innerWidth - rect.width, value.clientX - offsetX)); const y = Math.max(0, Math.min(innerHeight - 40, value.clientY - offsetY)); element.style.left = `${x}px`; element.style.top = `${y}px`; element.style.bottom = "auto"; };
-      const up = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); void game.settings.set("witch-iron", "combatHudPosition", JSON.stringify({ x: element.offsetLeft, y: element.offsetTop })); };
-      addEventListener("pointermove", move); addEventListener("pointerup", up, { once: true });
+    const minimizeToggle = element.querySelector<HTMLButtonElement>(".wi-action-dock__minimize-toggle");
+    if (typeof document !== "undefined") {
+      for (const previous of document.querySelectorAll(".wi-dock-recovery-control")) {
+        if (previous !== minimizeToggle) previous.remove();
+      }
+      if (minimized && minimizeToggle && nativeHotbar) {
+        // ApplicationV2's minimized shell can sit below Foundry's scene
+        // canvas. Attach the only restore control to Foundry's real hotbar so
+        // it follows the slot group at every viewport and user position.
+        minimizeToggle.classList.add("wi-dock-recovery-control");
+        nativeHotbar.append(minimizeToggle);
+      }
+    }
+    minimizeToggle?.addEventListener("click", (event) => {
+      // Keep the recovery control independent of ApplicationV2's delegated
+      // data-action path. In the minimized state it is the only Witch Iron
+      // control on screen, so an icon-target click must always restore the
+      // dock immediately.
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      void game.settings
+        .set("witch-iron", "combatHudMinimized", !game.settings.get("witch-iron", "combatHudMinimized"))
+        .then(() => this.render(true));
     });
-    element.onpointerdown = (event) => {
-      if (minimized) return;
-      const rect = element.getBoundingClientRect();
-      if (event.clientX < rect.right - 18 || event.clientY < rect.bottom - 18) return;
-      const startWidth = rect.width; const startHeight = rect.height;
-      const up = () => {
-        const resized = element.getBoundingClientRect();
-        if (Math.abs(resized.width - startWidth) > 1 || Math.abs(resized.height - startHeight) > 1) void game.settings.set("witch-iron", "combatHudSize", JSON.stringify({ width: Math.round(resized.width), height: Math.round(resized.height) }));
-      };
-      addEventListener("pointerup", up, { once: true });
-    };
+    // The ApplicationV2 shell exists before its Handlebars part tree is
+    // inserted. Delegate from that stable shell so tabs added or replaced by
+    // later part renders retain their controls.
+    if (element.dataset.wiDrawerEvents !== "true") {
+      element.dataset.wiDrawerEvents = "true";
+      element.addEventListener("click", (event) => {
+        const tab = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-dock-drawer]");
+        if (!tab || !element.contains(tab)) return;
+        event.preventDefault();
+        const drawer = tab.dataset.drawer ?? "";
+        activeHudDrawer = activeHudDrawer === drawer ? "" : drawer;
+        const root = element.querySelector<HTMLElement>(".wi-action-dock");
+        if (root) root.dataset.activeDrawer = activeHudDrawer;
+        for (const candidate of element.querySelectorAll<HTMLButtonElement>("[data-dock-drawer]")) {
+          candidate.setAttribute("aria-pressed", String(candidate.dataset.drawer === activeHudDrawer));
+        }
+      }, true);
+      element.addEventListener("keydown", (event) => {
+        const tab = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-dock-drawer]");
+        if (!tab || !element.contains(tab)) return;
+        if (event.key === "Escape") {
+          activeHudDrawer = "";
+          const root = element.querySelector<HTMLElement>(".wi-action-dock");
+          if (root) root.dataset.activeDrawer = "";
+          for (const candidate of element.querySelectorAll<HTMLButtonElement>("[data-dock-drawer]")) {
+            candidate.setAttribute("aria-pressed", "false");
+          }
+          return;
+        }
+        if (!["ArrowLeft", "ArrowRight"].includes(event.key)) return;
+        event.preventDefault();
+        const tabs = [...element.querySelectorAll<HTMLButtonElement>("[data-dock-drawer]")];
+        const index = tabs.indexOf(tab);
+        tabs[(index + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length]?.focus();
+      });
+    }
+    element.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape" || !activeHudDrawer) return;
+      activeHudDrawer = "";
+      const root = element.querySelector<HTMLElement>(".wi-action-dock");
+      if (root) root.dataset.activeDrawer = "";
+      for (const candidate of element.querySelectorAll<HTMLButtonElement>("[data-dock-drawer]")) {
+        candidate.setAttribute("aria-pressed", "false");
+      }
+    });
   }
 }
 
 export function registerCombatHud(): void {
   Hooks.once("ready", () => {
+    if (typeof document !== "undefined") document.body.classList.add("wi-integrated-hotbar");
     hud = new CombatHud();
-    scheduleCombatHudRefresh();
+    // Render the persistent instrument immediately even when no Actor is
+    // eligible. The delayed hydration pass below may enrich its context, but
+    // must never be the first opportunity to make the dock visible.
+    void hud.render(true);
     // The local User can become ready before the world Actor collection has
     // finished hydrating. Re-resolve the read-only fallback once after startup.
     setTimeout(scheduleCombatHudRefresh, 750);
   });
-  for (const event of ["canvasReady", "controlToken", "updateActor", "createItem", "updateItem", "deleteItem", "createToken", "updateToken", "deleteToken", "updateScene", "updateUser", "createChatMessage", "updateChatMessage", "deleteChatMessage"]) Hooks.on(event, scheduleCombatHudRefresh);
+  Hooks.on("controlToken", (token: any, controlled: boolean) => {
+    if (controlled && token?.actor && (game.user.isGM || token.actor.isOwner)) {
+      const sceneId = String(token?.scene?.id ?? token?.document?.parent?.id ?? (canvas as any)?.scene?.id ?? "");
+      const tokenId = String(token?.id ?? token?.document?.id ?? "");
+      if (sceneId && tokenId) void game.settings.set("witch-iron", "combatHudLastToken", JSON.stringify({ sceneId, tokenId }));
+    }
+    scheduleCombatHudRefresh();
+  });
+  for (const event of ["canvasReady", "updateActor", "createItem", "updateItem", "deleteItem", "createToken", "updateToken", "deleteToken", "updateScene", "updateUser", "createChatMessage", "updateChatMessage", "deleteChatMessage"]) Hooks.on(event, scheduleCombatHudRefresh);
+  Hooks.on("witchIron.responsePromptChanged", scheduleCombatHudRefresh);
 }
 
 export function scheduleCombatHudRefresh(): void {
@@ -220,8 +483,9 @@ export function scheduleCombatHudRefresh(): void {
   if (refreshTimer) clearTimeout(refreshTimer);
   refreshTimer = setTimeout(() => {
     refreshTimer = undefined;
-    if (game.settings.get("witch-iron", "combatHudVisible") === false) void hud?.close();
-    else void hud?.render(true);
+    // The integrated dock is a persistent system instrument for every user.
+    // It may collapse to its compact recovery row, but it is never hidden.
+    void hud?.render(true);
   }, 75);
 }
 

@@ -1,30 +1,45 @@
-<div class="wi-body-map{{#if interactive}} is-interactive{{/if}}{{#if compact}} is-compact{{/if}}{{#if coverEditing}} is-cover-editing{{/if}}" role="group" aria-label="Hit Locations" data-cover-head="{{cover.head}}" data-cover-torso="{{cover.torso}}" data-cover-left-arm="{{cover.leftArm}}" data-cover-right-arm="{{cover.rightArm}}" data-cover-left-leg="{{cover.leftLeg}}" data-cover-right-leg="{{cover.rightLeg}}">
-  <svg class="wi-body-silhouette" viewBox="0 0 240 340" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-    <circle class="wi-body-part wi-body-part-head" cx="120" cy="43" r="25" data-action="selectLocation" data-location="head" />
-    <path class="wi-body-part wi-body-part-torso" d="M91 78 C99 67 141 67 149 78 L155 164 C151 193 137 205 120 222 C103 205 89 193 85 164 Z" data-action="selectLocation" data-location="torso" />
-    <path class="wi-body-part wi-body-part-leftArm" d="M88 88 C65 101 48 126 40 157 C34 183 32 204 43 226" data-action="selectLocation" data-location="leftArm" />
-    <path class="wi-body-part wi-body-part-rightArm" d="M152 88 C175 101 192 126 200 157 C206 183 208 204 197 226" data-action="selectLocation" data-location="rightArm" />
-    <path class="wi-body-part wi-body-part-leftLeg" d="M107 202 C99 240 88 286 76 337" data-action="selectLocation" data-location="leftLeg" />
-    <path class="wi-body-part wi-body-part-rightLeg" d="M133 202 C141 240 152 286 164 337" data-action="selectLocation" data-location="rightLeg" />
-  </svg>
-  <div class="wi-body-markers">
-    {{#each locations}}
+<div class="wi-anatomy-map{{#if interactive}} is-interactive{{/if}}{{#if compact}} is-compact{{/if}}{{#if coverEditing}} is-cover-editing{{/if}}"
+  role="group" aria-label="Hit Locations" data-wi-component="wi-anatomy-map"
+  data-cover-head="{{cover.head}}" data-cover-torso="{{cover.torso}}"
+  data-cover-left-arm="{{cover.leftArm}}" data-cover-right-arm="{{cover.rightArm}}"
+  data-cover-left-leg="{{cover.leftLeg}}" data-cover-right-leg="{{cover.rightLeg}}">
+
+  {{#each locations}}
+    <section class="wi-anatomy-target wi-location-card wi-body-marker-{{id}} {{stateClass}}{{#if selected}} is-selected{{/if}}{{#if covered}} is-covered{{/if}}"
+      data-location="{{id}}" aria-label="{{ariaLabel}}">
       {{#if ../interactive}}
-        <button type="button" class="wi-body-marker wi-body-marker-{{id}} {{stateClass}}" data-action="selectLocation" data-location="{{id}}" aria-pressed="{{selected}}" aria-label="{{ariaLabel}}" title="{{title}}" {{#if disabled}}disabled{{/if}}>
-          <span class="wi-body-marker-name">{{label}}</span>
-          <span class="wi-body-marker-defense"><i class="fa-solid fa-shield-halved" aria-hidden="true"></i> Soak <strong class="wi-number">{{finalSoak}}</strong> · AV <strong class="wi-number">{{armorValue}}</strong></span>
-          <span class="wi-body-marker-damage">Projected <strong class="wi-number">{{projectedDamage}}</strong></span>
+        <button type="button" class="wi-anatomy-target__choice" data-action="selectLocation" data-location="{{id}}"
+          aria-pressed="{{selected}}" aria-label="{{ariaLabel}}" title="{{title}}" {{#if disabled}}disabled{{/if}}>
+          <strong>{{label}}</strong>
+          <span class="wi-location-card__defense"><i class="fa-solid fa-shield-halved" aria-hidden="true"></i> Soak <span class="wi-number">{{finalSoak}}</span> · AV <span class="wi-number">{{armorValue}}</span></span>
+          <small class="wi-location-card__result">Projected Damage <span class="wi-number">{{projectedDamage}}</span></small>
         </button>
-        {{#if ../coverEditing}}<button type="button" class="wi-cover-toggle wi-cover-toggle-{{id}}{{#if covered}} is-covered{{/if}}" data-action="toggleCover" data-location="{{id}}" aria-pressed="{{covered}}" aria-label="{{coverLabel}}" title="{{coverLabel}}"><i class="fa-solid fa-shield" aria-hidden="true"></i><span>{{#if covered}}Covered{{else}}Cover{{/if}}</span></button>{{/if}}
+        {{#if ../coverEditing}}
+          <button type="button" class="wi-cover-toggle{{#if covered}} is-covered{{/if}}" data-action="toggleCover" data-location="{{id}}"
+            aria-pressed="{{covered}}" aria-label="{{coverLabel}}" title="{{coverLabel}}">
+            <i class="fa-solid fa-shield" aria-hidden="true"></i><span>{{#if covered}}Covered{{else}}Mark Cover{{/if}}</span>
+          </button>
+        {{/if}}
       {{else}}
-        <article class="wi-body-marker wi-body-marker-{{id}} {{stateClass}}" aria-label="{{ariaLabel}}" title="{{title}}">
-          <span class="wi-body-marker-name">{{label}}</span>
-          <span class="wi-body-marker-defense"><i class="fa-solid fa-shield-halved" aria-hidden="true"></i> Soak <strong class="wi-number">{{finalSoak}}</strong> · AV <strong class="wi-number">{{armorValue}}</strong></span>
-          <span class="wi-body-marker-wear">Wear <strong class="wi-number">{{wear}}/{{wearMaximum}}</strong>{{#if trauma}} · Trauma <strong class="wi-number">{{trauma}}</strong>{{/if}}</span>
-          {{#if stateLabel}}<span class="wi-body-marker-state">{{stateLabel}}</span>{{/if}}
-          {{#if sensoryLosses}}<span class="wi-body-marker-state">{{sensoryLosses}}</span>{{/if}}
-        </article>
+        <strong>{{label}}</strong>
+        <span class="wi-location-card__defense"><i class="fa-solid fa-shield-halved" aria-hidden="true"></i> Soak <span class="wi-number">{{finalSoak}}</span> · AV <span class="wi-number">{{armorValue}}</span></span>
+        <small>Wear <span class="wi-number">{{wear}}/{{wearMaximum}}</span>{{#if trauma}} · Trauma <span class="wi-number">{{trauma}}</span>{{/if}}</small>
+        {{#if stateLabel}}<small>{{stateLabel}}</small>{{/if}}
+        {{#if sensoryLosses}}<small>{{sensoryLosses}}</small>{{/if}}
       {{/if}}
+    </section>
+  {{/each}}
+</div>
+
+{{#if interactive}}
+<details class="wi-anatomy-text-interface" data-wi-component="wi-anatomy-text-fallback">
+  <summary>Text location list</summary>
+  <div class="wi-anatomy-text-fallback" role="group" aria-label="Text Hit Location controls">
+    {{#each locations}}
+      <button type="button" data-action="selectLocation" data-location="{{id}}" aria-pressed="{{selected}}" {{#if disabled}}disabled{{/if}}>
+        {{label}} · Soak {{finalSoak}} · AV {{armorValue}}{{#if covered}} · Covered{{/if}}
+      </button>
     {{/each}}
   </div>
-</div>
+</details>
+{{/if}}

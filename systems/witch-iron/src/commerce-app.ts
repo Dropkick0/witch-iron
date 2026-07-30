@@ -16,6 +16,18 @@ function api(): WitchIronSystemApi {
   return game.witchIron.api;
 }
 
+const SHOP_ISSUE_LABELS: Readonly<Record<string, string>> = Object.freeze({
+  EMPTY_SHOP_CART: "Choose at least one Trapping before completing the transaction.",
+  INSUFFICIENT_SILVER: "This Actor does not have enough silver for the selected purchase.",
+  INVENTORY_REVISION_CONFLICT: "Inventory changed after this preview. Review the transaction again.",
+  SHOP_ACTOR_MISMATCH: "The transaction no longer matches the selected Actor.",
+  SHOP_SINGLE_SERVICE_LIMIT: "Hire one Follower or service at a time.",
+});
+
+function shopIssueLabel(value: string): string {
+  return SHOP_ISSUE_LABELS[value] ?? value.replaceAll("_", " ").toLocaleLowerCase();
+}
+
 export class TrappingsShopApp extends Base {
   static DEFAULT_OPTIONS = {
     id: "witch-iron-trappings-shop",
@@ -23,6 +35,11 @@ export class TrappingsShopApp extends Base {
     position: { width: 1120, height: 760, top: 48, left: 80 },
     window: { title: "Witch Iron Trappings Shop", minimizable: true, resizable: true },
     actions: {
+      setTask(this: TrappingsShopApp, _event: PointerEvent, target: HTMLElement) {
+        const task = target.dataset.task;
+        this.task = task === "sell" || task === "trade" ? task : "buy";
+        void this.render(true);
+      },
       setCategory(this: TrappingsShopApp, _event: PointerEvent, target: HTMLElement) {
         this.category = target.dataset.category ?? "weapon";
         void this.render(true);
@@ -43,7 +60,8 @@ export class TrappingsShopApp extends Base {
         this.selectService(target.dataset.catalogId ?? "");
       },
       inspect(this: TrappingsShopApp, _event: PointerEvent, target: HTMLElement) {
-        void this.inspect(target.dataset.catalogId ?? "");
+        this.inspectedCatalogId = target.dataset.catalogId ?? "";
+        void this.render(true);
       },
       resolveRestriction(this: TrappingsShopApp, _event: PointerEvent, target: HTMLElement) {
         void this.resolveRestriction(target.dataset.catalogId ?? "");
@@ -62,6 +80,7 @@ export class TrappingsShopApp extends Base {
   };
 
   actorUuid = "";
+  task: "buy" | "sell" | "trade" = "buy";
   category = "weapon";
   subgroup = "";
   query = "";
@@ -71,6 +90,7 @@ export class TrappingsShopApp extends Base {
   services: ShopServiceSelection[] = [];
   restrictions: import("@witch-iron/contracts").RestrictionResolution[] = [];
   preview: Readonly<ShopPreview> | undefined;
+  inspectedCatalogId = "";
 
   constructor(options: Record<string, unknown> = {}) {
     super(options);
@@ -88,6 +108,8 @@ export class TrappingsShopApp extends Base {
     const entries = api().commerce.catalog().filter((entry) => entry.type === this.category);
     const subgroups = [...new Set(entries.map((entry) => entry.subgroup))];
     const visible = entries.filter((entry) => !this.subgroup || entry.subgroup === this.subgroup);
+    const inspectedEntry = api().commerce.catalog().find((entry) => entry.id === this.inspectedCatalogId)
+      ?? visible[0];
     this.preview = await api().commerce.previewShop(this.cart(inventory.revision)).catch(() => undefined);
     const actorNames = new Map<string, string>();
     for (const actor of [...(game.actors ?? []), ...(canvas?.tokens?.placeables ?? []).map((token) => token.actor).filter(Boolean)]) {
@@ -96,6 +118,12 @@ export class TrappingsShopApp extends Base {
     return {
       actorUuid: this.actorUuid,
       missingActor: false,
+      task: this.task,
+      isBuy: this.task === "buy",
+      isSell: this.task === "sell",
+      isTrade: this.task === "trade",
+      transactionId: this.transactionId,
+      restrictionCount: this.restrictions.length,
       inventory,
       sellable: sellable.items.map((item) => ({
         ...item,
@@ -103,11 +131,16 @@ export class TrappingsShopApp extends Base {
         warningLabel: item.warnings.join(" · "),
       })),
       entries: visible.map((entry) => presentation(entry, this.buy, this.services)),
+      inspectedEntry: inspectedEntry ? presentation(inspectedEntry, this.buy, this.services) : undefined,
       tabs: ["weapon", "ammunition", "armor", "concoction", "trapping", "service"].map((type) => ({
         type, label: type === "service" ? "Followers & Services" : title(type), active: type === this.category,
       })),
       subgroups: subgroups.map((value) => ({ value, active: value === this.subgroup })),
-      preview: this.preview,
+      preview: this.preview ? {
+        ...this.preview,
+        errors: this.preview.errors.map(shopIssueLabel),
+        warnings: this.preview.warnings.map(shopIssueLabel),
+      } : undefined,
       hiredServices: services.map((record) => ({
         ...record,
         serviceName: api().commerce.catalog().find((entry) => entry.id === record.serviceCatalogId)?.name
@@ -212,7 +245,7 @@ export class TrappingsShopApp extends Base {
     const inventory = await api().inventory.get(this.actorUuid);
     const cart = this.cart(inventory.revision);
     const preview = await api().commerce.previewShop(cart);
-    if (!preview.valid) return ui.notifications.error(preview.errors.join("; "));
+    if (!preview.valid) return ui.notifications.error(preview.errors.map(shopIssueLabel).join("; "));
     const result = await api().commands.execute({
       type: "commerce.shop.commit",
       commandId: createCommandId(),
@@ -232,8 +265,10 @@ export class TrappingsShopApp extends Base {
     if (!entry) return;
     const DialogV2 = (foundry.applications.api as any).DialogV2;
     await DialogV2.wait({
+      classes: ["witch-iron", "wi-dialog"],
       window: { title: entry.name },
-      content: `<article class="wi-catalog-inspect"><h2>${escape(entry.name)}</h2><p>${escape(entry.description || "No additional use text.")}</p><p><strong>Listed cost:</strong> ${entry.priceSilver}s · <strong>Encumbrance:</strong> ${entry.encumbrance}</p><p><strong>Qualities:</strong> ${escape(entry.qualities.map((quality) => `${quality.id}${quality.rating ? ` ${quality.rating}` : ""}`).join(", ") || "None")}</p></article>`,
+      position: { width: 560, height: "auto" },
+      content: `<article class="wi-catalog-inspect wi-app-body" data-wi-surface="commerce-item-inspector"><header><p class="wi-eyebrow">Catalog entry</p><h2>${escape(entry.name)}</h2></header><dl class="wi-inspector-facts"><div><dt>Listed cost</dt><dd>${entry.priceSilver}s</dd></div><div><dt>Encumbrance</dt><dd>${entry.encumbrance}</dd></div><div><dt>Qualities</dt><dd>${escape(entry.qualities.map((quality) => `${quality.id}${quality.rating ? ` ${quality.rating}` : ""}`).join(", ") || "None")}</dd></div></dl><p>${escape(entry.description || "No additional use text.")}</p></article>`,
       buttons: [{ action: "close", label: "Close", default: true }],
     });
   }
@@ -257,8 +292,9 @@ export class TrappingsShopApp extends Base {
     const ownSilver = existing?.silverLines.find((line) => line.sourceActorUuid === this.actorUuid)?.amount ?? 0;
     const DialogV2 = (foundry.applications.api as any).DialogV2;
     const result = await DialogV2.wait({
+      classes: ["witch-iron", "wi-dialog"],
       window: { title: existing ? "Amend Actor Trade" : "Propose Actor Trade" },
-      content: `<form class="wi-trade-dialog"><p>Items and silver move only after both owners accept this exact revision.</p><label>Other Actor <select name="actorUuid" ${existing ? "disabled" : ""}>${options}</select></label><section><strong>Your offered Items</strong>${itemRows || "<p>No sellable Items.</p>"}</section><label>Silver offered by this Actor <input name="silver" type="number" min="0" step="1" value="${ownSilver}"></label><p class="hint">Transferred Items lose equipped, loaded, and Instant Access state. Historical provenance is retained.</p></form>`,
+      content: `<section class="wi-trade-dialog wi-app-body" data-wi-surface="commerce-actor-trade"><header><p class="wi-eyebrow">Owner-approved exchange</p><h2>${existing ? "Amend Trade" : "Propose Trade"}</h2><span>Items move only after both owners accept this revision.</span></header><label>Other Actor <select name="actorUuid" ${existing ? "disabled" : ""}>${options}</select></label><section class="wi-trade-offer"><h3>Your offered Items</h3>${itemRows || "<p class=\"wi-empty-state\">No sellable Items.</p>"}</section><label>Silver offered by this Actor <input name="silver" type="number" min="0" step="1" value="${ownSilver}"></label><aside class="wi-warning-panel"><strong>Transfer state</strong><span>Equipped, loaded, and Instant Access state is cleared. Historical provenance remains.</span></aside></section>`,
       buttons: [{ action: "cancel", label: "Cancel" }, { action: "propose", label: existing ? "Save Amendment" : "Propose", default: true, callback: (_event: Event, button: any) => Object.fromEntries(new FormData(button.form).entries()) }],
     }) as Record<string, FormDataEntryValue> | undefined;
     if (!result) return;
@@ -338,8 +374,9 @@ async function chooseCommerceActor(): Promise<FoundryActorDocument | undefined> 
   const options = actors.map((actor) => `<option value="${escape(actor.uuid)}">${escape(actor.name)}${actor.uuid.startsWith("Scene.") ? " · Token" : ""}</option>`).join("");
   const DialogV2 = (foundry.applications.api as any).DialogV2;
   const result = await DialogV2.wait({
+    classes: ["witch-iron", "wi-dialog"],
     window: { title: "Open Trappings Shop" },
-    content: `<form><label>Actor <select name="actorUuid">${options}</select></label></form>`,
+    content: `<section class="wi-target-picker wi-app-body" data-wi-surface="commerce-actor-selector"><header><p class="wi-eyebrow">Commerce target</p><h2>Choose an Actor</h2></header><label>Actor <select name="actorUuid">${options}</select></label></section>`,
     buttons: [
       { action: "cancel", label: "Cancel" },
       { action: "open", label: "Open Shop", default: true, callback: (_event: Event, button: any) => Object.fromEntries(new FormData(button.form).entries()) },

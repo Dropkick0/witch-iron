@@ -1,0 +1,111 @@
+<section class="wi-component-showroom" data-wi-surface="wi-component-showroom" aria-labelledby="wi-showroom-title">
+  <header class="wi-showroom-header">
+    <div>
+      <h1 id="wi-showroom-title">UI Component Showroom</h1>
+      <p>Deterministic states · current theme: {{activeTheme}}</p>
+    </div>
+    <div class="wi-summary-strip" aria-label="Theme controls">
+      {{#each themes}}
+        <button type="button" data-action="setTheme" data-theme-id="{{id}}" aria-pressed="{{active}}">{{label}}</button>
+      {{/each}}
+    </div>
+  </header>
+
+  <main class="wi-showroom-body">
+    <section class="wi-showroom-fixture">
+      <h2>Actions &amp; focus</h2>
+      <div class="wi-summary-strip" data-wi-component="wi-action-footer">
+        <button type="button" class="wi-primary-action">Primary action</button>
+        <button type="button">Secondary</button>
+        <button type="button" class="wi-danger-action">Destructive</button>
+        <button type="button" disabled title="No legal target">Disabled</button>
+        <button type="button" class="is-focus-proof">Focus</button>
+        <button type="button" aria-pressed="true">Selected</button>
+      </div>
+    </section>
+
+    <section class="wi-showroom-fixture">
+      <h2>Status &amp; permissions</h2>
+      <div class="wi-status-list" data-wi-component="wi-status-chip">
+        <span class="wi-status-chip">Normal</span>
+        <span class="wi-status-chip" data-status="success"><i class="fa-solid fa-check" aria-hidden="true"></i> Committed</span>
+        <span class="wi-status-chip" data-status="warning"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i> Review</span>
+        <span class="wi-status-chip" data-status="danger"><i class="fa-solid fa-xmark" aria-hidden="true"></i> Failed</span>
+        <span class="wi-status-chip" data-status="pending"><i class="fa-solid fa-hourglass" aria-hidden="true"></i> Pending</span>
+      </div>
+      <p class="wi-permission-state" data-wi-component="wi-permission-state" data-permission="gmOnly"><i class="fa-solid fa-lock" aria-hidden="true"></i> Gamemaster only</p>
+      <p class="wi-permission-state" data-permission="readonly"><i class="fa-solid fa-eye" aria-hidden="true"></i> Read only</p>
+    </section>
+
+    <section class="wi-showroom-fixture">
+      <h2>Fields</h2>
+      <div class="wi-form-grid">
+        <label class="wi-field" data-wi-component="wi-field"><span class="wi-field__label">Damage</span><input type="number" value="13"><small class="wi-field__help">Weapon and roll modifiers included.</small></label>
+        <label class="wi-field"><span class="wi-field__label">Response</span><select><option>Light-Foot Dodge</option></select></label>
+        <label class="wi-field wide" data-permission="readonly"><span class="wi-field__label">Read-only result</span><span class="wi-field__value">Severe · Left Arm</span></label>
+      </div>
+      <div class="wi-number-stepper" data-wi-component="wi-number-stepper" aria-label="Quantity">
+        <button type="button" aria-label="Decrease quantity">−</button><output>2</output><button type="button" aria-label="Increase quantity">+</button>
+      </div>
+    </section>
+
+    <section class="wi-showroom-fixture">
+      <h2>Preview &amp; recovery</h2>
+      <div class="wi-preview-panel" data-wi-component="wi-preview-panel" data-state="prepared" aria-live="polite">
+        <strong>Prepared for CERT Descendant</strong>
+        <span>Apply Pain 2 to Left Arm.</span>
+        <button type="button" class="wi-primary-action">Commit</button>
+      </div>
+      <div class="wi-warning-panel" data-wi-component="wi-warning-panel">
+        <strong>Capacity warning</strong><span>This transaction would exceed Encumbrance Capacity.</span>
+      </div>
+      <div class="wi-error-state" data-wi-surface="notification-error-recovery" data-wi-component="wi-error-state" role="alert">
+        <strong>No eligible targets</strong>
+        <span>Select an Actor token, then prepare the preview again.</span>
+        <button type="button">Return to targets</button>
+      </div>
+    </section>
+
+    <section class="wi-showroom-fixture">
+      <h2>Contextual disclosure</h2>
+      <div class="wi-summary-strip">
+        {{#each disclosureLevels}}
+          <button type="button" data-action="setDisclosure" data-level="{{level}}" aria-pressed="{{active}}">{{level}}</button>
+        {{/each}}
+      </div>
+      <p>Normal: next legal action and consequence.</p>
+      <p data-wi-level="advanced">Advanced: optional modifier and source controls.</p>
+      <pre class="wi-debug" data-wi-level="debug">Debug: revision 12 · receipt fixture-01</pre>
+      <details class="wi-help-popover" data-wi-component="wi-help-popover">
+        <summary>How this works</summary>
+        <p>This non-modal help stays beside the task and is reachable by keyboard.</p>
+      </details>
+    </section>
+
+    <section class="wi-showroom-fixture">
+      <h2>Item row</h2>
+      <div class="wi-item-row" data-wi-component="wi-item-row">
+        <span><strong>Iron Blade</strong><small> Equipped · Damage 6 · Wear 2/8</small></span>
+        <span class="wi-item-row__actions"><button type="button" class="wi-primary-action">Attack</button><button type="button" aria-label="More Iron Blade actions"><i class="fa-solid fa-ellipsis" aria-hidden="true"></i></button></span>
+      </div>
+    </section>
+
+    <section class="wi-showroom-fixture">
+      <h2>Selection &amp; explanation</h2>
+      <label class="wi-search-filter" data-wi-component="wi-search-filter">Search <input type="search" value="CERT"></label>
+      <label class="wi-target-selector" data-wi-component="wi-target-selector">Target
+        <select><optgroup label="Controlled"><option>CERT Descendant</option></optgroup><optgroup label="World"><option>CERT NPC</option></optgroup></select>
+      </label>
+      <details class="wi-rule-explanation" data-wi-component="wi-rule-explanation">
+        <summary>Rule Explanation</summary><p>Weapon Damage 6 + 4 Net Hits − 3 Soak = 7 projected Damage.</p>
+      </details>
+    </section>
+
+    <section class="wi-showroom-fixture">
+      <h2>System states</h2>
+      <div class="wi-loading-state" data-wi-component="wi-loading-state" role="status"><i class="fa-solid fa-spinner" aria-hidden="true"></i> Loading authoritative preview…</div>
+      <div class="wi-empty-state" data-wi-component="wi-empty-state"><strong>No active Injuries</strong><span>No medical action is required.</span></div>
+      <div class="wi-notification" data-wi-component="wi-notification" role="status"><strong>Restored safely</strong><span>The prepared workflow was recovered after reload.</span></div>
+    </section>
+  </main>
+</section>

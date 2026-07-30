@@ -17,9 +17,11 @@ import { combatInstinctChoices, normalizeCombatInstinctProfile } from "../combat
 import { buildMobProjection, normalizeMobState } from "../mob-state.ts";
 import { DISEASES, LINEAGES, elderContactQuality } from "@witch-iron/rules";
 import { openTrappingsCatalog } from "../trappings-catalog-app.ts";
+import { startAttackWithWeapon } from "../weapon-use.ts";
 import { openTrappingsShop } from "../commerce-app.ts";
 import { buildActorInventoryProjection } from "../inventory-state.ts";
 import { defaultDiseaseData } from "../medical-state.ts";
+import { openMonsterQuickInspect } from "../monster-quick-inspect.ts";
 
 const ActorSheetBase = foundry.applications.api.HandlebarsApplicationMixin(
   foundry.applications.sheets.ActorSheetV2,
@@ -46,9 +48,34 @@ const LABELS: Record<string, string> = {
   leftLeg: "Left Leg",
   rightLeg: "Right Leg",
 };
+const MEDICAL_LABELS: Record<string, string> = {
+  none: "No treatment required",
+  medicalAid: "Medical Aid",
+  surgery: "Surgery required",
+  standardSurgery: "Standard Surgery",
+  advancedSurgery: "Advanced Surgery",
+  active: "Active",
+  needsGmRuling: "Needs GM ruling",
+  broken: "Broken",
+  cured: "Cured",
+  proposed: "Proposed",
+  awaitingPrimaryCheck: "Awaiting primary Check",
+  awaitingAfterCare: "Awaiting After Care",
+  needsRecovery: "Needs recovery",
+  completed: "Completed",
+  compensated: "Compensated",
+  cancelled: "Cancelled",
+};
 
 function label(id: string): string {
   return LABELS[id] ?? `${id.charAt(0).toUpperCase()}${id.slice(1)}`;
+}
+
+function medicalLabel(id: string | undefined): string {
+  if (!id) return "";
+  return MEDICAL_LABELS[id]
+    ?? id.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replaceAll("_", " ").replaceAll("-", " ")
+      .replace(/^./, (value) => value.toUpperCase());
 }
 
 function escapeHtml(value: string): string {
@@ -87,6 +114,7 @@ async function requestReason(title: string, actionLabel: string, fieldLabel = "A
     DialogV2: { wait(options: Record<string, unknown>): Promise<unknown> };
   }).DialogV2;
   const value = await DialogV2.wait({
+    classes: ["witch-iron", "wi-dialog"],
     window: { title },
     content: `<label>${fieldLabel} <input name="reason" type="text" maxlength="240" required></label>`,
     buttons: [
@@ -100,8 +128,13 @@ async function requestReason(title: string, actionLabel: string, fieldLabel = "A
 
 async function requestFields(title: string, content: string, actionLabel: string): Promise<Record<string, string> | undefined> {
   const DialogV2 = (foundry.applications.api as unknown as { DialogV2: { wait(options: Record<string, unknown>): Promise<unknown> } }).DialogV2;
+  const isMedicalWorkflow = /Disease|Medical|Treatment|After Care|Surgery|Recover Trauma|Care for/iu.test(title);
+  const composedContent = isMedicalWorkflow
+    ? `<section class="wi-staged-workflow wi-app-body" data-wi-surface="workflow-medical-treatment"><header><p class="wi-eyebrow">Medicine workflow</p><h2>${escapeHtml(title)}</h2></header><div class="wi-staged-workflow__body">${content}</div></section>`
+    : content;
   const value = await DialogV2.wait({
-    window: { title }, content,
+    classes: ["witch-iron", "wi-dialog"],
+    window: { title }, content: composedContent,
     buttons: [
       { action: "continue", label: actionLabel, default: true, callback: (_event: Event, button: HTMLButtonElement) => {
         const form = button.closest("form"); if (!form) return {};
@@ -323,6 +356,7 @@ async function startMedicalTreatment(
   const preview = await api().medical.previewTreatment(command);
   const DialogV2 = (foundry.applications.api as any).DialogV2;
   const accepted = await DialogV2.confirm({
+    classes: ["witch-iron", "wi-dialog"],
     window: { title: `Begin ${kind === "medicalAid" ? "Medical Aid" : kind === "standardSurgery" ? "Surgery" : procedure?.name}` },
     content: `<p><strong>${escapeHtml(String((injury as any).name))}</strong></p><p>Target: <strong>${Number((preview as any).targetHits)} Hits</strong></p><p>The resulting Check will be persisted through the universal Check Builder.</p>`,
     yes: { label: "Create Treatment Case" }, no: { label: "Cancel" },
@@ -398,6 +432,7 @@ async function cancelMedicalTreatment(
   }
   const DialogV2 = (foundry.applications.api as any).DialogV2;
   const accepted = await DialogV2.confirm({
+    classes: ["witch-iron", "wi-dialog"],
     window: { title: "Cancel Treatment Case" },
     content: "<p>Cancel this Treatment Case before any primary outcome is committed?</p>",
     yes: { label: "Cancel Treatment" }, no: { label: "Keep Case" },
@@ -820,40 +855,7 @@ async function startAttack(
   event.preventDefault();
   const weaponItemId = target.dataset.itemId;
   if (!weaponItemId) return ui.notifications.error("Choose a Weapon from the equipment list.");
-  const weapon = weaponItemId ? this.actor.items.get(weaponItemId) : undefined;
-  if (!weapon || weapon.type !== "weapon") return ui.notifications.error("Choose a Weapon from the equipment list.");
-  if (weapon.system.equipped !== true) return ui.notifications.error("Equip this Weapon before attacking with it.");
-  if (weapon.system.configurationStatus !== "configured") return ui.notifications.error(`${weapon.name} needs its Attack Type and Attack Check confirmed before use.`);
-  const attackMode = weapon.system.attackMode;
-  const statId = weapon.system.checkStatId as ActorCheckStatId;
-  const targets = [...game.user.targets].map((token) => token.actor).filter(Boolean) as FoundryActorDocument[];
-  if (targets.length !== 1) return ui.notifications.error("Target exactly one token with an Actor before attacking.");
-  const opposition = targets[0]!;
-  if (opposition.uuid === this.actor.uuid) return ui.notifications.error("An Actor cannot attack itself.");
-  if (statId === "score" ? this.actor.system.stats?.score === undefined : this.actor.system.abilities?.[statId]?.value === undefined) return ui.notifications.error(`${weapon.name} uses ${label(statId)}, which this Actor does not have.`);
-  const mob = normalizeMobState(this.actor.system.mob, this.actor.uuid);
-  if (mob.enabled) {
-    await report(await api().commands.execute({
-      type: "mob.attack.start",
-      commandId: createCommandId(),
-      mobActorUuid: this.actor.uuid,
-      targetActorUuid: opposition.uuid,
-      weaponItemId,
-      expectedRevision: mob.revision,
-    }));
-    return;
-  }
-  const oppositionMob = normalizeMobState(opposition.system.mob, opposition.uuid);
-  const context: CheckContext = { actorUuid: this.actor.uuid, statId, purpose: "combat-initiation",
-    tags: ["physical", "visual", attackMode], targetActorUuid: opposition.uuid, targetIsMob: oppositionMob.enabled,
-    attackMode, combatActionId: "weaponAttack", weaponItemId };
-  openCheckBuilder(context, `${weapon.name} Attack`, undefined, async (_assembledContext, checkSetup) => {
-    const attackManeuvers = checkSetup.selectedManeuverIds ?? [];
-    await report(await api().commands.execute({ type: "combat.start", commandId: createCommandId(),
-      initiatorActorUuid: this.actor.uuid, oppositionActorUuid: opposition.uuid, initiatorStatId: statId,
-      attackMode, attackManeuvers: attackManeuvers as any, checkSetup,
-      ...(checkSetup.calledShot ? { calledShot: checkSetup.calledShot } : {}), initiatorWeaponItemId: weaponItemId }));
-  });
+  await startAttackWithWeapon(this.actor, weaponItemId);
 }
 
 async function configureMob(this: WitchIronActorSheet, event: PointerEvent, target: HTMLElement): Promise<void> {
@@ -1100,7 +1102,8 @@ async function lineSimpleAction(this: LineSheet, event: PointerEvent, target: HT
 abstract class WitchIronActorSheet extends ActorSheetBase {
   static DEFAULT_OPTIONS = {
     classes: ["witch-iron", "actor-sheet"],
-    position: { width: 720, height: 720 },
+    position: { width: 1080, height: 760 },
+    window: { resizable: true },
     tag: "form",
     form: { closeOnSubmit: false, submitOnChange: true },
     actions: {
@@ -1132,6 +1135,7 @@ abstract class WitchIronActorSheet extends ActorSheetBase {
       resolveMobRoutSteel,
       resolveMobRoutLeader,
       deferMobRout,
+      openMonsterInspect(this: WitchIronActorSheet) { openMonsterQuickInspect(this.actor); },
     },
   };
 
@@ -1139,12 +1143,25 @@ abstract class WitchIronActorSheet extends ActorSheetBase {
     sheet: {
       tabs: [
         { id: "overview", icon: "fa-solid fa-user", label: "Overview" },
-        { id: "equipment", icon: "fa-solid fa-shield-halved", label: "Combat & Gear" },
+        { id: "equipment", icon: "fa-solid fa-shield-halved", label: "Combat & Equipment" },
         { id: "medicine", icon: "fa-solid fa-kit-medical", label: "Medicine" },
       ],
       initial: "overview",
     },
   };
+
+  _onRender(context: unknown, options: unknown): void {
+    (ActorSheetBase.prototype as unknown as { _onRender(context: unknown, options: unknown): void })
+      ._onRender.call(this, context, options);
+    // Quick Inspect is an intentionally permission-safe read-only projection.
+    // Foundry disables controls on non-editable document forms, so explicitly
+    // restore only this non-mutating action for observers.
+    requestAnimationFrame(() => {
+      (this as unknown as { element: HTMLElement }).element
+        .querySelectorAll<HTMLButtonElement>('[data-action="openMonsterInspect"]')
+        .forEach((button: HTMLButtonElement) => { button.disabled = false; });
+    });
+  }
 
   async _prepareContext(options: Record<string, unknown>): Promise<Record<string, unknown>> {
     const context = await super._prepareContext(options);
@@ -1152,6 +1169,52 @@ abstract class WitchIronActorSheet extends ActorSheetBase {
     const inventory = this.actor.isOwner || game.user.isGM || this.actor.testUserPermission?.(game.user, "OWNER") === true
       ? await api().inventory.get(this.actor.uuid)
       : buildActorInventoryProjection(this.actor, { id: game.user.id, isGM: game.user.isGM });
+    const weapons = profile.weapons.map((item) => ({
+      ...item,
+      configured: item.configurationStatus === "configured",
+      needsConfiguration: item.configurationStatus !== "configured",
+      usableForAttack: (item.weaponUse.shotCapacity === 0 || item.weaponUse.loadedShots > 0)
+        && item.weaponUse.reloadAttacksSpent === 0
+        && item.weaponUse.readyAttacksSpent >= item.weaponUse.readyAttacksRequired,
+    }));
+    const armor = profile.armor.map((item) => ({
+      ...item,
+      coverageLabel: item.coveredLocations.map((location) => label(location)).join(", ") || "None",
+      effectiveArmorLabel: item.coveredLocations.map((location) =>
+        `${label(location)} ${item.effectiveArmorByLocation[location]}`
+      ).join("; ") || "—",
+      wearLabel: item.coveredLocations.map((location) =>
+        `${label(location)} ${item.wearStateByLocation[location].current}/${item.wearStateByLocation[location].maximum}`
+      ).join("; ") || "—",
+    }));
+    const configurationIssueCount = [...weapons, ...armor].filter((item) => item.configurationStatus !== "configured").length
+      + inventory.warnings.length;
+    const ratedConditions = (this.actor.system.conditions ?? []).filter((condition) => condition.rating > 0);
+    const equippedWeapon = weapons.find((item) => item.equipped);
+    const injuryCount = profile.injuries.length;
+    const diseaseCount = [...this.actor.items].filter((item) => item.type === "disease" && item.system.state === "active").length;
+    const medicalProfile = await api().medical.getActorProfile(this.actor.uuid);
+    const medicine = {
+      ...medicalProfile,
+      injuries: medicalProfile.injuries.map((item: any) => ({
+        ...item,
+        treatmentRequirementLabel: medicalLabel(item.canonicalTreatment?.requirement),
+        treatmentPhaseLabel: medicalLabel(item.treatmentPhase),
+      })),
+      historicalInjuries: medicalProfile.historicalInjuries.map((item: any) => ({
+        ...item,
+        treatmentRequirementLabel: medicalLabel(item.canonicalTreatment?.requirement),
+        treatmentPhaseLabel: medicalLabel(item.treatmentPhase),
+      })),
+      diseases: medicalProfile.diseases.map((item: any) => ({ ...item, stateLabel: medicalLabel(item.state) })),
+      historicalDiseases: medicalProfile.historicalDiseases.map((item: any) => ({ ...item, stateLabel: medicalLabel(item.state) })),
+      conditions: medicalProfile.conditions.map((item: any) => ({ ...item, label: label(item.id) })),
+      activeTreatmentCases: medicalProfile.activeTreatmentCases.map((item: any) => ({
+        ...item,
+        kindLabel: medicalLabel(item.kind),
+        phaseLabel: medicalLabel(item.phase),
+      })),
+    };
     return {
       ...context,
       actor: this.actor,
@@ -1164,26 +1227,23 @@ abstract class WitchIronActorSheet extends ActorSheetBase {
       })),
       conditionOptions: RATED_CONDITION_IDS.map((id) => ({ id, label: label(id) })),
       hitLocations: HIT_LOCATIONS.map((id) => ({ id, label: label(id) })),
+      combatSummary: {
+        conditionLabel: ratedConditions.map((condition) => `${label(condition.id)} ${condition.rating}${condition.location ? ` · ${label(condition.location)}` : ""}`).join(" · ") || "No active Conditions",
+        encumbranceLabel: `${inventory.carriedEncumbrance} / ${inventory.capacity}`,
+        weaponLabel: equippedWeapon ? `${equippedWeapon.name} · ${equippedWeapon.usableForAttack ? "Ready" : "Needs attention"}` : "No Weapon equipped",
+        armorLabel: armor.some((item) => item.equipped) ? `${armor.filter((item) => item.equipped).length} Armor equipped` : "No Armor equipped",
+      },
+      urgentSummary: {
+        injuryCount,
+        diseaseCount,
+        conditionCount: ratedConditions.length,
+        overCapacity: inventory.overCapacity,
+        hasAlerts: Boolean(ratedConditions.length || injuryCount || diseaseCount || inventory.overCapacity),
+      },
       equipment: {
         inventory,
-        weapons: profile.weapons.map((item) => ({
-          ...item,
-          configured: item.configurationStatus === "configured",
-          needsConfiguration: item.configurationStatus !== "configured",
-          usableForAttack: (item.weaponUse.shotCapacity === 0 || item.weaponUse.loadedShots > 0)
-            && item.weaponUse.reloadAttacksSpent === 0
-            && item.weaponUse.readyAttacksSpent >= item.weaponUse.readyAttacksRequired,
-        })),
-        armor: profile.armor.map((item) => ({
-          ...item,
-          coverageLabel: item.coveredLocations.map((location) => label(location)).join(", ") || "None",
-          effectiveArmorLabel: item.coveredLocations.map((location) =>
-            `${label(location)} ${item.effectiveArmorByLocation[location]}`
-          ).join("; ") || "—",
-          wearLabel: item.coveredLocations.map((location) =>
-            `${label(location)} ${item.wearStateByLocation[location].current}/${item.wearStateByLocation[location].maximum}`
-          ).join("; ") || "—",
-        })),
+        weapons,
+        armor,
         injuries: profile.injuries.map((item) => ({
           ...item,
           locationLabel: item.specificLocationLabel || label(item.generalLocation),
@@ -1193,10 +1253,14 @@ abstract class WitchIronActorSheet extends ActorSheetBase {
         ammunition: inventory.groups.carried.filter((item) => item.type === "ammunition"),
         concoctions: inventory.groups.carried.filter((item) => item.type === "concoction"),
         trappings: inventory.groups.carried.filter((item) => item.type === "trapping"),
+        readyAccess: inventory.groups.carried.filter((item) => item.data.instantAccess),
+        carried: inventory.groups.carried.filter((item) => !item.data.instantAccess),
         stored: inventory.groups.stored,
+        configurationIssueCount,
       },
-      medicine: await api().medical.getActorProfile(this.actor.uuid),
+      medicine,
       medicalGm: game.user.isGM,
+      inspectorWeapon: equippedWeapon,
     };
   }
 
@@ -1207,7 +1271,12 @@ abstract class WitchIronActorSheet extends ActorSheetBase {
   ): Promise<Record<string, any>> {
     const partContext = await super._preparePartContext(partId, context, options);
     if (partId in (partContext.tabs ?? {})) partContext.tab = partContext.tabs[partId];
-    if (partId === "tabs") partContext.tabClasses = "wi-sheet-tabs";
+    if (partId === "tabs") partContext.tabClasses = "wi-sheet-tabs wi-task-nav";
+    if (partId === "inspector") {
+      const tabs = Array.isArray(partContext.tabs) ? partContext.tabs : Object.values(partContext.tabs ?? {});
+      partContext.activeInspectorTask = (tabs as Array<{ id?: string; active?: boolean }>)
+        .find((tab) => tab.active)?.id ?? "overview";
+    }
     return partContext;
   }
 }
@@ -1219,6 +1288,7 @@ export class DescendantSheet extends WitchIronActorSheet {
     overview: { template: "systems/witch-iron/templates/actor/descendant.hbs", scrollable: [""] },
     equipment: { template: "systems/witch-iron/templates/actor/parts/equipment.hbs", scrollable: [""] },
     medicine: { template: "systems/witch-iron/templates/actor/parts/medicine.hbs", scrollable: [""] },
+    inspector: { template: "systems/witch-iron/templates/actor/parts/context-inspector.hbs", scrollable: [""] },
   };
 
   async _prepareContext(options: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -1245,6 +1315,7 @@ export class NpcSheet extends WitchIronActorSheet {
     overview: { template: "systems/witch-iron/templates/actor/npc.hbs", scrollable: [""] },
     equipment: { template: "systems/witch-iron/templates/actor/parts/equipment.hbs", scrollable: [""] },
     medicine: { template: "systems/witch-iron/templates/actor/parts/medicine.hbs", scrollable: [""] },
+    inspector: { template: "systems/witch-iron/templates/actor/parts/context-inspector.hbs", scrollable: [""] },
   };
 
   async _prepareContext(options: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -1277,7 +1348,7 @@ export class NpcSheet extends WitchIronActorSheet {
 
 export class LineSheet extends ActorSheetBase {
   static DEFAULT_OPTIONS = {
-    classes: ["witch-iron", "actor-sheet", "line-sheet"], position: { width: 920, height: 760 }, tag: "form",
+    classes: ["witch-iron", "actor-sheet", "line-sheet"], position: { width: 1080, height: 780 }, tag: "form",
     form: { closeOnSubmit: false, submitOnChange: false },
     actions: { lineSetupAllocation, lineSimpleAction, lineHistoryFilter },
   };

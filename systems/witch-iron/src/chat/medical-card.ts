@@ -48,18 +48,18 @@ export function renderMedicalCard(event: MedicalEventV1, treatment?: MedicalTrea
       .map(([key, value]) => `${label(key)}: ${String(value)}`)
       .join(" · ")
     : "";
-  return `<article class="witch-iron medical-card" data-medical-event-id="${safe(event.eventId)}">
+  return `<article class="witch-iron chat-card wi-chat-card medical-card" data-wi-surface="chat-medical" data-wi-component="wi-chat-card" data-medical-event-id="${safe(event.eventId)}">
     <h2>${safe(title)}</h2>
     ${treatment ? `<p><strong>${safe(label(treatment.kind))}</strong> · ${safe(label(treatment.phase))}</p>` : ""}
     ${treatment ? `<p>Provider: <a class="content-link" data-uuid="${safe(treatment.afterCarePractitionerActorUuid ?? treatment.practitionerActorUuid)}">${safe(treatment.afterCarePractitionerActorUuid ?? treatment.practitionerActorUuid)}</a> · Target <strong>${treatment.afterCare && treatment.phase === "completed" ? treatment.afterCare.targetHits : treatment.targetHits} Hits</strong></p>` : ""}
     ${modifierBreakdown ? `<p><strong>Modifiers:</strong> ${safe(modifierBreakdown)}</p>` : ""}
     ${check ? `<p>Check <a class="content-link" data-uuid="${safe(check.receiptUuid)}">${safe(check.receiptUuid)}</a> · ${safe(label(check.outcome))} · ${check.hits} Hits · ${check.netHits >= 0 ? "+" : ""}${check.netHits} Net Hits</p>` : ""}
     ${renderRuleTraces(evaluation, "Medical rule contributions")}
-    <dl>${payload}</dl>
+    <dl data-wi-level="advanced">${payload}</dl>
     ${symptomBreakdown ? `<section class="wi-medical-symptoms"><h3>Symptom Applications</h3><ul>${symptomBreakdown}</ul></section>` : ""}
     ${exposureBreakdown ? `<section class="wi-medical-exposure"><h3>Explicit Contacts</h3><ul>${exposureBreakdown}</ul></section>` : ""}
-    ${links ? `<p class="wi-card-links">${links}</p>` : ""}
-    <p class="wi-card-receipt"><i class="fa-solid fa-receipt" aria-hidden="true"></i> Medical ledger revision ${event.revisionAfter}</p>
+    ${links ? `<p class="wi-card-links" data-wi-level="debug">${links}</p>` : ""}
+    <p class="wi-card-receipt" data-wi-level="debug"><i class="fa-solid fa-receipt" aria-hidden="true"></i> Medical ledger revision ${event.revisionAfter}</p>
   </article>`;
 }
 function label(value: string): string { return value.replace(/([a-z])([A-Z])/gu, "$1 $2").replace(/[._-]+/gu, " ").replace(/\b\w/gu, (letter) => letter.toUpperCase()); }

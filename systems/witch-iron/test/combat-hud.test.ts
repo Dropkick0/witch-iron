@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 const hooks = new Map<string, Array<(...args: any[]) => unknown>>();
@@ -7,29 +8,118 @@ class MockApplicationV2 { async render() { renders++; } async close() {} }
 Object.assign(globalThis, {
   foundry: { applications: { api: { ApplicationV2: MockApplicationV2, HandlebarsApplicationMixin: (Base: unknown) => Base } } },
   Hooks: { once(name: string, callback: (...args: any[]) => unknown) { hooks.set(name, [...(hooks.get(name) ?? []), callback]); }, on(name: string, callback: (...args: any[]) => unknown) { hooks.set(name, [...(hooks.get(name) ?? []), callback]); } },
-  game: { user: { character: null }, settings: { get(_namespace: string, key: string) { return key === "combatHudVisible" ? true : key === "combatHudPinnedActor" ? "" : key === "combatHudMinimized" ? false : "normal"; } } },
-  canvas: { tokens: { controlled: [] } },
+  game: { user: { character: null, isGM: false }, users: [], settings: { get(_namespace: string, key: string) { return key === "combatHudVisible" ? true : key === "combatHudPinnedActor" || key === "combatHudLastToken" ? "" : key === "combatHudMinimized" ? false : "normal"; }, async set() {} } },
+  canvas: { scene: { id: "scene" }, tokens: { controlled: [] } },
 });
 
-const { CombatHud, assignedHudActor, buildCombatHudView, eligibleHudActors, registerCombatHud } = await import("../src/hud/combat-hud.ts");
+const { CombatHud, assignedHudActor, buildCombatHudView, buildHudResponseRows, clampHudRect, eligibleHudActors, parseCombatHudTokenRef, pendingHudResponses, registerCombatHud, tokenHudActors } = await import("../src/hud/combat-hud.ts");
 const { buildActorCombatProfile } = await import("../src/combat-profile.ts");
 const { emptyActorEffectState } = await import("../src/effect-state.ts");
 const zeroWear = { head: 0, torso: 0, leftArm: 0, rightArm: 0, leftLeg: 0, rightLeg: 0 };
 class ItemCollection extends Map<string, any> { [Symbol.iterator](): MapIterator<any> { return this.values(); } }
 function actor(uuid: string, owner = true): any {
   const value: any = { documentName: "Actor", uuid, name: uuid, img: `${uuid}.webp`, type: "npc", isOwner: owner, system: { stats: { damage: 4, weaponDamage: 1, soak: 3, armorValue: 1 }, conditions: [{ id: "trauma", rating: 2, location: "head" }, { id: "stress", rating: 0 }] }, items: new ItemCollection() };
-  value.items.set("blade", { documentName: "Item", id: "blade", uuid: `${uuid}.Item.blade`, name: "Blade", type: "weapon", system: { schemaVersion: 1, baseDamage: 6, wear: 1, equipped: true, range: 0, traitIds: [], encumbrance: 0, description: "" } });
+  value.items.set("blade", { documentName: "Item", id: "blade", uuid: `${uuid}.Item.blade`, name: "Blade", type: "weapon", system: { schemaVersion: 1, baseDamage: 6, wear: 1, equipped: true, range: 0, traitIds: [], encumbrance: 0, description: "", attackMode: "melee", checkStatId: "muscle", configurationStatus: "configured" } });
   value.items.set("coat", { documentName: "Item", id: "coat", uuid: `${uuid}.Item.coat`, name: "Coat", type: "armor", system: { schemaVersion: 1, armorValue: 4, coveredLocations: ["head", "torso"], wearByLocation: { ...zeroWear, head: 1 }, equipped: true, traitIds: [], encumbrance: 0, description: "" } });
   value.items.set("helm", { documentName: "Item", id: "helm", uuid: `${uuid}.Item.helm`, name: "Helm", type: "armor", system: { schemaVersion: 1, armorValue: 2, coveredLocations: ["head"], wearByLocation: { ...zeroWear }, equipped: true, traitIds: [], encumbrance: 0, description: "" } });
   value.items.set("scar", { documentName: "Item", id: "scar", uuid: `${uuid}.Item.scar`, name: "Scar", type: "injury", system: { schemaVersion: 1, generalLocation: "head", specificLocationId: "brow", specificLocationLabel: "Brow", damage: 2, severity: "minor", description: "", effect: "Pain", appliedConditions: [], treatmentType: "chirurgy", treatmentDifficulty: 10, stabilized: false, treated: false } });
   return value;
 }
 
+test("HUD geometry clamps size and position inside compact and expanded viewports", () => {
+  assert.deepEqual(
+    clampHudRect({ x: -100, y: 900, width: 900, height: 900 }, { width: 1024, height: 768 }),
+    { x: 8, y: 8, width: 900, height: 752 },
+  );
+  assert.deepEqual(
+    clampHudRect({ x: 1800, y: 900, width: 320, height: 480 }, { width: 1920, height: 1080 }),
+    { x: 1592, y: 592, width: 320, height: 480 },
+  );
+});
+
 test("HUD actor selection uses owned controlled tokens, deduplicates, and falls back to the assigned character", () => {
   const first = actor("Actor.first"); const second = actor("Actor.second"); const denied = actor("Actor.denied", false);
   assert.deepEqual(eligibleHudActors([{ actor: first }, { actor: first }, { actor: second }, { actor: denied }], actor("Actor.fallback")).map((value) => value.uuid), ["Actor.first", "Actor.second"]);
   assert.deepEqual(eligibleHudActors([], first).map((value) => value.uuid), ["Actor.first"]);
   assert.deepEqual(eligibleHudActors([], denied).map((value) => value.uuid), ["Actor.denied"]);
+});
+
+test("GM HUD follows any selected Token while player HUD remains ownership-safe", () => {
+  const owned = actor("Actor.owned");
+  const unowned = actor("Actor.unowned", false);
+  assert.deepEqual(tokenHudActors([{ actor: unowned }, { actor: owned }], null, true).map((value) => value.uuid), ["Actor.unowned", "Actor.owned"]);
+  assert.deepEqual(tokenHudActors([{ actor: unowned }, { actor: owned }], null, false).map((value) => value.uuid), ["Actor.owned"]);
+});
+
+test("dock Token references are stable scene/token identifiers and malformed values fail closed", () => {
+  assert.deepEqual(parseCombatHudTokenRef('{"sceneId":"scene","tokenId":"token"}'), { sceneId: "scene", tokenId: "token" });
+  assert.equal(parseCombatHudTokenRef('{"sceneId":"scene"}'), undefined);
+  assert.equal(parseCombatHudTokenRef("not-json"), undefined);
+});
+
+test("Responses tab counts every pending workflow the current user can legally answer", async () => {
+  const owned = actor("Actor.owned-response");
+  const denied = actor("Actor.denied-response", false);
+  const workflows = [
+    { status: "awaitingResponse", opposition: { actorUuid: owned.uuid } },
+    { status: "awaitingResponse", opposition: { actorUuid: denied.uuid } },
+    { status: "resolved", opposition: { actorUuid: owned.uuid } },
+  ] as any[];
+  const resolve = async (uuid: string) => uuid === owned.uuid ? owned : uuid === denied.uuid ? denied : null;
+  const player = { isGM: false } as any;
+  assert.equal(await pendingHudResponses(workflows, player, resolve), 1);
+  assert.equal(await pendingHudResponses(workflows, { isGM: true } as any, resolve), 2);
+});
+
+test("Responses drawer preserves distinct Token labels and secondary Actor identity across reload", async () => {
+  const northDefender = actor("Actor.north-defender");
+  northDefender.name = "Gate Watch";
+  northDefender.testUserPermission = (user: any) => user.id === "player";
+  const southDefender = actor("Actor.south-defender");
+  southDefender.name = "Reserve Watch";
+  southDefender.testUserPermission = (user: any) => user.id === "player";
+  const workflows = [
+    {
+      messageUuid: "ChatMessage.exchange-north",
+      record: {
+        status: "awaitingResponse",
+        initiator: { actorName: "Attacker" },
+        opposition: { actorUuid: northDefender.uuid, actorName: northDefender.name, tokenName: "North Door Sentinel" },
+        attack: { maneuver: "standard", mode: "melee" },
+      },
+    },
+    {
+      messageUuid: "ChatMessage.exchange-south",
+      record: {
+        status: "awaitingResponse",
+        initiator: { actorName: "Attacker" },
+        opposition: { actorUuid: southDefender.uuid, actorName: southDefender.name, tokenName: "South Stair Sentinel" },
+        attack: { maneuver: "standard", mode: "melee" },
+      },
+    },
+  ] as any[];
+  const resolve = async (uuid: string) => uuid === northDefender.uuid ? northDefender : uuid === southDefender.uuid ? southDefender : null;
+  const playerRows: any = await buildHudResponseRows(structuredClone(workflows), { id: "player", isGM: false } as any, resolve, []);
+  assert.equal(playerRows.length, 2);
+  assert.equal(playerRows[0].defenderName, "North Door Sentinel");
+  assert.equal(playerRows[0].defenderActorName, "Gate Watch");
+  assert.equal(playerRows[1].defenderName, "South Stair Sentinel");
+  assert.equal(playerRows[1].defenderActorName, "Reserve Watch");
+  assert.equal(playerRows[0].stateLabel, "Pending");
+  assert.deepEqual(playerRows[0].options.map((option: any) => option.value), ["dodge", "weapon:blade"]);
+  const reloadedRows: any = await buildHudResponseRows(structuredClone(workflows), { id: "player", isGM: false } as any, resolve, []);
+  assert.deepEqual(
+    reloadedRows.map((row: any) => [row.workflowMessageUuid, row.defenderName, row.defenderActorName]),
+    playerRows.map((row: any) => [row.workflowMessageUuid, row.defenderName, row.defenderActorName]),
+  );
+  const gmRows: any = await buildHudResponseRows(
+    structuredClone(workflows),
+    { id: "gm", isGM: true } as any,
+    resolve,
+    [{ id: "player", name: "Player2", active: true, isGM: false } as any],
+  );
+  assert.equal(gmRows[0].canRespond, false);
+  assert.equal(gmRows[0].stateLabel, "Awaiting Player2");
 });
 
 test("HUD resolves the assigned character from persisted User source data during reload hydration", () => {
@@ -92,6 +182,122 @@ test("HUD prepares a safe empty state without an eligible Actor", async () => {
   assert.deepEqual(context.actors, []);
 });
 
+test("GM HUD retains the last selected Token Actor after control clears", async () => {
+  const selected = actor("Actor.gm-last");
+  const priorFromUuid = (globalThis as any).fromUuid;
+  (globalThis as any).fromUuid = async (uuid: string) => uuid === "Scene.scene.Token.last" ? { documentName: "Token", actor: selected } : null;
+  const priorGet = (globalThis as any).game.settings.get;
+  (globalThis as any).game.settings.get = (_namespace: string, key: string) => key === "combatHudLastToken" ? '{"sceneId":"scene","tokenId":"last"}' : key === "combatHudPinnedActor" ? "" : key === "combatHudMinimized" ? false : "normal";
+  (globalThis as any).game.user.isGM = true;
+  (globalThis as any).game.user.character = null;
+  const application = new CombatHud();
+  (globalThis as any).canvas.tokens.controlled = [];
+  const context: any = await application._prepareContext();
+  assert.equal(context.actorUuid, selected.uuid);
+  assert.equal(context.empty, false);
+  (globalThis as any).game.user.isGM = false;
+  (globalThis as any).game.settings.get = priorGet;
+  (globalThis as any).fromUuid = priorFromUuid;
+});
+
+test("dock ignores a last Token from another Scene and GM falls back to the thin empty state", async () => {
+  const priorGet = (globalThis as any).game.settings.get;
+  (globalThis as any).game.settings.get = (_namespace: string, key: string) => key === "combatHudLastToken" ? '{"sceneId":"other","tokenId":"last"}' : key === "combatHudPinnedActor" ? "" : key === "combatHudMinimized" ? false : "normal";
+  (globalThis as any).game.user.isGM = true;
+  (globalThis as any).canvas.tokens.controlled = [];
+  const context: any = await new CombatHud()._prepareContext();
+  assert.equal(context.empty, true);
+  (globalThis as any).game.user.isGM = false;
+  (globalThis as any).game.settings.get = priorGet;
+});
+
+test("persistent dock follows the complete GM and player selection policy without leaking unowned Actors", async () => {
+  const gmA = actor("Actor.gm-a", false);
+  const gmB = actor("Actor.gm-b", false);
+  const playerOwned = actor("Actor.player-owned");
+  const playerAssigned = actor("Actor.player-assigned");
+  const playerDenied = actor("Actor.player-denied", false);
+  playerAssigned.id = "player-assigned";
+  const priorGet = (globalThis as any).game.settings.get;
+  const priorFromUuid = (globalThis as any).fromUuid;
+  const priorActors = (globalThis as any).game.actors;
+  const priorCharacter = (globalThis as any).game.user.character;
+  let storedRef = "";
+  let resolvedLastToken: any = null;
+  (globalThis as any).game.settings.get = (_namespace: string, key: string) =>
+    key === "combatHudLastToken" ? storedRef
+      : key === "combatHudPinnedActor" ? ""
+        : key === "combatHudMinimized" ? false
+          : "normal";
+  (globalThis as any).fromUuid = async (uuid: string) =>
+    uuid === "Scene.scene.Token.gm-b" ? resolvedLastToken : null;
+  (globalThis as any).game.actors = Object.assign([playerAssigned], {
+    get(id: string) { return id === playerAssigned.id ? playerAssigned : undefined; },
+  });
+
+  const application = new CombatHud();
+  (globalThis as any).game.user.isGM = true;
+  (globalThis as any).game.user.character = null;
+  (globalThis as any).canvas.tokens.controlled = [{ id: "gm-a", actor: gmA }];
+  let context: any = await application._prepareContext();
+  assert.equal(context.actorUuid, gmA.uuid, "GM binds to Actor A");
+
+  storedRef = '{"sceneId":"scene","tokenId":"gm-b"}';
+  (globalThis as any).canvas.tokens.controlled = [{ id: "gm-a", actor: gmA }, { id: "gm-b", actor: gmB }];
+  context = await application._prepareContext();
+  assert.equal(context.actorUuid, gmB.uuid, "most recently selected Actor B wins");
+
+  resolvedLastToken = { documentName: "Token", actor: gmB };
+  (globalThis as any).canvas.tokens.controlled = [];
+  context = await application._prepareContext();
+  assert.equal(context.actorUuid, gmB.uuid, "clearing selection retains valid Actor B");
+
+  resolvedLastToken = null;
+  context = await application._prepareContext();
+  assert.equal(context.empty, true, "invalid last Token produces the safe GM no-Actor state");
+
+  (globalThis as any).game.user.isGM = false;
+  storedRef = "";
+  (globalThis as any).game.user.character = playerAssigned;
+  (globalThis as any).canvas.tokens.controlled = [{ id: "owned", actor: playerOwned }];
+  context = await application._prepareContext();
+  assert.equal(context.actorUuid, playerOwned.uuid, "owned controlled Token takes priority");
+
+  (globalThis as any).canvas.tokens.controlled = [{ id: "denied", actor: playerDenied }];
+  context = await application._prepareContext();
+  assert.equal(context.actorUuid, playerAssigned.uuid, "unowned Token is ignored and assigned character is used");
+  assert.ok(!context.actors.some((candidate: any) => candidate.uuid === playerDenied.uuid), "unowned Actor is never projected");
+
+  (globalThis as any).game.user.character = null;
+  (globalThis as any).game.user._source = { character: null };
+  (globalThis as any).game.actors = Object.assign([], { get() { return undefined; } });
+  (globalThis as any).canvas.tokens.controlled = [];
+  context = await application._prepareContext();
+  assert.equal(context.empty, true, "player without an owned or assigned Actor gets the safe no-Actor state");
+
+  (globalThis as any).game.user.isGM = false;
+  (globalThis as any).game.user.character = priorCharacter;
+  delete (globalThis as any).game.user._source;
+  (globalThis as any).game.actors = priorActors;
+  (globalThis as any).game.settings.get = priorGet;
+  (globalThis as any).fromUuid = priorFromUuid;
+});
+
+test("multiple controlled Tokens prioritize the most recently stored Token without mutating Actors", async () => {
+  const first = actor("Actor.first-choice");
+  const recent = actor("Actor.recent-choice");
+  const before = [structuredClone(first.system), structuredClone(recent.system)];
+  const priorGet = (globalThis as any).game.settings.get;
+  (globalThis as any).game.settings.get = (_namespace: string, key: string) => key === "combatHudLastToken" ? '{"sceneId":"scene","tokenId":"recent"}' : key === "combatHudPinnedActor" ? "" : key === "combatHudMinimized" ? false : "normal";
+  (globalThis as any).game.user.isGM = true;
+  (globalThis as any).canvas.tokens.controlled = [{ id: "first", actor: first }, { id: "recent", actor: recent }];
+  const context: any = await new CombatHud()._prepareContext();
+  assert.equal(context.actorUuid, recent.uuid);
+  assert.deepEqual([first.system, recent.system], before);
+  (globalThis as any).game.user.isGM = false;
+  (globalThis as any).game.settings.get = priorGet;
+});
+
 test("HUD context follows controlled Actors, supports local tab switching, and does not open a sheet", async () => {
   let sheetsOpened = 0;
   const first = actor("Actor.controlled-one"); const second = actor("Actor.controlled-two");
@@ -108,25 +314,83 @@ test("HUD context follows controlled Actors, supports local tab switching, and d
   assert.equal(sheetsOpened, 0);
 });
 
-test("HUD accepts token-backed synthetic Actor UUIDs as pinned movement locks", async () => {
+test("HUD accepts token-backed synthetic Actor UUIDs as current controlled context", async () => {
   const synthetic = actor("Scene.scene.Token.token.Actor.synthetic");
   (globalThis as any).canvas.tokens.controlled = [{ actor: synthetic }];
-  const priorGet = (globalThis as any).game.settings.get;
-  (globalThis as any).game.settings.get = (_namespace: string, key: string) => key === "combatHudPinnedActor" ? synthetic.uuid : key === "combatHudVisible" ? true : key === "combatHudMinimized" ? false : "normal";
   const context: any = await new CombatHud()._prepareContext();
   assert.equal(context.actorUuid, synthetic.uuid);
-  assert.equal(context.pinned, true);
-  (globalThis as any).game.settings.get = priorGet;
 });
 
 test("HUD refresh hooks debounce bursts into one render", async () => {
   renders = 0;
   registerCombatHud();
   for (const callback of hooks.get("ready") ?? []) callback();
+  assert.equal(renders, 1);
   for (const event of ["canvasReady", "controlToken", "updateActor", "createItem", "updateItem", "deleteItem", "createToken", "updateToken", "deleteToken", "updateScene", "updateUser"]) {
     assert.ok(hooks.get(event)?.length, `${event} refresh hook was not registered`);
     for (const callback of hooks.get(event) ?? []) callback();
   }
   await new Promise((resolve) => setTimeout(resolve, 110));
+  assert.equal(renders, 2);
+});
+
+test("persistent dock rendering ignores the legacy visibility toggle", async () => {
+  renders = 0;
+  const priorGet = (globalThis as any).game.settings.get;
+  (globalThis as any).game.settings.get = (_namespace: string, key: string) => key === "combatHudVisible" ? false : key === "combatHudPinnedActor" ? "" : key === "combatHudMinimized" ? false : "normal";
+  for (const callback of hooks.get("updateActor") ?? []) callback();
+  await new Promise((resolve) => setTimeout(resolve, 110));
   assert.equal(renders, 1);
+  (globalThis as any).game.settings.get = priorGet;
+});
+
+test("minimized dock preserves an explicit, labeled recovery control", () => {
+  const template = readFileSync(new URL("../templates/hud/combat-hud.hbs", import.meta.url), "utf8");
+  const styles = readFileSync(new URL("../styles/components/prototypes.css", import.meta.url), "utf8");
+  const source = readFileSync(new URL("../src/hud/combat-hud.ts", import.meta.url), "utf8");
+  assert.match(template, /Expand Witch Iron dock/);
+  assert.match(template, /<span>Expand Dock<\/span>/);
+  assert.match(styles, /\.witch-iron-combat-hud\.wi-hud-minimized \.wi-action-dock__minimize-toggle/);
+  assert.match(styles, /#hotbar > \.wi-dock-recovery-control/);
+  assert.match(styles, /\.wi-action-dock__hotbar-reserve \{[^}]*min-height: 5\.5rem/s);
+  assert.match(source, /nativeHotbar\.append\(minimizeToggle\)/);
+  assert.doesNotMatch(source, /document\.body\.append\(minimizeToggle\)/);
+});
+
+test("no-Actor dock stays one thin row while Foundry's real hotbar remains independent", () => {
+  const template = readFileSync(new URL("../templates/hud/combat-hud.hbs", import.meta.url), "utf8");
+  const styles = readFileSync(new URL("../styles/components/prototypes.css", import.meta.url), "utf8");
+  assert.match(template, /wi-action-dock__core\{\{#if empty\}\} is-empty\{\{\/if\}\}/);
+  assert.match(styles, /\.wi-action-dock__core\.is-empty\s*\{[^}]*min-height:\s*2\.5rem/s);
+  assert.match(styles, /body\.wi-integrated-hotbar #hotbar/);
+});
+
+test("drawer tabs delegate from the stable Application shell across part replacement", () => {
+  const template = readFileSync(new URL("../templates/hud/combat-hud.hbs", import.meta.url), "utf8");
+  const source = readFileSync(new URL("../src/hud/combat-hud.ts", import.meta.url), "utf8");
+  assert.match(template, /data-dock-drawer data-drawer="responses"/);
+  assert.match(template, /data-drawer-panel="responses"/);
+  assert.doesNotMatch(template, /data-action="toggleDockDrawer"/);
+  assert.match(source, /let activeHudDrawer = ""/);
+  assert.match(source, /element\.addEventListener\("click"/);
+  assert.match(source, /closest<HTMLButtonElement>\("\[data-dock-drawer\]"\)/);
+  assert.match(source, /root\.dataset\.activeDrawer = activeHudDrawer/);
+});
+
+test("dock minimize and restore redraw immediately after persisting the client preference", async () => {
+  const priorGet = (globalThis as any).game.settings.get;
+  const priorSet = (globalThis as any).game.settings.set;
+  let minimized = true;
+  (globalThis as any).game.settings.get = (_namespace: string, key: string) => key === "combatHudMinimized" ? minimized : "";
+  (globalThis as any).game.settings.set = async (_namespace: string, key: string, value: boolean) => {
+    assert.equal(key, "combatHudMinimized");
+    minimized = value;
+  };
+  renders = 0;
+  const application = new CombatHud();
+  await (CombatHud as any).DEFAULT_OPTIONS.actions.toggleMinimize.call(application);
+  assert.equal(minimized, false);
+  assert.equal(renders, 1);
+  (globalThis as any).game.settings.get = priorGet;
+  (globalThis as any).game.settings.set = priorSet;
 });

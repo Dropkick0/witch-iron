@@ -31,7 +31,12 @@ test("Medicine Actor tab and Disease Item sheet expose structured state without 
   assert.match(medicine, /resolveDiseaseNight/);
   assert.match(medicine, /medicalGm[\s\S]*data-item-type="disease"/);
   assert.match(medicine, /careForCondition/);
-  assert.match(medicine, /mortalityTotal/);
+  assert.match(medicine, /treatmentRequirementLabel/);
+  assert.match(medicine, /treatmentPhaseLabel/);
+  assert.match(medicine, /stateLabel/);
+  assert.match(sheetSource, /No treatment required/);
+  assert.match(sheetSource, /Awaiting primary Check/);
+  assert.doesNotMatch(medicine, /Mortality|mortalityTotal/);
   assert.match(disease, /system\.currentHits/);
   assert.match(disease, /definition\.symptoms/);
   assert.match(disease, /definition\.cause/);

@@ -1,15 +1,17 @@
-<section class="wi-item-sheet-body">
+<section class="wi-item-sheet-body wi-item-sheet wi-app-body" data-wi-surface="item-trapping-service">
   <header class="wi-item-heading">
     <img src="{{item.img}}" alt="" width="64" height="64">
     <div><input name="name" value="{{item.name}}" {{#unless editable}}disabled{{/unless}}><p>{{item.type}}</p></div>
   </header>
-  {{#if system.catalogId}}<p><strong>Catalog:</strong> {{system.catalogId}} · {{system.catalogVersion}}</p>{{else}}<p class="wi-warning">Homebrew or migrated Item</p>{{/if}}
-  <div class="wi-form-grid">
-    <label>Quantity <input name="system.quantity" type="number" min="1" step="1" value="{{system.quantity}}" {{#unless editable}}disabled{{/unless}}></label>
-    <label>Enc / purchase unit <input name="system.encumbrancePerPurchaseUnit" type="number" min="0" value="{{system.encumbrancePerPurchaseUnit}}" {{#unless editable}}disabled{{/unless}}></label>
-    <label>Listed cost (s) <input name="system.listedCostSilver" type="number" min="0" step="1" value="{{system.listedCostSilver}}" {{#unless editable}}disabled{{/unless}}></label>
-    {{#if system.ammunitionType}}<label>Ammunition type <input name="system.ammunitionType" value="{{system.ammunitionType}}" {{#unless editable}}disabled{{/unless}}></label>{{/if}}
-    {{#if system.toxicity}}<label>Toxicity <input name="system.toxicity" type="number" min="0" value="{{system.toxicity}}" {{#unless editable}}disabled{{/unless}}></label>{{/if}}
+  <div data-wi-level="debug">{{#if system.catalogId}}<p><strong>Catalog:</strong> {{system.catalogId}} · {{system.catalogVersion}}</p>{{else}}<p class="wi-warning">Homebrew or migrated Item</p>{{/if}}</div>
+  <div class="wi-trapping-workspace">
+    <div class="wi-form-grid">
+      <label>Quantity <input name="system.quantity" type="number" min="1" step="1" value="{{system.quantity}}" {{#unless editable}}disabled{{/unless}}></label>
+      <label>Enc / purchase unit <input name="system.encumbrancePerPurchaseUnit" type="number" min="0" value="{{system.encumbrancePerPurchaseUnit}}" {{#unless editable}}disabled{{/unless}}></label>
+      <label>Listed cost (s) <input name="system.listedCostSilver" type="number" min="0" step="1" value="{{system.listedCostSilver}}" {{#unless editable}}disabled{{/unless}}></label>
+      {{#if system.ammunitionType}}<label>Ammunition type <input name="system.ammunitionType" value="{{system.ammunitionType}}" {{#unless editable}}disabled{{/unless}}></label>{{/if}}
+      {{#if system.toxicity}}<label>Toxicity <input name="system.toxicity" type="number" min="0" value="{{system.toxicity}}" {{#unless editable}}disabled{{/unless}}></label>{{/if}}
+    </div>
+    <label>Description <textarea name="system.description" rows="10" {{#unless editable}}disabled{{/unless}}>{{system.description}}</textarea></label>
   </div>
-  <label>Description <textarea name="system.description" rows="10" {{#unless editable}}disabled{{/unless}}>{{system.description}}</textarea></label>
 </section>

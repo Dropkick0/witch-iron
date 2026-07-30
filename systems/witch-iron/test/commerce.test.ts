@@ -27,6 +27,13 @@ test("the Shop presents hired services by canonical display name without replaci
   assert.doesNotMatch(template, /<strong>\{\{serviceCatalogId\}\}<\/strong>/);
 });
 
+test("the Shop presents validation failures as player-facing guidance instead of contract codes", async () => {
+  const source = await readFile(new URL("../src/commerce-app.ts", import.meta.url), "utf8");
+  assert.match(source, /EMPTY_SHOP_CART: "Choose at least one Trapping before completing the transaction\."/);
+  assert.match(source, /errors: this\.preview\.errors\.map\(shopIssueLabel\)/);
+  assert.match(source, /preview\.errors\.map\(shopIssueLabel\)\.join/);
+});
+
 test("commerce ownership includes owned synthetic Token Actors for trade visibility and legal actions", () => {
   const user = { id: "player", isGM: false } as FoundryUser;
   const worldActor = { uuid: "Actor.world", testUserPermission: () => true } as unknown as FoundryActorDocument;

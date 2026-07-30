@@ -1,0 +1,562 @@
+/* Gate D rollout. These rules extend the approved compact field-manual
+   architecture across every remaining 1.6 surface. Visual values remain
+   theme-owned; this file contains composition and interaction only. */
+
+/* Shared document/workflow mastheads */
+:is(
+  .wi-line-dashboard,
+  .wi-item-sheet,
+  .wi-medicine-task,
+  .wi-administrative-dialog,
+  .wi-staged-workflow,
+  .wi-trade-dialog,
+  .wi-target-picker,
+  .wi-catalog-inspect
+) {
+  container-type: inline-size;
+  color: var(--wi-color-ink);
+  background: var(--wi-color-surface);
+}
+
+:is(
+  .wi-item-sheet,
+  .wi-administrative-dialog,
+  .wi-staged-workflow,
+  .wi-trade-dialog,
+  .wi-target-picker,
+  .wi-catalog-inspect
+) > header {
+  display: flex;
+  gap: var(--wi-space-3);
+  align-items: center;
+  justify-content: space-between;
+  margin: calc(-1 * var(--wi-space-3)) calc(-1 * var(--wi-space-3)) var(--wi-space-3);
+  padding: var(--wi-space-2) var(--wi-space-3);
+  border-bottom: var(--wi-border-frame) solid var(--wi-color-accent);
+  color: var(--wi-color-on-strong);
+  background: var(--wi-color-frame);
+}
+
+:is(
+  .wi-item-sheet,
+  .wi-administrative-dialog,
+  .wi-staged-workflow,
+  .wi-trade-dialog,
+  .wi-target-picker,
+  .wi-catalog-inspect
+) > header :is(h1, h2, p) { margin: 0; color: inherit; }
+
+.wi-administrative-dialog,
+.wi-staged-workflow,
+.wi-trade-dialog,
+.wi-target-picker,
+.wi-catalog-inspect {
+  display: grid;
+  gap: var(--wi-space-3);
+  min-width: 0;
+  padding: var(--wi-space-3);
+}
+
+.wi-administrative-dialog .wide { grid-column: 1 / -1; }
+.wi-staged-workflow__body { display: grid; gap: var(--wi-space-2); }
+.wi-staged-workflow__body > :is(label, fieldset) { min-width: 0; }
+
+/* Line dashboard becomes a compact campaign workbench, not a long form. */
+.witch-iron.actor-sheet.line-sheet .window-content {
+  display: block !important;
+  grid-template-areas: none !important;
+  grid-template-columns: minmax(0, 1fr) !important;
+  grid-template-rows: minmax(0, 1fr) !important;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  overflow: hidden;
+}
+.witch-iron.actor-sheet.line-sheet .window-content > * {
+  width: 100%;
+  height: 100%;
+}
+.wi-line-dashboard {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+.wi-line-dashboard .wi-line-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--wi-space-3);
+  align-items: center;
+  padding: var(--wi-space-3);
+  border-bottom: var(--wi-border-frame) solid var(--wi-color-accent);
+  color: var(--wi-color-on-strong);
+  background: var(--wi-color-frame);
+}
+.wi-line-dashboard .wi-line-header :is(h1, p) { margin: 0; color: inherit; }
+.wi-line-dashboard .wi-line-header h1 {
+  color: var(--wi-color-on-frame-heading) !important;
+}
+.wi-line-dashboard .wi-line-header :is(.wi-kicker, p) {
+  color: var(--wi-color-on-frame-metadata);
+}
+.wi-line-dashboard .wi-campaign-clock {
+  min-width: 0;
+  padding: var(--wi-space-2);
+  border: var(--wi-border-quiet) solid var(--wi-color-on-strong-muted);
+  text-align: start;
+}
+.wi-line-dashboard .wi-line-summary {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: var(--wi-space-px);
+  border-bottom: var(--wi-border-strong) solid var(--wi-color-frame);
+  background: var(--wi-color-divider);
+}
+.wi-line-dashboard .wi-line-summary article {
+  display: grid;
+  gap: var(--wi-space-1);
+  min-width: 0;
+  padding: var(--wi-space-2);
+  background: var(--wi-color-surface-raised);
+  text-align: start;
+}
+.wi-line-dashboard .wi-line-summary span {
+  color: var(--wi-color-ink-muted);
+  font: var(--wi-weight-bold) var(--wi-text-xs)/1 var(--wi-font-label);
+  text-transform: uppercase;
+}
+.wi-line-dashboard .wi-line-summary strong {
+  color: var(--wi-color-accent-strong);
+  font: var(--wi-weight-bold) var(--wi-text-lg)/1 var(--wi-font-numeric);
+}
+.wi-line-dashboard .wi-line-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--wi-space-3);
+  min-height: 0;
+  padding: var(--wi-space-3);
+  overflow: auto;
+}
+.wi-line-dashboard .wi-line-section {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: var(--wi-border-quiet) solid var(--wi-color-border);
+  background: var(--wi-color-surface-raised);
+}
+.wi-line-dashboard .wi-line-section > :not(.wi-section-heading, summary) { margin-inline: var(--wi-space-3); }
+.wi-line-dashboard .wi-section-heading,
+.wi-line-dashboard .wi-line-section > summary {
+  display: flex;
+  gap: var(--wi-space-2);
+  align-items: center;
+  justify-content: space-between;
+  min-height: var(--wi-control-compact);
+  margin: 0;
+  padding: var(--wi-space-2) var(--wi-space-3);
+  border: 0;
+  color: var(--wi-color-on-strong);
+  background: var(--wi-color-frame);
+}
+.wi-line-dashboard .wi-section-heading h2 { margin: 0; color: inherit; font-size: var(--wi-text-md); }
+.wi-lineage-grid,
+.wi-project-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+  gap: var(--wi-space-2);
+  padding-block: var(--wi-space-2) var(--wi-space-3);
+}
+.wi-lineage-grid article,
+.wi-project-grid article {
+  border: var(--wi-border-quiet) solid var(--wi-color-divider);
+  background: var(--wi-color-surface);
+}
+
+/* Item family: identity, essential facts, contextual detail, local disclosure. */
+.wi-item-sheet {
+  display: grid;
+  align-content: start;
+  gap: var(--wi-space-3);
+  min-height: 0;
+  overflow: auto;
+}
+.wi-item-sheet > .wi-sheet-header,
+.wi-item-sheet > .wi-item-heading,
+.wi-item-sheet > .wi-item-book__header {
+  display: grid;
+  grid-template-columns: 4rem minmax(0, 1fr) auto;
+  gap: var(--wi-space-3);
+  align-items: center;
+  margin: calc(-1 * var(--wi-space-3)) calc(-1 * var(--wi-space-3)) 0;
+  padding: var(--wi-space-3);
+  border-bottom: var(--wi-border-frame) solid var(--wi-color-accent);
+  color: var(--wi-color-on-strong);
+  background: var(--wi-color-frame);
+}
+.wi-item-sheet > :is(.wi-sheet-header, .wi-item-heading, .wi-item-book__header) img {
+  width: 4rem;
+  height: 4rem;
+  border: var(--wi-border-quiet) solid var(--wi-color-on-strong-muted);
+  object-fit: cover;
+}
+.wi-item-sheet > :is(.wi-sheet-header, .wi-item-heading, .wi-item-book__header) :is(.wi-name, h1, p) {
+  margin: 0;
+  color: inherit;
+}
+.wi-item-sheet .wi-name { min-width: 0; background: transparent; font-family: var(--wi-font-display); }
+.wi-item-sheet .wi-badges { display: flex; flex-wrap: wrap; gap: var(--wi-space-1); }
+.wi-item-sheet .wi-badges span {
+  padding: var(--wi-space-1) var(--wi-space-2);
+  border: var(--wi-border-quiet) solid var(--wi-color-on-strong-muted);
+  color: var(--wi-color-on-strong);
+}
+.wi-item-sheet .wi-section,
+.wi-item-sheet .wi-item-section {
+  display: grid;
+  gap: var(--wi-space-2);
+  min-width: 0;
+  margin: 0;
+  padding: var(--wi-space-3);
+  border: var(--wi-border-quiet) solid var(--wi-color-border);
+  background: var(--wi-color-surface-raised);
+}
+.wi-item-sheet :is(.wi-section, .wi-item-section) > h2 {
+  margin: calc(-1 * var(--wi-space-3)) calc(-1 * var(--wi-space-3)) var(--wi-space-1);
+  padding: var(--wi-space-2) var(--wi-space-3);
+  color: var(--wi-color-on-strong);
+  background: var(--wi-color-frame);
+  font-size: var(--wi-text-md);
+}
+.wi-item-sheet details.wi-section > summary {
+  margin: calc(-1 * var(--wi-space-3));
+  padding: var(--wi-space-2) var(--wi-space-3);
+  color: var(--wi-color-on-strong);
+  background: var(--wi-color-frame);
+}
+.wi-item-sheet details.wi-section[open] > summary { margin-bottom: var(--wi-space-3); }
+.wi-armor-locations {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--wi-space-2);
+}
+.wi-armor-location {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--wi-space-1) var(--wi-space-2);
+  align-items: center;
+  padding: var(--wi-space-2);
+  border: var(--wi-border-quiet) solid var(--wi-color-divider);
+  background: var(--wi-color-surface);
+}
+.wi-armor-location > span { grid-column: 1 / -1; color: var(--wi-color-ink-muted); }
+.wi-medical-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  gap: var(--wi-space-2);
+}
+.wi-medical-summary > div {
+  min-width: 0;
+  padding: var(--wi-space-2);
+  border: var(--wi-border-quiet) solid var(--wi-color-divider);
+  background: var(--wi-color-surface-raised);
+}
+.wi-medical-summary dt {
+  color: var(--wi-color-ink-muted);
+  font-family: var(--wi-font-label);
+  font-size: var(--wi-text-xs);
+  text-transform: uppercase;
+}
+.wi-medical-summary dd {
+  margin: var(--wi-space-1) 0 0;
+  color: var(--wi-color-value);
+  font-weight: var(--wi-weight-bold);
+}
+.wi-disease-detail-grid,
+.wi-trapping-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--wi-space-3);
+}
+.wi-disease-detail-grid > section,
+.wi-trapping-workspace > label {
+  min-width: 0;
+  margin: 0;
+  padding: var(--wi-space-3);
+  border: var(--wi-border-quiet) solid var(--wi-color-border);
+  background: var(--wi-color-surface-raised);
+}
+.wi-disease-detail-grid h2 { margin-top: 0; }
+.wi-trapping-workspace textarea {
+  width: 100%;
+  min-height: 12rem;
+}
+
+/* Medicine is a task board with compact records and one obvious next action. */
+.wi-medicine-task {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-content: start;
+  gap: var(--wi-space-3);
+  padding: var(--wi-space-3);
+}
+.wi-medicine-task > .wi-panel {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: var(--wi-border-quiet) solid var(--wi-color-border);
+  background: var(--wi-color-surface-raised);
+}
+.wi-medicine-task > .wi-panel > h2,
+.wi-medicine-task > .wi-panel > summary {
+  margin: 0;
+  padding: var(--wi-space-2) var(--wi-space-3);
+  color: var(--wi-color-on-strong);
+  background: var(--wi-color-frame);
+  font-size: var(--wi-text-md);
+}
+.wi-medicine-task .wi-medical-row {
+  grid-template-columns: minmax(10rem, 1fr) auto;
+  gap: var(--wi-space-1) var(--wi-space-3);
+  padding: var(--wi-space-2) var(--wi-space-3);
+}
+.wi-medicine-task .wi-medical-row > :nth-child(n+2) { color: var(--wi-color-ink-muted); font-size: var(--wi-text-sm); }
+.wi-medicine-task .wi-medical-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--wi-space-1);
+  justify-content: end;
+}
+.wi-medicine-task .wi-empty { margin: var(--wi-space-3); }
+
+/* Catalog and commerce share a browser/inspector language. */
+.wi-catalog-browser > header,
+.wi-commerce-header {
+  display: flex;
+  gap: var(--wi-space-3);
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--wi-space-3);
+  border-bottom: var(--wi-border-frame) solid var(--wi-color-accent);
+  color: var(--wi-color-on-strong);
+  background: var(--wi-color-frame);
+}
+.wi-catalog-browser > header :is(h1, p),
+.wi-commerce-header :is(h1, p) { margin: 0; color: inherit; }
+.wi-catalog-tabs,
+.wi-shop-task-switch {
+  display: flex;
+  gap: var(--wi-space-px);
+  padding: 0;
+  overflow-x: auto;
+  border-bottom: var(--wi-border-strong) solid var(--wi-color-frame);
+  background: var(--wi-color-divider);
+}
+.wi-catalog-tabs button,
+.wi-shop-task-switch button {
+  flex: 1 0 auto;
+  min-height: var(--wi-control-compact);
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  color: var(--wi-color-on-strong);
+  background: var(--wi-color-frame);
+}
+.wi-catalog-tabs button.active,
+.wi-shop-task-switch button[aria-pressed="true"] { background: var(--wi-color-accent); }
+.wi-catalog-table { padding: var(--wi-space-3); }
+.wi-catalog-table section > h2 {
+  margin: var(--wi-space-3) 0 0;
+  padding: var(--wi-space-2) var(--wi-space-3);
+  color: var(--wi-color-on-strong);
+  background: var(--wi-color-frame);
+}
+.wi-catalog-row {
+  display: grid;
+  grid-template-columns: minmax(10rem, 1.4fr) repeat(3, auto) minmax(12rem, 2fr) auto;
+  gap: var(--wi-space-2);
+  align-items: center;
+  min-width: 0;
+  padding: var(--wi-space-2) var(--wi-space-3);
+  border: var(--wi-border-quiet) solid var(--wi-color-divider);
+  border-top: 0;
+  background: var(--wi-color-surface-raised);
+}
+.wi-catalog-row:nth-child(even) { background: var(--wi-color-row-alt); }
+.wi-commerce-shell { container-type: inline-size; }
+.wi-commerce-book,
+.wi-shop-stage { min-height: 0; }
+.wi-trade-dialog .wi-trade-offer {
+  max-height: min(22rem, 45vh);
+  padding: var(--wi-space-2);
+  overflow: auto;
+  border: var(--wi-border-quiet) solid var(--wi-color-border);
+  background: var(--wi-color-surface-raised);
+}
+.wi-trade-dialog .wi-trade-offer h3 { margin-top: 0; }
+.wi-trade-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 5rem;
+  gap: var(--wi-space-2);
+  align-items: center;
+  padding: var(--wi-space-1) 0;
+  border-bottom: var(--wi-border-quiet) solid var(--wi-color-divider);
+}
+.wi-catalog-inspect {
+  width: min(34rem, calc(100vw - 3rem));
+  max-width: 100%;
+  margin-inline: auto;
+}
+.wi-catalog-inspect .wi-inspector-facts :is(dt, dd) {
+  color: var(--wi-color-value);
+}
+.wi-catalog-inspect .wi-inspector-facts dt { color: var(--wi-color-ink-muted); }
+
+/* Validation and administrative provenance remain visible without crowding
+   the ordinary task path. */
+.wi-validation-guidance {
+  min-height: 1.25rem;
+  margin: 0;
+  color: var(--wi-color-danger);
+  font-weight: var(--wi-weight-medium);
+}
+.wi-validation-guidance[hidden] { display: none; }
+.gm-hub-audit-disclosure {
+  grid-column: 1 / -1;
+  border: var(--wi-border-quiet) solid var(--wi-color-divider);
+  background: var(--wi-color-surface);
+}
+.gm-hub-audit-disclosure > summary {
+  min-height: var(--wi-control-compact);
+  padding: var(--wi-space-2);
+  color: var(--wi-color-ink);
+  cursor: pointer;
+}
+.gm-hub-audit-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--wi-space-2);
+  padding: var(--wi-space-2);
+  border-top: var(--wi-border-quiet) solid var(--wi-color-divider);
+}
+.gm-hub-audit-fields .wide { grid-column: 1 / -1; }
+
+/* Chat cards read as compact records rather than miniature forms. */
+.witch-iron.chat-card {
+  display: grid;
+  gap: var(--wi-space-2);
+  min-width: 0;
+  padding: var(--wi-space-2);
+  overflow: hidden;
+  border: var(--wi-border-quiet) solid var(--wi-color-border);
+  border-inline-start: var(--wi-border-frame) solid var(--wi-color-accent);
+  background: var(--wi-color-surface);
+}
+.witch-iron.chat-card > :is(h2, header) {
+  margin: calc(-1 * var(--wi-space-2)) calc(-1 * var(--wi-space-2)) 0;
+  padding: var(--wi-space-2);
+  color: var(--wi-color-on-strong);
+  background: var(--wi-color-frame);
+}
+.witch-iron.chat-card :is(p, dl, ul) { margin-block: 0; }
+.witch-iron.chat-card dl {
+  display: grid;
+  grid-template-columns: minmax(6rem, .7fr) minmax(0, 1.3fr);
+  gap: var(--wi-space-px);
+  background: var(--wi-color-divider);
+}
+.witch-iron.chat-card :is(dt, dd) {
+  min-width: 0;
+  margin: 0;
+  padding: var(--wi-space-1) var(--wi-space-2);
+  overflow-wrap: anywhere;
+  background: var(--wi-color-surface-raised);
+}
+.witch-iron.chat-card .wi-combat-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--wi-space-1);
+}
+.witch-iron.chat-card .wi-combat-disclosure > summary,
+.witch-iron.chat-card .wi-rule-traces > summary {
+  min-height: var(--wi-control-compact);
+  padding: var(--wi-space-1) var(--wi-space-2);
+  border: var(--wi-border-quiet) solid var(--wi-color-divider);
+  background: var(--wi-color-surface-raised);
+}
+.witch-iron.chat-card .wi-opposed-check-strip {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--wi-space-2);
+}
+.witch-iron.chat-card .wi-combat-outcome {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--wi-space-1) var(--wi-space-2);
+  align-items: baseline;
+  padding: var(--wi-space-2);
+  border: var(--wi-border-strong) solid var(--wi-color-accent);
+  background: var(--wi-color-surface-raised);
+}
+
+/* Rule trace and recovery use a single contextual inspector pattern. */
+.wi-rule-traces {
+  border: var(--wi-border-quiet) solid var(--wi-color-divider);
+  background: var(--wi-color-surface-raised);
+}
+.wi-rule-traces > summary { cursor: pointer; }
+.wi-rule-traces ul { padding: var(--wi-space-2) var(--wi-space-3) var(--wi-space-2) calc(var(--wi-space-5) + var(--wi-space-2)); }
+.wi-error-state[data-wi-surface="notification-error-recovery"] {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: var(--wi-space-2);
+  align-items: center;
+  padding: var(--wi-space-2) var(--wi-space-3);
+  border: var(--wi-border-strong) solid var(--wi-color-danger);
+  color: var(--wi-color-ink);
+  background: var(--wi-color-surface-raised);
+}
+
+@container (max-width: 52rem) {
+  .wi-line-dashboard .wi-line-body,
+  .wi-medicine-task { grid-template-columns: 1fr; }
+  .wi-line-dashboard .wi-line-summary { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .wi-catalog-row { grid-template-columns: minmax(9rem, 1fr) repeat(3, auto); }
+  .wi-catalog-row .wi-catalog-quality { grid-column: 1 / -1; }
+}
+
+@container (max-width: 34rem) {
+  .wi-line-dashboard .wi-line-header { grid-template-columns: 1fr; }
+  .wi-line-dashboard .wi-line-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .wi-item-sheet > .wi-sheet-header,
+  .wi-item-sheet > .wi-item-heading,
+  .wi-item-sheet > .wi-item-book__header { grid-template-columns: 3rem minmax(0, 1fr); }
+  .wi-item-sheet > :is(.wi-sheet-header, .wi-item-heading, .wi-item-book__header) img { width: 3rem; height: 3rem; }
+  .wi-armor-locations,
+  .wi-medicine-task,
+  .witch-iron.chat-card .wi-opposed-check-strip { grid-template-columns: 1fr; }
+  .wi-medicine-task .wi-medical-row { grid-template-columns: 1fr; }
+  .wi-medicine-task .wi-medical-actions { justify-content: start; }
+  .wi-administrative-dialog .wi-form-grid { grid-template-columns: 1fr; }
+  .wi-catalog-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .wi-catalog-row > :not(.wi-item-name, :last-child) { grid-column: 1 / -1; }
+  .wi-error-state[data-wi-surface="notification-error-recovery"] { grid-template-columns: auto minmax(0, 1fr); }
+  .wi-error-state[data-wi-surface="notification-error-recovery"] button { grid-column: 1 / -1; }
+  .gm-hub-audit-fields { grid-template-columns: 1fr; }
+  .gm-hub-audit-fields .wide { grid-column: auto; }
+}
+
+@container wi-app (min-width: 50rem) {
+  .wi-medical-sheet .wi-disease-detail-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .wi-trapping-workspace {
+    grid-template-columns: minmax(24rem, 1.15fr) minmax(18rem, .85fr);
+    align-items: start;
+  }
+  .wi-trapping-workspace .wi-form-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

@@ -61,7 +61,7 @@ function checkReceipt(actorUuid: string, purpose: string, hits: number, outcome?
 
 function provisionalToolCheckResolution(actorUuid: string, toolUuid: string, medicalCaseId = "break-case"): any {
   const evaluation = {
-    schemaVersion: 1, evaluationId: "evaluation-tools", registryVersion: "1.5.0",
+    schemaVersion: 1, evaluationId: "evaluation-tools", registryVersion: "1.6.0",
     contextId: "context-tools", contextDigest: "rules-tools", evaluationKind: "check",
     phasesEvaluated: ["contextValidation", "checkTarget", "checkSuccessHits", "finalize"],
     valid: true, final: false, targetDelta: 0, successHitsDelta: 1, protectionAv: 0,

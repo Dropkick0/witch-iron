@@ -1,18 +1,22 @@
-<div class="wi-identity-part">
-<header class="wi-sheet-header wi-sheet-identity">
-  <img src="{{actor.img}}" alt="{{actor.name}}" data-edit="img">
-  <div class="wi-identity-fields">
-    <input class="wi-name" name="name" type="text" value="{{actor.name}}" aria-label="Actor name" {{#unless editable}}disabled{{/unless}}>
+<aside class="wi-identity-part wi-actor-task-rail" data-wi-component="wi-identity-summary">
+<header class="wi-sheet-header wi-sheet-identity wi-identity-summary">
+  <img class="wi-identity-summary__portrait" src="{{actor.img}}" alt="Portrait of {{actor.name}}" data-edit="img">
+  <div class="wi-identity-fields wi-identity-summary__main">
+    <div class="wi-actor-name-line">
+      <input class="wi-name" name="name" type="text" value="{{actor.name}}" aria-label="Actor name" {{#unless editable}}disabled{{/unless}}>
+      {{#if isDescendant}}<span class="wi-chip">Tier {{system.tier}}</span><span class="wi-chip">Silver {{equipment.inventory.wallet.silver}}</span>{{/if}}
+    </div>
     {{#if isDescendant}}
-      <div class="wi-compact-fields">
-        <label>Tier <input name="system.tier" type="number" min="0" value="{{system.tier}}" {{#unless editable}}disabled{{/unless}}></label>
-        <label>XP <input name="system.xp" type="number" min="0" value="{{system.xp}}" {{#unless editable}}disabled{{/unless}}></label>
-        <label>Age <input name="system.age.years" type="number" min="0" value="{{system.age.years}}" {{#unless editable}}disabled{{/unless}}></label>
-        <label>Seasons <input name="system.age.seasons" type="number" min="0" max="3" value="{{system.age.seasons}}" {{#unless editable}}disabled{{/unless}}></label>
+      <div class="wi-actor-state-summary" aria-label="Current character state">
+        <strong>{{combatSummary.conditionLabel}}</strong>
+        <span>Enc {{combatSummary.encumbranceLabel}}</span>
+        <span>{{combatSummary.weaponLabel}}</span>
+        <span>{{combatSummary.armorLabel}}</span>
       </div>
     {{else}}
-      <label class="wi-hd-field">Hit Dice <input name="system.hd" type="number" min="1" value="{{system.hd}}" {{#unless editable}}disabled{{/unless}}></label>
+      <div class="wi-npc-identity-actions"><label class="wi-hd-field">Hit Dice <input name="system.hd" type="number" min="1" value="{{system.hd}}" {{#unless editable}}disabled{{/unless}}></label><button type="button" data-action="openMonsterInspect"><i class="fa-solid fa-book-skull"></i> Quick Inspect</button></div>
     {{/if}}
+    {{#unless editable}}<span class="wi-permission-state" data-permission="readonly"><i class="fa-solid fa-eye" aria-hidden="true"></i> Read only</span>{{/unless}}
   </div>
 </header>
-</div>
+</aside>

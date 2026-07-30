@@ -1,12 +1,11 @@
-<section class="wi-clock-content" aria-live="polite">
+<section class="wi-clock-content wi-app-shell" data-wi-surface="campaign-clock" aria-live="polite">
   {{#if unconfigured}}
-    <p class="wi-warning"><strong>Campaign unconfigured.</strong> Year and Season must be set explicitly.</p>
+    <span class="wi-warning"><strong>Campaign unconfigured.</strong></span>
   {{else}}
-    <div class="wi-clock-value"><strong>{{state.season}} · Year {{state.year}}</strong><span>{{state.phase}}</span></div>
-    {{#if state.calendarLabel}}<p>{{state.calendarLabel}}</p>{{/if}}
+    <div class="wi-clock-value"><strong>{{primaryClock}}</strong><span class="wi-clock-separator" aria-hidden="true">•</span><span>{{phaseLabel}}</span></div>
+    <details class="wi-clock-detail"><summary aria-label="Show campaign phase and calendar detail"><i class="fa-solid fa-circle-info" aria-hidden="true"></i></summary><span><strong>Phase:</strong> {{phaseLabel}}{{#if state.calendarLabel}}<br><strong>Calendar:</strong> {{state.calendarLabel}}{{/if}}</span></details>
   {{/if}}
-  {{#if warning}}<p>{{warning}}</p>{{/if}}
-  {{#if lastCorrection}}<p><small>Last change: {{lastCorrection.type}} · Revision {{lastCorrection.revision}}</small></p>{{/if}}
-  {{#if isGm}}<div class="wi-clock-actions"><button type="button" data-action="configureClock">{{#if recovering}}Recover Campaign{{else}}{{#if unconfigured}}Configure{{else}}Correct Clock{{/if}}{{/if}}</button><button type="button" data-action="createLine">Create Line</button></div>{{/if}}
-  <small>Time changes do not resolve Seasonal Actions, Events, aging, lifespan, or Elder death.</small>
+  {{#if warning}}<span class="wi-warning">{{warning}}</span>{{/if}}
+  {{#if isGm}}<div class="wi-clock-actions"><button type="button" data-action="configureClock" title="This changes campaign time only; time changes do not resolve Seasonal Actions or other deferred consequences."><i class="fa-solid fa-clock-rotate-left" aria-hidden="true"></i><span>{{#if recovering}}Recover{{else}}{{#if unconfigured}}Configure{{else}}Adjust{{/if}}{{/if}}</span></button><button type="button" data-action="createLine" title="Create a campaign Line"><i class="fa-solid fa-plus" aria-hidden="true"></i><span class="sr-only">Create Line</span></button></div>{{/if}}
+  {{#if lastCorrection}}<span class="wi-disclosure-advanced" data-wi-level="advanced" title="Last change: {{lastCorrection.type}} · Revision {{lastCorrection.revision}}"><i class="fa-solid fa-circle-info"></i></span>{{/if}}
 </section>

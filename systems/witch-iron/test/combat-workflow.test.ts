@@ -170,6 +170,29 @@ test("start creates a revision-one structured awaitingResponse workflow and immu
   assert.equal(value.workflow.checkResolutionIds?.initiator, value.workflow.resolutionRecords?.[0]?.resolutionId);
 });
 
+test("combat start persists authoritative Token identity and rejects an Actor-mismatched Token", async () => {
+  const f = fixture();
+  f.env.resolveToken = async (uuid) => uuid === "Scene.scene.Token.guard-two"
+    ? { uuid, name: "South Gate Guard", actor: f.opposition }
+    : uuid === "Scene.scene.Token.forged"
+      ? { uuid, name: "False Guard", actor: f.initiator }
+      : null;
+  const command = {
+    type: "combat.start", commandId: "token-label", initiatorActorUuid: f.initiator.uuid,
+    oppositionActorUuid: f.opposition.uuid, oppositionTokenUuid: "Scene.scene.Token.guard-two",
+    initiatorStatId: "muscle", initiatorWeaponItemId: "sword", rollRequest: { roll: 51 },
+  } as const;
+  const result = await f.execute(command);
+  assert.equal(result.ok, true, result.error);
+  const workflow = (result.data as any).workflow as CombatWorkflowRecord;
+  assert.equal(workflow.opposition.tokenName, "South Gate Guard");
+  assert.equal(workflow.opposition.tokenUuid, "Scene.scene.Token.guard-two");
+
+  const forged = await f.execute({ ...command, commandId: "token-forged", oppositionTokenUuid: "Scene.scene.Token.forged" });
+  assert.equal(forged.ok, false);
+  assert.match(forged.error ?? "", /does not represent/);
+});
+
 test("immutable Check setup snapshots cross Foundry ChatMessage persistence as mutable transport data", async () => {
   const f = fixture();
   const context = { actorUuid: f.initiator.uuid, statId: "muscle" as const, purpose: "combat-initiation" as const,
@@ -952,7 +975,7 @@ test("every successful workflow transition emits a deeply immutable structured e
     "combat.locationAdjusted", "combat.battleWearCommitted", "combat.battleWearCommitted",
   ]);
   for (const event of f.events) {
-    assert.equal(event.contractVersion, "1.5.0");
+    assert.equal(event.contractVersion, "1.6.0");
     assert.equal(Object.isFrozen(event), true);
     assert.equal(Object.isFrozen(event.payload), true);
     assert.ok(event.workflowId); assert.ok(event.workflowMessageUuid); assert.ok(event.revision);

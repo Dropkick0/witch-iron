@@ -1,0 +1,329 @@
+import assert from "node:assert/strict";
+import { readFile, readdir } from "node:fs/promises";
+import test from "node:test";
+import { presentUiError } from "../src/ui-errors.ts";
+
+const values = new Map<string, unknown>([
+  ["witch-iron.uiTheme", "witch-iron"],
+  ["witch-iron.uiDisclosure", "normal"],
+  ["witch-iron.uiDensity", "standard"],
+  ["witch-iron.uiReadableFont", false],
+  ["witch-iron.uiReducedOrnament", false],
+]);
+const registrations = new Map<string, Record<string, unknown>>();
+class MockApplicationV2 { render() {} }
+Object.assign(globalThis, {
+  foundry: {
+    applications: { api: { ApplicationV2: MockApplicationV2, HandlebarsApplicationMixin: (Base: unknown) => Base } },
+  },
+  Hooks: { on() {}, callAll() {} },
+  game: {
+    settings: {
+      register(namespace: string, key: string, options: Record<string, unknown>) {
+        registrations.set(`${namespace}.${key}`, options);
+      },
+      get(namespace: string, key: string) { return values.get(`${namespace}.${key}`); },
+      async set(namespace: string, key: string, value: unknown) {
+        values.set(`${namespace}.${key}`, value);
+        return value;
+      },
+    },
+  },
+});
+
+const {
+  DEFAULT_UI_THEME,
+  NEUTRAL_PROOF_THEME,
+  activeThemeId,
+  registerTheme,
+  registerUiFoundation,
+  themeApi,
+} = await import("../src/ui-foundation.ts");
+
+test("UI foundation registers client-only themes and disclosure preferences", () => {
+  registerUiFoundation();
+  assert.deepEqual(themeApi.list().map((entry) => entry.id), [DEFAULT_UI_THEME, NEUTRAL_PROOF_THEME]);
+  for (const key of ["uiTheme", "uiDisclosure", "uiDensity", "uiReadableFont", "uiReducedOrnament"]) {
+    assert.equal(registrations.get(`witch-iron.${key}`)?.scope, "client");
+  }
+});
+
+test("theme registry accepts only inert namespaced definitions", () => {
+  assert.throws(() => registerTheme({ id: "Bad Theme", label: "Bad", className: "unsafe" }), /lowercase slug/);
+  assert.throws(() => registerTheme({ id: "safe-theme", label: "Safe", className: "other-safe" }), /wi-theme/);
+  registerTheme({ id: "proof-extension", label: "Proof Extension", className: "wi-theme-proof-extension" });
+  assert.throws(() => registerTheme({ id: "proof-extension", label: "Duplicate", className: "wi-theme-proof-extension" }), /already registered/);
+});
+
+test("unknown theme IDs fail safely to the Witch Iron theme", async () => {
+  values.set("witch-iron.uiTheme", "not-registered");
+  assert.equal(activeThemeId(), DEFAULT_UI_THEME);
+  assert.equal(await themeApi.setActive("also-unknown"), DEFAULT_UI_THEME);
+  assert.equal(values.get("witch-iron.uiTheme"), DEFAULT_UI_THEME);
+});
+
+test("plain-language UI errors preserve recovery and no-change semantics", () => {
+  const target = presentUiError(new Error("GM_HUB_NO_ELIGIBLE_TARGETS"));
+  assert.equal(target.title, "No eligible targets");
+  assert.match(target.recovery, /Select an eligible Actor/);
+  assert.equal(target.changedState, false);
+  assert.equal(presentUiError(new Error("stale revision 4")).code, "STALE_REVISION");
+  assert.equal(presentUiError(new Error("permission denied")).code, "FORBIDDEN");
+});
+
+test("component styles contain no brand color, font, texture, asset, or shadow literals", async () => {
+  const components = await Promise.all([
+    "../styles/components/legacy.css",
+    "../styles/components/foundation.css",
+    "../styles/components/prototypes.css",
+  ].map((path) => readFile(new URL(path, import.meta.url), "utf8")));
+  const css = components.join("\n");
+  assert.doesNotMatch(css, /#[0-9a-f]{3,8}\b/iu);
+  assert.doesNotMatch(css, /\brgba?\s*\(/iu);
+  assert.doesNotMatch(css, /\burl\s*\(/iu);
+  for (const declaration of css.matchAll(/font-family\s*:\s*([^;]+);/giu)) {
+    assert.match(declaration[1]!, /^\s*var\(/u);
+  }
+  for (const declaration of css.matchAll(/box-shadow\s*:\s*([^;]+);/giu)) {
+    assert.match(declaration[1]!, /^\s*(?:var\(|none)/u);
+  }
+  assert.match(css, /\.application\.witch-iron\s*>\s*\.window-header\s*\{[^}]*background:\s*var\(--wi-color-frame\)/su);
+  assert.doesNotMatch(css, /var\(--wi-color-strong\)/u);
+});
+
+test("system stylesheet order establishes tokens, themes, then components", async () => {
+  const manifest = JSON.parse(await readFile(new URL("../system.json", import.meta.url), "utf8"));
+  assert.deepEqual(manifest.styles, [
+    "styles/tokens.css",
+    "styles/themes/witch-iron.css",
+    "styles/themes/neutral-proof.css",
+    "styles/components/legacy.css",
+    "styles/components/foundation.css",
+    "styles/components/prototypes.css",
+    "styles/components/rollout.css",
+  ]);
+});
+
+test("corrected prototypes expose task, disclosure, semantic-location, projection, and responsive contracts", async () => {
+  const [weapon, overview, equipment, inspector, hud, anatomy, hub, shop, monster, css, weaponUse, actorSheets, combatActions] = await Promise.all([
+    "../templates/item/weapon.hbs",
+    "../templates/actor/descendant.hbs",
+    "../templates/actor/parts/equipment.hbs",
+    "../templates/actor/parts/context-inspector.hbs",
+    "../templates/hud/combat-hud.hbs",
+    "../templates/shared/anatomy-body.hbs",
+    "../templates/gm-hub/gm-hub.hbs",
+    "../templates/commerce/shop.hbs",
+    "../templates/ui/monster-quick-inspect.hbs",
+    "../styles/components/prototypes.css",
+    "../src/weapon-use.ts",
+    "../src/sheets/actor-sheets.ts",
+    "../src/chat/combat-actions.ts",
+  ].map((path) => readFile(new URL(path, import.meta.url), "utf8")));
+  for (const marker of [
+    [weapon, "item-weapon"],
+    [overview, "descendant-overview"],
+    [hud, "combat-action-dock"],
+    [hub, "gm-hub-harm"],
+    [shop, "trappings-shop"],
+    [monster, "monster-quick-inspect"],
+  ] as const) assert.match(marker[0], new RegExp(`data-wi-(?:surface|prototype)="${marker[1]}"`));
+  assert.match(equipment, /actor-descendant-combat-gear/);
+  assert.match(equipment, /actor-npc-combat-gear/);
+  assert.match(weapon, /normalMode[\s\S]*advancedMode[\s\S]*debugMode/);
+  assert.match(equipment, /Ready actions[\s\S]*Equipped[\s\S]*Ready Access[\s\S]*Carried[\s\S]*Stored/);
+  assert.match(equipment, /wi-weapon-action-row/);
+  assert.doesNotMatch(equipment, /wi-action-card-grid/);
+  assert.doesNotMatch(hud, /anatomy-body\.hbs/);
+  assert.match(hud, /data-drawer="readiness"[\s\S]*data-drawer="anatomy"[\s\S]*data-drawer="effects"/);
+  assert.match(monster, /Read-only field projection/);
+  assert.match(monster, /\{\{#if canControl\}\}[\s\S]*Open Full Sheet[\s\S]*Read-only projection/);
+  assert.doesNotMatch(monster, /data-action="attack"/);
+  assert.doesNotMatch(monster, /knowledge|loot|hit points|initiative/iu);
+  assert.match(inspector, /wi-context-inspector-drawer" open/);
+  assert.match(inspector, /activeInspectorTask/);
+  assert.match(actorSheets, /openMonsterInspect[\s\S]*requestAnimationFrame[\s\S]*button\.disabled = false/);
+  assert.match(anatomy, /role="group" aria-label="Hit Locations"/);
+  assert.doesNotMatch(anatomy, /<svg\b/);
+  assert.match(hub, /data-stage="task"[\s\S]*data-stage="targets"[\s\S]*data-stage="configure"[\s\S]*data-stage="preview"/);
+  assert.match(hub, /\{\{#if \(eq harmStage "task"\)\}\}[\s\S]*\{\{#if \(eq harmStage "targets"\)\}\}[\s\S]*\{\{#if \(eq harmStage "configure"\)\}\}[\s\S]*\{\{#if \(eq harmStage "preview"\)\}\}/);
+  assert.match(hub, /data-active-stage="\{\{harmStage\}\}"/);
+  assert.match(hud, /data-wi-layout="integrated-hotbar"/);
+  assert.match(hud, /\{\{#if responsePromptOpen\}\}[\s\S]*\{\{else\}\}\{\{#each responseRows\}\}[\s\S]*data-response-message/);
+  assert.match(combatActions, /isResponsePromptOpen[\s\S]*witchIron\.responsePromptChanged/);
+  assert.match(hud, /data-drawer="actions"[\s\S]*data-drawer="readiness"[\s\S]*data-drawer="anatomy"[\s\S]*data-drawer="effects"[\s\S]*data-drawer="gear"[\s\S]*data-drawer="record"/);
+  assert.match(shop, /data-task="buy"[\s\S]*data-task="sell"[\s\S]*data-task="trade"/);
+  assert.match(css, /@container wi-weapon/);
+  assert.match(css, /@container wi-actor-task/);
+  assert.match(css, /@container wi-harm/);
+  assert.match(css, /@container wi-shop/);
+  assert.match(css, /@container wi-overview/);
+  assert.match(css, /@container wi-monster/);
+  assert.match(weaponUse, /export async function startAttackWithWeapon/);
+});
+
+test("proof surfaces expose stable semantic component and accessibility contracts", async () => {
+  const [overview, hub, anatomy, showroom] = await Promise.all([
+    "../templates/actor/descendant.hbs",
+    "../templates/gm-hub/gm-hub.hbs",
+    "../templates/shared/anatomy-body.hbs",
+    "../templates/ui/component-showroom.hbs",
+  ].map((path) => readFile(new URL(path, import.meta.url), "utf8")));
+  assert.match(overview, /data-wi-surface="actor-descendant-overview"/);
+  assert.match(hub, /data-wi-surface="\{\{surfaceId\}\}"/);
+  assert.match(anatomy, /data-wi-component="wi-anatomy-map"/);
+  assert.match(anatomy, /data-wi-component="wi-anatomy-text-fallback"/);
+  assert.match(showroom, /data-wi-surface="wi-component-showroom"/);
+  assert.match(showroom, /disabled title="No legal target">Disabled/);
+  for (const component of [
+    "wi-action-footer",
+    "wi-field",
+    "wi-number-stepper",
+    "wi-status-chip",
+    "wi-warning-panel",
+    "wi-item-row",
+    "wi-target-selector",
+    "wi-preview-panel",
+    "wi-search-filter",
+    "wi-rule-explanation",
+    "wi-notification",
+    "wi-help-popover",
+    "wi-empty-state",
+    "wi-loading-state",
+    "wi-error-state",
+    "wi-permission-state",
+  ]) {
+    assert.match(showroom, new RegExp(`data-wi-component="${component}"`));
+  }
+});
+
+test("grouped response prompts preserve every request as an ordered queue", async () => {
+  const actions = await readFile(new URL("../src/chat/combat-actions.ts", import.meta.url), "utf8");
+  assert.match(actions, /requests\.slice\(1\)/);
+  assert.match(actions, /pendingResponsePrompts\.set\(request\.key, request\)/);
+  assert.match(actions, /first\.origin\?\.focus\(\)/);
+});
+
+test("visual candidate audit enforces complete, correctly sized, non-duplicate triads and neutral proofs", async () => {
+  const audit = await readFile(new URL("../../../scripts/visual-candidate-audit.mjs", import.meta.url), "utf8");
+  assert.match(audit, /screenshots\.length === 135/);
+  assert.match(audit, /surfaces\.length === 45/);
+  assert.match(audit, /triads\.length === 45/);
+  assert.match(audit, /CANONICAL_SURFACE_IDS/);
+  assert.match(audit, /missing canonical surface/);
+  assert.match(audit, /browserZoom === "100%"/);
+  assert.match(audit, /devicePixelRatio === 1/);
+  assert.match(audit, /applicationContentBox/);
+  assert.match(audit, /applicationBoundingBox/);
+  assert.match(audit, /duplicate image within triad/);
+  for (const surfaceId of [
+    "actor-descendant-overview",
+    "gm-hub-conditions",
+    "workflow-hit-location-cover",
+    "wi-component-showroom",
+  ]) {
+    assert.match(audit, new RegExp(surfaceId));
+  }
+});
+
+test("every canonical visual surface is bound to a real template or renderer", async () => {
+  const audit = await readFile(new URL("../../../scripts/visual-candidate-audit.mjs", import.meta.url), "utf8");
+  const block = audit.match(/CANONICAL_SURFACE_IDS = Object\.freeze\(\[([\s\S]*?)\]\);/u)?.[1] ?? "";
+  const ids = [...block.matchAll(/"([^"]+)"/gu)].map((match) => match[1]!);
+  assert.equal(ids.length, 45);
+  const roots = [new URL("../templates/", import.meta.url), new URL("../src/", import.meta.url)];
+  const sourceFiles = (await Promise.all(roots.map((root) => readdir(root, { recursive: true, withFileTypes: true })
+    .then((entries) => entries.filter((entry) => entry.isFile() && /\.(?:hbs|ts)$/u.test(entry.name))
+      .map((entry) => `${entry.parentPath}/${entry.name}`))))).flat();
+  const corpus = (await Promise.all(sourceFiles.map((file) => readFile(file, "utf8")))).join("\n");
+  for (const id of ids) assert.match(corpus, new RegExp(id.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")), `${id} has no real surface binding`);
+});
+
+test("Monster Quick Inspect opens as a compact scroll-safe field card", async () => {
+  const source = await readFile(
+    new URL("../src/monster-quick-inspect.ts", import.meta.url),
+    "utf8",
+  );
+  assert.match(source, /position: \{ width: 560, height: 340 \}/);
+  assert.match(source, /scrollable: \["\.wi-monster-inspect__body"\]/);
+  assert.match(source, /root\.style\.height = `\$\{Math\.min\(340, window\.innerHeight - 72\)\}px`/);
+  assert.doesNotMatch(source, /requestAnimationFrame/);
+  const styles = await readFile(
+    new URL("../styles/components/prototypes.css", import.meta.url),
+    "utf8",
+  );
+  assert.match(styles, /height: min\(340px, calc\(100vh - 72px\)\) !important/);
+});
+
+test("every Witch Iron DialogV2 surface opts into the semantic themed shell", async () => {
+  const sources = await Promise.all([
+    "../src/campaign-clock.ts",
+    "../src/chat/combat-actions.ts",
+    "../src/commerce-app.ts",
+    "../src/gm-hub-app.ts",
+    "../src/sheets/actor-sheets.ts",
+    "../src/trappings-catalog-app.ts",
+  ].map((path) => readFile(new URL(path, import.meta.url), "utf8")));
+  for (const source of sources) {
+    for (const match of source.matchAll(/DialogV2\.(?:wait|confirm)\(\{/gu)) {
+      const optionsPrefix = source.slice(match.index, match.index + 220);
+      assert.match(optionsPrefix, /classes:\s*\["witch-iron"[\s\S]{0,100}"wi-(?:dialog|response-request-dialog|injury-preview)"/u);
+    }
+  }
+});
+
+test("DialogV2 proof surfaces do not use a form root that Foundry strips", async () => {
+  const campaign = await readFile(new URL("../src/campaign-clock.ts", import.meta.url), "utf8");
+  const commerce = await readFile(new URL("../src/commerce-app.ts", import.meta.url), "utf8");
+  for (const source of [campaign, commerce]) {
+    assert.doesNotMatch(source, /content:\s*`<form[^>]*data-wi-surface=/u);
+  }
+  for (const surfaceId of [
+    "workflow-campaign-clock-correction",
+    "workflow-line-create",
+    "commerce-actor-selector",
+    "commerce-actor-trade",
+  ]) {
+    assert.match(`${campaign}\n${commerce}`, new RegExp(`<section[^>]*data-wi-surface="${surfaceId}"`));
+  }
+});
+
+test("semantic anatomy cards reset legacy absolute Cover controls into card flow", async () => {
+  const styles = await readFile(new URL("../styles/components/prototypes.css", import.meta.url), "utf8");
+  assert.match(styles, /\.witch-iron \.wi-anatomy-map \.wi-cover-toggle\s*\{[\s\S]*?position:\s*static;/u);
+  assert.match(styles, /\.witch-iron \.wi-anatomy-map \.wi-cover-toggle\s*\{[\s\S]*?width:\s*auto;/u);
+});
+
+test("Gate D corrections preserve full-width Line, contextual audit, visible validation, and useful item density", async () => {
+  const [rollout, tokens, theme, line, hub, disease, trapping, campaign, commerce, certification] = await Promise.all([
+    "../styles/components/rollout.css",
+    "../styles/tokens.css",
+    "../styles/themes/witch-iron.css",
+    "../templates/actor/line.hbs",
+    "../templates/gm-hub/gm-hub.hbs",
+    "../templates/item/disease.hbs",
+    "../templates/item/trapping.hbs",
+    "../src/campaign-clock.ts",
+    "../src/commerce-app.ts",
+    "../../../scripts/certify-ui-1.6.mjs",
+  ].map((path) => readFile(new URL(path, import.meta.url), "utf8")));
+  assert.match(rollout, /\.witch-iron\.actor-sheet\.line-sheet \.window-content\s*\{[\s\S]*?display:\s*block !important;/u);
+  assert.match(rollout, /\.wi-line-dashboard \.wi-line-header h1\s*\{[\s\S]*?--wi-color-on-frame-heading/u);
+  assert.match(rollout, /\.wi-line-dashboard \.wi-line-body\s*\{[\s\S]*?grid-template-columns:\s*minmax\(0,\s*1fr\)/u);
+  assert.match(line, /wi-line-summary[\s\S]*wi-lineage-grid/u);
+  assert.match(hub, /gm-hub-audit-disclosure[\s\S]*Source label[\s\S]*GM audit note/u);
+  assert.doesNotMatch(hub, /<\/details>\s*<label[^>]*>\s*Source label/u);
+  assert.match(campaign, /disabled:\s*true[\s\S]*bindDialogValidation/u);
+  assert.match(campaign, /Enter a Line name to continue\./u);
+  assert.match(certification, /action:\s*"create",\s*label:\s*"Create Line",\s*disabled:\s*true/u);
+  assert.match(certification, /action:\s*"confirm",\s*label:\s*"Apply Clock",\s*disabled:\s*true/u);
+  for (const token of ["--wi-color-on-frame-heading", "--wi-color-on-frame-metadata", "--wi-color-value", "--wi-color-value-emphasis"]) {
+    assert.match(tokens, new RegExp(token));
+    assert.match(theme, new RegExp(token));
+  }
+  assert.match(disease, /wi-disease-detail-grid/u);
+  assert.match(trapping, /wi-trapping-workspace/u);
+  assert.match(rollout, /@container wi-app \(min-width: 50rem\)[\s\S]*wi-disease-detail-grid[\s\S]*wi-trapping-workspace/u);
+  assert.match(commerce, /position:\s*\{\s*width:\s*560,\s*height:\s*"auto"\s*\}/u);
+  assert.match(rollout, /\.wi-catalog-inspect\s*\{[\s\S]*?width:\s*min\(34rem/u);
+});

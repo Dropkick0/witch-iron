@@ -85,6 +85,7 @@ import {
 
 export interface CommandEnvironment {
   resolveActor(uuid: string): Promise<FoundryActorDocument | null>;
+  resolveToken?(uuid: string): Promise<{ uuid: string; name: string; actor?: FoundryActorDocument | null } | null>;
   postCheck: typeof postCheckCard;
   postQuarrel: typeof postQuarrelCard;
   emit(createdEvent: WitchIronEvent): void;
@@ -119,6 +120,10 @@ export function createCommandExecutor(
     resolveActor: async (uuid) => {
       const document = await fromUuid(uuid);
       return document?.documentName === "Actor" ? document : null;
+    },
+    resolveToken: async (uuid) => {
+      const document = await fromUuid(uuid);
+      return (document as any)?.documentName === "Token" ? document as any : null;
     },
     postCheck: postCheckCard,
     postQuarrel: postQuarrelCard,
@@ -188,6 +193,7 @@ export function createCommandExecutor(
         return await executeCombatCommand(command as Extract<WitchIronCommand, { type: `combat.${string}` }>, {
           user: environment.user!,
           resolveActor: environment.resolveActor,
+          ...(environment.resolveToken ? { resolveToken: environment.resolveToken } : {}),
           resolveMessage: environment.resolveMessage!,
           createMessage: environment.createMessage!,
           emit: environment.emit,

@@ -87,6 +87,7 @@ export interface CombatMessageDocument {
 export interface CombatWorkflowEnvironment {
   user(): CombatUser;
   resolveActor(uuid: string): Promise<FoundryActorDocument | null>;
+  resolveToken?(uuid: string): Promise<{ uuid: string; name: string; actor?: FoundryActorDocument | null } | null>;
   resolveMessage(uuid: string): Promise<CombatMessageDocument | null>;
   createMessage(data: Record<string, unknown>): Promise<CombatMessageDocument>;
   emit(event: WitchIronEvent): void;
@@ -346,6 +347,11 @@ async function start(command: Extract<CombatCommand, { type: "combat.start" }>, 
   if (command.initiatorActorUuid === command.oppositionActorUuid) throw new Error("An Actor cannot attack itself.");
   const initiatorActor = await requiredActor(env, command.initiatorActorUuid);
   const oppositionActor = await requiredActor(env, command.oppositionActorUuid);
+  const oppositionToken = command.oppositionTokenUuid
+    ? await env.resolveToken?.(command.oppositionTokenUuid)
+    : undefined;
+  if (command.oppositionTokenUuid && !oppositionToken) throw new Error("The targeted Token no longer exists.");
+  if (oppositionToken && oppositionToken.actor?.uuid !== oppositionActor.uuid) throw new Error("The targeted Token does not represent the opposition Actor.");
   authorizeActor(initiatorActor, env.user(), "start this attack");
   const newAttackSelection = command.initiatorWeaponItemId !== undefined || command.attackManeuvers !== undefined;
   let attackStatId = command.initiatorStatId;
@@ -368,6 +374,7 @@ async function start(command: Extract<CombatCommand, { type: "combat.start" }>, 
   const initiator = participant(initiatorActor, "initiator", attackStatId, command.initiatorWeaponItemId);
   const opposition: CombatParticipant = {
     role: "opposition", actorUuid: oppositionActor.uuid, actorName: oppositionActor.name, statId: statForActor(oppositionActor),
+    ...(oppositionToken ? { tokenUuid: oppositionToken.uuid, tokenName: oppositionToken.name } : {}),
   };
   const target = actorCheckTarget(initiatorActor, attackStatId);
   const attackManeuvers = uniqueManeuvers(command.attackManeuvers ?? (command.attackManeuver ? [command.attackManeuver] : []));

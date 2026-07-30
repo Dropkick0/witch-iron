@@ -7,7 +7,15 @@ import { deterministicActiveGm } from "../socket.ts";
 const pendingCardActors = new Set<string>();
 const automaticResolutions = new Set<string>();
 const automaticProposals = new Set<string>();
+const deliveredResponsePrompts = new Set<string>();
+const pendingResponsePrompts = new Map<string, PendingResponsePrompt>();
+let responsePromptTimer: ReturnType<typeof setTimeout> | undefined;
+let responsePromptOpen = false;
 let cardRefreshTimer: ReturnType<typeof setTimeout> | undefined;
+
+export function isResponsePromptOpen(): boolean {
+  return responsePromptOpen;
+}
 
 export function registerCombatCardActions(): void {
   Hooks.on("renderChatMessageHTML", async (message: FoundryChatMessageDocument, html: HTMLElement) => {
@@ -29,6 +37,7 @@ export function registerCombatCardActions(): void {
     const legal: readonly WitchIronCommand["type"][] = await api().combat.legalActionsForWorkflow(message.uuid).catch(() => [] as WitchIronCommand["type"][]);
     await hydrateParticipantPortraits(root);
     await setupResponseControls(root, record, message.uuid);
+    void maybeDeliverResponsePrompt(message.uuid, record, root);
     await appendDurability(root, record, message.uuid);
     if (await maybeCreateInstinctProposal(message.uuid, record)) return;
     if (record.status === "readyToResolve" && !record.error && game.user.isGM && !automaticResolutions.has(message.uuid)) {
@@ -51,6 +60,139 @@ export function registerCombatCardActions(): void {
       if (item.parent?.uuid) scheduleCombatCardRefresh(item.parent.uuid);
     });
   }
+}
+
+export interface ResponseRequestView {
+  readonly messageUuid: string;
+  readonly revision: number;
+  readonly actorUuid: string;
+  readonly actorName: string;
+  readonly tokenName?: string;
+  readonly attackerName: string;
+  readonly actionLabel: string;
+  readonly options: readonly { value: string; label: string }[];
+  readonly complete: boolean;
+}
+
+interface PendingResponsePrompt {
+  readonly key: string;
+  readonly messageUuid: string;
+  readonly record: CombatWorkflowRecord;
+  readonly view: ResponseRequestView;
+  readonly options: readonly { value: string; label: string }[];
+  readonly origin?: HTMLElement;
+}
+
+export function renderResponseRequestCollection(requests: readonly ResponseRequestView[]): string {
+  const first = requests[0];
+  const complete = requests.filter((request) => request.complete).length;
+  const selectedIndex = requests.findIndex((request) => !request.complete);
+  return `<section class="wi-response-exchange" data-wi-surface="workflow-combat-response" data-wi-prototype="combat-response-prompt" aria-label="Combat response requests">
+    <header class="wi-response-exchange__summary">
+      <div><span class="wi-eyebrow">Response required</span><strong>${foundry.utils.escapeHTML(first?.attackerName ?? "Attacker")} · ${foundry.utils.escapeHTML(first?.actionLabel ?? "Attack")}</strong><small>Choose one legal response for each defender.</small></div>
+      <span>${requests.length} defender${requests.length === 1 ? "" : "s"}</span>
+    </header>
+    <div class="wi-response-request-list">${requests.map((request, index) =>
+      `<article class="wi-response-request${request.complete ? " is-complete" : ""}${index === selectedIndex ? " is-selected" : ""}" data-message-uuid="${foundry.utils.escapeHTML(request.messageUuid)}" data-revision="${request.revision}"${index === selectedIndex ? ' aria-current="true"' : ""}>
+        <span class="wi-response-request__index">${index + 1}</span>
+        <span class="wi-response-request__target"><strong>${foundry.utils.escapeHTML(request.tokenName ?? request.actorName)}</strong>${request.tokenName && request.tokenName !== request.actorName ? `<small>${foundry.utils.escapeHTML(request.actorName)}</small>` : ""}</span>
+        <label><span class="sr-only">Legal response for ${foundry.utils.escapeHTML(request.tokenName ?? request.actorName)}</span><select name="response" ${request.complete ? "disabled" : ""}>${request.options.map((option) =>
+          `<option value="${foundry.utils.escapeHTML(option.value)}">${foundry.utils.escapeHTML(option.label)}</option>`).join("")}</select></label>
+        <span class="wi-response-request__state"><i class="fa-solid ${request.complete ? "fa-check" : "fa-hourglass-half"}" aria-hidden="true"></i> ${request.complete ? "Prepared" : "Pending"}</span>
+      </article>`).join("")}</div>
+    <aside class="wi-response-exchange__detail"><strong>Selected defender</strong><span>Applicable maneuvers and modifiers open together in Check Builder after this response is prepared.</span></aside>
+    <footer><span>${complete} of ${requests.length} prepared</span><small>Persistent combat cards remain available in chat.</small></footer>
+  </section>`;
+}
+
+async function maybeDeliverResponsePrompt(messageUuid: string, record: CombatWorkflowRecord, root: HTMLElement): Promise<void> {
+  if (record.status !== "awaitingResponse") return;
+  const actor = await fromUuid(record.opposition.actorUuid).catch(() => null);
+  if (actor?.documentName !== "Actor") return;
+  const activePlayerOwner = [...game.users].some((user) =>
+    user.active && !user.isGM && actor.testUserPermission?.(user, "OWNER") === true);
+  if (game.user.isGM ? activePlayerOwner : actor.testUserPermission?.(game.user, "OWNER") !== true) return;
+  const key = `${messageUuid}:${record.revision}:${game.user.id}`;
+  if (deliveredResponsePrompts.has(key)) return;
+  const select = root.querySelector<HTMLSelectElement>("[data-wi-response-action]");
+  if (!select) return;
+  deliveredResponsePrompts.add(key);
+  const options = [...select.options].map((option) => ({ value: option.value, label: option.text }));
+  const origin = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
+  pendingResponsePrompts.set(key, {
+    key,
+    messageUuid,
+    record: structuredClone(record),
+    view: {
+      messageUuid, revision: record.revision, actorUuid: actor.uuid, actorName: actor.name,
+      ...(record.opposition.tokenName ? { tokenName: record.opposition.tokenName } : {}),
+      attackerName: record.initiator.actorName,
+      actionLabel: record.attack ? `${label(record.attack.maneuver)} ${label(record.attack.mode)}` : "Attack",
+      options, complete: false,
+    },
+    options,
+    ...(origin ? { origin } : {}),
+  });
+  if (responsePromptTimer) clearTimeout(responsePromptTimer);
+  responsePromptTimer = setTimeout(() => void flushResponsePrompts(), 120);
+}
+
+async function flushResponsePrompts(): Promise<void> {
+  responsePromptTimer = undefined;
+  if (responsePromptOpen || pendingResponsePrompts.size === 0) return;
+  responsePromptOpen = true;
+  Hooks.callAll("witchIron.responsePromptChanged", true);
+  const requests = [...pendingResponsePrompts.values()];
+  pendingResponsePrompts.clear();
+  const first = requests[0]!;
+  const DialogV2 = (foundry.applications.api as unknown as {
+    DialogV2: { wait(options: Record<string, unknown>): Promise<unknown> };
+  }).DialogV2;
+  let choice: string | undefined;
+  try {
+    choice = await DialogV2.wait({
+      window: { title: requests.length === 1 ? `Respond as ${first.view.actorName}` : `${requests.length} Combat Responses` },
+      classes: ["witch-iron", "wi-response-request-dialog"],
+      content: renderResponseRequestCollection(requests.map((request) => request.view)),
+      rejectClose: false,
+      buttons: [
+        {
+          action: "respond",
+          label: requests.length === 1 ? "Prepare Response" : "Prepare First Response",
+          default: true,
+          callback: (_event: Event, button: HTMLButtonElement) =>
+            button.closest("form")?.querySelector<HTMLSelectElement>(`[data-message-uuid="${CSS.escape(first.messageUuid)}"] select[name="response"]`)?.value ?? "dodge",
+        },
+        {
+          action: "later",
+          label: requests.length === 1 ? "Respond from Card" : "Use Persistent Cards",
+          callback: () => "persistent",
+        },
+      ],
+    }) as string | undefined;
+  } finally {
+    responsePromptOpen = false;
+    Hooks.callAll("witchIron.responsePromptChanged", false);
+    first.origin?.focus();
+  }
+  if (choice === undefined || choice === "persistent") {
+    if (pendingResponsePrompts.size) responsePromptTimer = setTimeout(() => void flushResponsePrompts(), 120);
+    return;
+  }
+  const controls = document.createElement("div");
+  controls.className = "wi-combat-controls";
+  const response = document.createElement("select");
+  response.dataset.wiResponseAction = "";
+  response.value = choice;
+  for (const option of first.options) response.add(new Option(option.label, option.value, false, option.value === choice));
+  const button = document.createElement("button");
+  button.dataset.wiCombatAction = "respond";
+  controls.append(response, button);
+  await act(first.messageUuid, structuredClone(first.record), button);
+  for (const request of requests.slice(1)) {
+    pendingResponsePrompts.set(request.key, request);
+  }
+  if (pendingResponsePrompts.size) responsePromptTimer = setTimeout(() => void flushResponsePrompts(), 120);
 }
 
 async function setupMobSequenceActions(
@@ -158,6 +300,7 @@ async function requestAuditReason(title: string, labelText: string): Promise<str
     DialogV2: { wait(options: Record<string, unknown>): Promise<unknown> };
   }).DialogV2;
   const value = await DialogV2.wait({
+    classes: ["witch-iron", "wi-dialog"],
     window: { title },
     content: `<label>${foundry.utils.escapeHTML(labelText)} <input name="reason" type="text" maxlength="240" required></label>`,
     buttons: [
@@ -183,6 +326,7 @@ async function openMobResponseBuilder(
     DialogV2: { wait(options: Record<string, unknown>): Promise<unknown> };
   }).DialogV2;
   const choice = await DialogV2.wait({
+    classes: ["witch-iron", "wi-dialog"],
     window: { title: "Respond to Mob Attack" },
     content: `<label>Response <select name="response"><option value="">Dodge</option>${choices.map((item) =>
       `<option value="${foundry.utils.escapeHTML(item.id)}">${foundry.utils.escapeHTML(item.name)}</option>`).join("")}</select></label>`,
@@ -340,11 +484,31 @@ async function act(messageUuid: string, record: CombatWorkflowRecord, button: HT
   if (!result.ok) ui.notifications.error(result.error ?? "The combat action failed.");
 }
 
+export async function respondToWorkflowFromSelection(messageUuid: string, responseAction: string): Promise<void> {
+  const message = await fromUuid(messageUuid).catch(() => null);
+  const record = message?.documentName === "ChatMessage"
+    ? (message as FoundryChatMessageDocument).flags.witchIron?.combatWorkflow
+    : undefined;
+  if (!record || record.status !== "awaitingResponse") {
+    return ui.notifications.error("That combat exchange is no longer awaiting a response.");
+  }
+  const controls = document.createElement("div");
+  controls.className = "wi-combat-controls";
+  const select = document.createElement("select");
+  select.dataset.wiResponseAction = "";
+  select.add(new Option(responseAction, responseAction, true, true));
+  const button = document.createElement("button");
+  button.dataset.wiCombatAction = "respond";
+  controls.append(select, button);
+  await act(messageUuid, structuredClone(record), button);
+}
+
 async function confirmCombatCancellation(): Promise<boolean> {
   const DialogV2 = (foundry.applications.api as unknown as {
     DialogV2: { confirm(options: Record<string, unknown>): Promise<boolean> };
   }).DialogV2;
   return DialogV2.confirm({
+    classes: ["witch-iron", "wi-dialog"],
     window: { title: "Cancel Combat" },
     content: "<p>Cancel this combat without applying equipment, Injury, or Condition changes?</p>",
     modal: true,

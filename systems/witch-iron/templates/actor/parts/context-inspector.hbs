@@ -1,0 +1,48 @@
+<aside class="wi-actor-context-inspector" data-wi-component="wi-context-inspector" aria-label="Context inspector">
+<details class="wi-context-inspector-drawer" open>
+  <summary>Context inspector</summary>
+  <div class="wi-context-inspector-drawer__content">
+  {{#if (eq activeInspectorTask "overview")}}
+    <header><p class="wi-eyebrow">Context inspector</p><h2>Character Details</h2></header>
+    <section>
+      <h3>Current state</h3>
+      <p>{{combatSummary.conditionLabel}}</p>
+      <dl class="wi-inspector-facts">
+        <div><dt>Encumbrance</dt><dd>{{combatSummary.encumbranceLabel}}</dd></div>
+        <div><dt>Weapon</dt><dd>{{combatSummary.weaponLabel}}</dd></div>
+        <div><dt>Armor</dt><dd>{{combatSummary.armorLabel}}</dd></div>
+      </dl>
+    </section>
+    {{#if isDescendant}}<details class="wi-local-disclosure"><summary>Biography &amp; details</summary><textarea name="system.biography" rows="10" {{#unless editable}}disabled{{/unless}}>{{system.biography}}</textarea></details>{{/if}}
+  {{/if}}
+
+  {{#if (eq activeInspectorTask "equipment")}}
+    <header><p class="wi-eyebrow">Context inspector</p><h2>Selected Gear</h2></header>
+    {{#if inspectorWeapon}}
+      <section class="wi-inspector-feature">
+        <p class="wi-eyebrow">Equipped Weapon</p>
+        <h3>{{inspectorWeapon.name}}</h3>
+        <dl class="wi-inspector-facts">
+          <div><dt>Damage</dt><dd>{{inspectorWeapon.effectiveDamage}}</dd></div>
+          <div><dt>Wear</dt><dd>{{inspectorWeapon.wearState.current}}/{{inspectorWeapon.wearState.maximum}}</dd></div>
+          <div><dt>Check</dt><dd>{{inspectorWeapon.checkStatId}}</dd></div>
+          <div><dt>Mode</dt><dd>{{inspectorWeapon.attackMode}}</dd></div>
+        </dl>
+        <button type="button" data-action="openItem" data-item-id="{{inspectorWeapon.itemId}}">Open Item</button>
+        {{#if inspectorWeapon.usableForAttack}}<button type="button" class="wi-primary-action" data-action="startAttack" data-item-id="{{inspectorWeapon.itemId}}">Attack</button>{{/if}}
+      </section>
+    {{else}}<p class="wi-empty-state"><strong>No equipped Weapon.</strong><span>Select an Item row to inspect its full sheet.</span></p>{{/if}}
+  {{/if}}
+
+  {{#if (eq activeInspectorTask "medicine")}}
+    <header><p class="wi-eyebrow">Context inspector</p><h2>Care Summary</h2></header>
+    <dl class="wi-inspector-facts">
+      <div><dt>Active medical Injuries</dt><dd>{{medicine.injuries.length}}</dd></div>
+      <div><dt>Diseases</dt><dd>{{medicine.diseases.length}}</dd></div>
+      <div><dt>Treatment Cases</dt><dd>{{medicine.treatmentCases.length}}</dd></div>
+    </dl>
+    <p>Select an Injury, Disease, or treatment row to open its authoritative details.</p>
+  {{/if}}
+  </div>
+</details>
+</aside>

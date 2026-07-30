@@ -1,0 +1,96 @@
+/* Witch Iron 1.6 semantic UI contract. Themes assign visual values; components
+   consume these names only. The neutral fallbacks keep unknown themes usable. */
+:root,
+[data-wi-theme] {
+  --wi-color-surface: #f4f4f2;
+  --wi-color-surface-raised: #ffffff;
+  --wi-color-overlay: rgba(12, 13, 14, 0.82);
+  --wi-color-ink: #171819;
+  --wi-color-ink-muted: #55595d;
+  --wi-color-divider: #8b8e91;
+  --wi-color-border: #55595d;
+  --wi-color-border-muted: var(--wi-color-divider);
+  --wi-color-border-strong: var(--wi-color-border);
+  --wi-color-frame: #171819;
+  --wi-color-accent: #5b345f;
+  --wi-color-accent-strong: #3c1f40;
+  --wi-color-focus: #1665c1;
+  --wi-color-success: #176b45;
+  --wi-color-warning: #815800;
+  --wi-color-danger: #a12a2a;
+  --wi-color-pending: #315f86;
+  --wi-color-disabled: #72767a;
+  --wi-color-on-strong: #ffffff;
+  --wi-color-on-strong-muted: #d4d7d9;
+  --wi-color-on-frame-heading: var(--wi-color-on-strong);
+  --wi-color-on-frame-metadata: var(--wi-color-on-strong-muted);
+  --wi-color-value: var(--wi-color-ink);
+  --wi-color-value-emphasis: var(--wi-color-accent-strong);
+  --wi-color-row-alt: #e8e9e8;
+  --wi-color-field: #ffffff;
+  --wi-color-field-readonly: #e7e8e7;
+
+  --wi-font-display: Georgia, serif;
+  --wi-font-heading: Georgia, serif;
+  --wi-font-body: system-ui, sans-serif;
+  --wi-font-label: system-ui, sans-serif;
+  --wi-font-numeric: ui-monospace, monospace;
+  --wi-font-code: ui-monospace, monospace;
+  --wi-font-readable: system-ui, sans-serif;
+  --wi-font-icon: "Font Awesome 6 Free";
+  --wi-weight-normal: 400;
+  --wi-weight-medium: 600;
+  --wi-weight-bold: 700;
+  --wi-tracking-label: 0.025em;
+
+  --wi-space-1: 0.25rem;
+  --wi-space-px: 1px;
+  --wi-space-2: 0.5rem;
+  --wi-space-3: 0.75rem;
+  --wi-space-4: 1rem;
+  --wi-space-5: 1.5rem;
+  --wi-space-6: 2rem;
+  --wi-text-xs: 0.7rem;
+  --wi-text-sm: 0.8rem;
+  --wi-text-md: 1rem;
+  --wi-text-lg: 1.25rem;
+  --wi-control-compact: 2rem;
+  --wi-control-standard: 2.25rem;
+  --wi-control-touch: 2.75rem;
+  --wi-radius-small: 2px;
+  --wi-radius-medium: 4px;
+  --wi-radius-large: 8px;
+  --wi-border-hairline: 1px;
+  --wi-border-quiet: 1px;
+  --wi-border-strong: 2px;
+  --wi-border-frame: 2px;
+  --wi-focus-width: 2px;
+  --wi-focus-offset: 2px;
+  --wi-shadow-raised: 0 0.2rem 0.8rem rgba(0, 0, 0, 0.18);
+  --wi-shadow-overlay: 0 0.55rem 1.8rem rgba(0, 0, 0, 0.38);
+  --wi-shadow-inset-accent: inset 0 -3px var(--wi-color-focus);
+  --wi-shadow-selected: 0 0 0 2px var(--wi-color-surface), 0 0 0 4px var(--wi-color-focus);
+  --wi-shadow-state: 0 0 0 2px color-mix(in srgb, var(--wi-color-accent) 35%, transparent);
+  --wi-shadow-origin: inset 0 0 0 2px var(--wi-color-ink);
+  --wi-texture-surface: none;
+  --wi-texture-identity: none;
+  --wi-texture-frame: var(--wi-color-frame);
+  --wi-asset-anatomy: none;
+  --wi-asset-empty: none;
+  --wi-motion-fast: 120ms;
+  --wi-motion-normal: 180ms;
+  --wi-z-overlay: 100;
+  --wi-density: 1;
+  --wi-readable-line: 68ch;
+}
+
+[data-wi-density="compact"] { --wi-density: 0.84; }
+[data-wi-density="comfortable"] { --wi-density: 1.12; }
+
+@media (prefers-reduced-motion: reduce) {
+  :root,
+  [data-wi-theme] {
+    --wi-motion-fast: 0ms;
+    --wi-motion-normal: 0ms;
+  }
+}

@@ -9,7 +9,7 @@ export async function postCheckCard(
   const safeLabel = foundry.utils.escapeHTML(label);
   const outcome = foundry.utils.escapeHTML(formatOutcome(result.outcome));
   const content = `
-    <article class="witch-iron chat-card check-card" data-outcome="${result.outcome}">
+    <article class="witch-iron chat-card check-card" data-wi-surface="chat-check" data-outcome="${result.outcome}">
       <header><strong>${safeLabel}</strong></header>
       <div class="wi-roll">${result.roll}</div>
       <dl>
@@ -41,7 +41,7 @@ export async function postQuarrelCard(
   const right = foundry.utils.escapeHTML(oppositionLabel);
   const outcome = foundry.utils.escapeHTML(formatOutcome(result.outcome));
   const content = `
-    <article class="witch-iron chat-card quarrel-card" data-outcome="${result.outcome}">
+    <article class="witch-iron chat-card quarrel-card" data-wi-surface="chat-resolution" data-outcome="${result.outcome}">
       <header><strong>${left} vs. ${right}</strong></header>
       <div class="wi-quarrel-sides">
         <span>${result.initiator.roll} (${signed(result.initiator.hits)} Hits)</span>

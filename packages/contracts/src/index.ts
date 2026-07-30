@@ -46,7 +46,7 @@ export * from "./medical.ts";
 export * from "./rules.ts";
 export * from "./resolution.ts";
 
-export const WITCH_IRON_API_VERSION = "1.5.0" as const;
+export const WITCH_IRON_API_VERSION = "1.6.0" as const;
 export const EQUIPMENT_SCHEMA_VERSION = 5 as const;
 export const INJURY_SCHEMA_VERSION = 2 as const;
 export const ACTOR_EFFECT_SCHEMA_VERSION = 2 as const;
@@ -752,6 +752,9 @@ export interface CombatParticipant {
   role: CombatParticipantRole;
   actorUuid: string;
   actorName: string;
+  /** Optional scene-token identity used only to distinguish same-Actor or same-name targets in presentation. */
+  tokenUuid?: string;
+  tokenName?: string;
   statId: ActorCheckStatId;
   weaponItemId?: string;
   weaponItemUuid?: string;
@@ -1267,6 +1270,7 @@ export interface CombatStartCommand {
   commandId: string;
   initiatorActorUuid: string;
   oppositionActorUuid: string;
+  oppositionTokenUuid?: string;
   initiatorStatId: ActorCheckStatId;
   initiatorWeaponItemId?: string;
   attackMode?: CombatAttackMode;

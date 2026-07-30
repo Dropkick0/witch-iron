@@ -1,7 +1,7 @@
-<section class="wi-check-dialog-content wi-sheet-content">
+<section class="wi-check-dialog-content wi-sheet-content wi-app-shell" data-wi-surface="workflow-check-builder">
   <h2 class="wi-black-bar">{{roleLabel}}</h2>
   <header><strong>{{actorName}}</strong><span>Available Luck <b class="wi-number">{{availableLuck}}</b></span></header>
-  <p class="wi-check-dialog-help">Reverse is applied first. Luck then changes the rolled number at 1 Luck per point. Any Luck spent suppresses Doubles-based Critical Hits and Fumbles.</p>
+  <p class="wi-check-dialog-help">Reverse first; Luck changes the result afterward and suppresses Doubles.</p>
   <div class="wi-check-dialog-grid">
     <label>Original Roll <input type="number" min="1" max="100" step="1" name="roll" value="{{roll}}"></label>
     <label>Modified Target % <input type="number" min="0" step="1" name="modifiedTarget" value="{{modifiedTarget}}"></label>
@@ -19,5 +19,5 @@
     {{#if doublesSuppressed}}<small>Luck spent: Doubles do not cause a Critical Hit or Fumble.</small>{{/if}}
     <small>+Hits applies only when the Check succeeds.</small>
   </section>
-  <footer class="{{#if resettable}}has-reset{{/if}}"><button type="button" class="wi-secondary-action" data-action="closeDialog">Cancel</button>{{#if resettable}}<button type="button" class="wi-secondary-action" data-action="resetCheck"><i class="fa-solid fa-arrow-rotate-left" aria-hidden="true"></i> Reset Original</button>{{/if}}<button type="button" class="wi-secondary-action" data-action="rerollCheck"><i class="fa-solid fa-dice-d100" aria-hidden="true"></i> Reroll</button><button type="button" class="wi-primary-action" data-action="applyCheck">{{#if applying}}Applying…{{else}}Apply Check{{/if}}</button></footer>
+  <footer class="wi-action-footer {{#if resettable}}has-reset{{/if}}" data-wi-component="wi-action-footer"><button type="button" class="wi-secondary-action" data-action="closeDialog">Cancel</button>{{#if resettable}}<button type="button" class="wi-secondary-action" data-action="resetCheck"><i class="fa-solid fa-arrow-rotate-left" aria-hidden="true"></i> Reset Original</button>{{/if}}<button type="button" class="wi-secondary-action" data-action="rerollCheck"><i class="fa-solid fa-dice-d100" aria-hidden="true"></i> Reroll</button><button type="button" class="wi-primary-action" data-action="applyCheck">{{#if applying}}Applying…{{else}}Apply Check{{/if}}</button></footer>
 </section>

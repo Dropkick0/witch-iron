@@ -1,4 +1,4 @@
-<section class="wi-location-dialog-content wi-sheet-content">
+<section class="wi-location-dialog-content wi-sheet-content wi-app-shell" data-wi-surface="workflow-hit-location-cover">
   <h2 class="wi-black-bar wi-location-dialog-phase">{{phaseLabel}}</h2>
   <header class="wi-location-dialog-actor">
     <img src="{{actorImg}}" alt="Portrait of {{actorName}}">
@@ -24,7 +24,7 @@
     {{/if}}
   </section>
   {{> "systems/witch-iron/templates/shared/anatomy-body.hbs" body}}
-  <footer class="wi-location-dialog-actions{{#if adjustment}} is-two{{/if}}">
+  <footer class="wi-location-dialog-actions wi-action-footer{{#if adjustment}} is-two{{/if}}">
     <button type="button" class="wi-secondary-action" data-action="closeDialog">Cancel</button>
     <button type="button" class="wi-primary-action" data-action="confirmLocation" {{#unless canConfirm}}disabled title="Select a Hit Location before confirming."{{/unless}}>{{#if confirming}}Confirming…{{else}}{{confirmLabel}}{{/if}}</button>
   </footer>

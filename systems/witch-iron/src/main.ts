@@ -18,17 +18,20 @@ import { registerMedicalState } from "./medical-state.ts";
 import { registerMedicalAutomation } from "./medical-automation.ts";
 import { registerRulesState } from "./rules-state.ts";
 import { registerResolutionState } from "./resolution-state.ts";
+import { registerUiFoundation, themeApi } from "./ui-foundation.ts";
+import { registerMonsterQuickInspect } from "./monster-quick-inspect.ts";
 
 Hooks.once("init", () => {
+  registerUiFoundation();
   registerCampaignStateSetting();
   registerCommerceState();
   registerMedicalState();
   registerRulesState();
   registerResolutionState();
   game.settings.register("witch-iron", "combatHudVisible", {
-    name: "Show Combat Readiness HUD",
-    hint: "Show the Witch Iron combat summary in the lower-left canvas area.",
-    scope: "client", config: true, type: Boolean, default: true,
+    name: "Legacy Combat HUD Visibility",
+    hint: "Retained for migration only. The integrated Witch Iron dock is always available.",
+    scope: "client", config: false, type: Boolean, default: true,
     onChange: scheduleCombatHudRefresh,
   });
   game.settings.register("witch-iron", "combatInstinctAutoCommit", {
@@ -49,7 +52,7 @@ Hooks.once("init", () => {
     onChange: scheduleCombatHudRefresh,
   });
   for (const [key, type, defaultValue] of [
-    ["combatHudPosition", String, ""], ["combatHudSize", String, ""], ["combatHudMinimized", Boolean, false], ["combatHudPinnedActor", String, ""],
+    ["combatHudPosition", String, ""], ["combatHudSize", String, ""], ["combatHudMinimized", Boolean, false], ["combatHudPinnedActor", String, ""], ["combatHudLastToken", String, ""],
   ] as const) game.settings.register("witch-iron", key, { name: key, scope: "client", config: false, type, default: defaultValue, onChange: scheduleCombatHudRefresh });
   registerDataModels();
   registerActorSheets();
@@ -64,9 +67,10 @@ Hooks.once("init", () => {
   registerGmOperationsHub();
   registerCommerceUi();
   registerMedicalAutomation();
+  registerMonsterQuickInspect();
   const api = createSystemApi();
 
-  game.witchIron = Object.freeze({ api });
+  game.witchIron = Object.freeze({ api, themes: themeApi });
   Hooks.callAll("witchIron.apiReady", api);
 });
 

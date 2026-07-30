@@ -1,6 +1,6 @@
 {
   "name": "witch-iron",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "private": true,
   "type": "module",
   "workspaces": [
@@ -13,7 +13,8 @@
     "check": "npm run check --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
     "smoke": "npm run smoke -w @witch-iron/foundry-system",
-    "cert:live": "node scripts/live-foundry-cert.mjs"
+    "cert:live": "node scripts/live-foundry-cert.mjs",
+    "cert:visual": "node scripts/visual-candidate-audit.mjs"
   },
   "devDependencies": {
     "@foundryvtt/foundryvtt-cli": "^3.0.4",

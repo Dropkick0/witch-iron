@@ -2,7 +2,7 @@
   "id": "witch-iron",
   "title": "Witch Iron",
   "description": "The official Foundry VTT system for Witch Iron.",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "compatibility": {
     "minimum": "14",
     "verified": "14.365"
@@ -14,7 +14,15 @@
   ],
   "esmodules": ["scripts/witch-iron.js"],
   "socket": true,
-  "styles": ["styles/witch-iron.css"],
+  "styles": [
+    "styles/tokens.css",
+    "styles/themes/witch-iron.css",
+    "styles/themes/neutral-proof.css",
+    "styles/components/legacy.css",
+    "styles/components/foundation.css",
+    "styles/components/prototypes.css",
+    "styles/components/rollout.css"
+  ],
   "languages": [
     {
       "lang": "en",

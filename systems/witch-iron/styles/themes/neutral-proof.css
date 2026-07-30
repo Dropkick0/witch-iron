@@ -1,0 +1,47 @@
+:root[data-wi-theme="neutral-proof"],
+[data-wi-theme="neutral-proof"] {
+  --wi-color-surface: #f1f2f3;
+  --wi-color-surface-raised: #ffffff;
+  --wi-color-overlay: rgba(20, 23, 26, 0.78);
+  --wi-color-ink: #1f2529;
+  --wi-color-ink-muted: #566068;
+  --wi-color-divider: #abb2b7;
+  --wi-color-border: #6c757d;
+  --wi-color-frame: #283038;
+  --wi-color-accent: #345d78;
+  --wi-color-accent-strong: #234257;
+  --wi-color-focus: #005fcc;
+  --wi-color-success: #23724a;
+  --wi-color-warning: #8a6200;
+  --wi-color-danger: #a72d37;
+  --wi-color-pending: #526c8b;
+  --wi-color-disabled: #767d82;
+  --wi-color-on-strong: #ffffff;
+  --wi-color-on-strong-muted: #d7dde1;
+  --wi-color-on-frame-heading: #ffffff;
+  --wi-color-on-frame-metadata: #e4e9ec;
+  --wi-color-value: #1f2529;
+  --wi-color-value-emphasis: #234257;
+  --wi-color-row-alt: #e5e8ea;
+  --wi-color-field: #ffffff;
+  --wi-color-field-readonly: #e4e7e9;
+  --wi-font-display: system-ui, sans-serif;
+  --wi-font-heading: system-ui, sans-serif;
+  --wi-font-body: system-ui, sans-serif;
+  --wi-font-label: system-ui, sans-serif;
+  --wi-font-numeric: ui-monospace, monospace;
+  --wi-font-code: ui-monospace, monospace;
+  --wi-font-readable: system-ui, sans-serif;
+  --wi-radius-small: 3px;
+  --wi-radius-medium: 6px;
+  --wi-radius-large: 10px;
+  --wi-shadow-raised: 0 0.18rem 0.7rem rgba(31,37,41,0.16);
+  --wi-shadow-overlay: 0 0.55rem 1.5rem rgba(31,37,41,0.32);
+  --wi-texture-surface: none;
+  --wi-texture-identity: var(--wi-color-frame);
+  --wi-texture-frame: var(--wi-color-frame);
+  --wi-asset-anatomy: none;
+  --wi-asset-empty: none;
+  --wi-motion-fast: 100ms;
+  --wi-motion-normal: 150ms;
+}

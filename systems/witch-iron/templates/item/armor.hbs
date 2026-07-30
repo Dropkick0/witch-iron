@@ -1,4 +1,4 @@
-<div class="wi-sheet-content">
+<div class="wi-sheet-content wi-item-sheet wi-app-body" data-wi-surface="item-armor">
 <header class="wi-sheet-header">
   <img src="{{item.img}}" alt="" width="80" height="80">
   <div>
@@ -17,8 +17,8 @@
   <label class="wi-checkbox"><input name="system.equipped" type="checkbox" {{checked system.equipped}} {{#unless editable}}disabled{{/unless}}> Equipped</label>
 </section>
 
-<section class="wi-section">
-  <h2>Coverage and Wear</h2>
+<details class="wi-section wi-local-disclosure" data-wi-level="advanced">
+  <summary>Advanced · Coverage and Wear</summary>
   <div class="wi-armor-locations">
     {{#each locations}}
       <div class="wi-armor-location {{#if destroyed}}wi-destroyed{{/if}}">
@@ -28,7 +28,7 @@
       </div>
     {{/each}}
   </div>
-</section>
+</details>
 
 <section class="wi-section">
   <h2>Traits</h2>
