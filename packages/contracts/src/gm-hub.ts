@@ -206,9 +206,19 @@ export interface GmHubFinalDamageRequestV1 extends Omit<GmHubHarmCommonV1, "sour
 export interface GmHubCanonicalInjuryRequestV1 {
   mode: "canonicalInjury"; targetId: InjuryTargetId; damageRank: number; publicNote?: string;
 }
-export interface GmHubWearApplyRequestV1 { kind: "wear.apply"; itemUuid: string; amount: number; location?: HitLocation }
+export interface GmHubWearApplyRequestV1 {
+  kind: "wear.apply";
+  /** Legacy single-Actor reference. New Hub workflows resolve a shared name/type on every target. */
+  itemUuid?: string;
+  itemName?: string;
+  itemType?: "weapon" | "armor";
+  operation?: "apply" | "remove";
+  amount: number;
+  location?: HitLocation;
+}
 export interface GmHubWearCorrectRequestV1 {
-  kind: "wear.correct"; itemUuid: string; resultingWear: number; location?: HitLocation; reason: string;
+  kind: "wear.correct"; itemUuid?: string; itemName?: string; itemType?: "weapon" | "armor";
+  resultingWear: number; location?: HitLocation; reason: string;
 }
 export interface GmHubMobNavigationRequestV1 { kind: "mob.inspect" | "mob.openRout" }
 export type GmHubProcedureRequestV1 =
@@ -235,7 +245,7 @@ export type GmHubEventType =
   | "gmHub.presentationPosted" | "gmHub.presentationFailed" | "gmHub.presetSaved" | "gmHub.presetDeleted"
   | "gmHub.savedGroupSaved" | "gmHub.savedGroupDeleted";
 export interface GmHubEventV1 {
-  eventId: string; contractVersion: "1.6.0"; type: GmHubEventType; timestamp: number; actingUserId: string;
+  eventId: string; contractVersion: "1.6.1"; type: GmHubEventType; timestamp: number; actingUserId: string;
   hubRevision: number; commandId: string; batchId?: string; previewId?: string; targetId?: string;
   payload: Readonly<Record<string, unknown>>;
 }
@@ -245,7 +255,7 @@ export interface GmHubWorldStateV1 {
 }
 export interface GmHubProviderDescriptorV1 {
   id: GmHubProviderId; version: 1; tab: GmHubTabId; label: string; targetKinds: Array<"actor" | "mob">;
-  availability: { enabled: boolean; reason?: string }; inputSchemaId: string; requiredApiVersion: "1.6.0";
+  availability: { enabled: boolean; reason?: string }; inputSchemaId: string; requiredApiVersion: "1.6.1";
   supportsAtomicBatch: boolean; supportsGmOverride: boolean;
 }
 

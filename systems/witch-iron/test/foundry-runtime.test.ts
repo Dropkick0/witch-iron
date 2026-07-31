@@ -118,7 +118,7 @@ test("system initializes against the Foundry V14 surface and sheet actions use t
   await hooks.get("init")?.();
 
   assert.ok((globalThis as any).game.witchIron.api);
-  assert.equal((globalThis as any).game.witchIron.api.version, "1.6.0");
+  assert.equal((globalThis as any).game.witchIron.api.version, "1.6.1");
   assert.equal(settings.get("witch-iron.combatInstinctAutoCommit")?.default, false);
   assert.equal(typeof (globalThis as any).game.witchIron.api.combat.workflowForMessage, "function");
   assert.equal(typeof (globalThis as any).game.witchIron.api.combat.coverViewForWorkflow, "function");

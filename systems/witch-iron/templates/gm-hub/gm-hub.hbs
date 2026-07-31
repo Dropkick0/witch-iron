@@ -1,5 +1,5 @@
 <form class="gm-hub-shell wi-app-shell{{#if (eq state.activeTab "harm")}} is-harm-prototype{{/if}}" data-tooltip-direction="UP" data-wi-surface="{{surfaceId}}">
-  {{#unless (eq state.activeTab "harm")}}<header class="gm-hub-target-bar">
+  <header class="gm-hub-target-bar">
     <strong><i class="fa-solid fa-crosshairs"></i> Targets</strong>
     <select name="targetMode" aria-label="Target mode">
       <option value="selectedTokens">Selected Tokens</option>
@@ -26,7 +26,7 @@
     <button type="button" data-action="resetPosition" title="Reset window position"><i class="fa-solid fa-arrows-rotate"></i></button>
     <button type="button" data-action="openShop" title="Open Trappings Shop for selected Actor"><i class="fa-solid fa-scale-balanced"></i></button>
     <button type="button" data-action="openShowroom" title="Open UI component showroom" aria-label="Open UI component showroom"><i class="fa-solid fa-swatchbook"></i></button>
-  </header>{{/unless}}
+  </header>
 
   <nav class="gm-hub-tabs" aria-label="GM Hub sections">
     {{#each tabs}}<button type="button" data-action="selectTab" data-tab="{{id}}" class="{{#if active}}active{{/if}}"><i class="fa-solid {{icon}}"></i><span>{{label}}</span></button>{{/each}}
@@ -74,31 +74,30 @@
         {{#if (eq harmStage "task")}}<section class="wi-task-stage" aria-labelledby="wi-harm-task-title">
           <header><h3 id="wi-harm-task-title">Choose an operation</h3></header>
           <div class="wi-task-tile-grid">
-            {{#each harmTasks}}<button type="button" data-action="selectProvider" data-provider="{{id}}" aria-pressed="{{selected}}" {{#unless availability.enabled}}disabled{{/unless}}><i class="fa-solid {{icon}}" aria-hidden="true"></i><span><strong>{{label}}</strong><small>{{availability.reason}}</small></span></button>{{/each}}
+            {{#each harmTasks}}<button type="button" data-action="selectProviderTile" data-provider="{{id}}" aria-pressed="{{selected}}" {{#unless availability.enabled}}disabled{{/unless}}><i class="fa-solid {{icon}}" aria-hidden="true"></i><span><strong>{{label}}</strong><small>{{availability.reason}}</small></span></button>{{/each}}
           </div>
         </section>{{/if}}
 
         {{#if (eq harmStage "targets")}}<section class="wi-task-stage" aria-labelledby="wi-harm-target-title">
           <header><h3 id="wi-harm-target-title">Confirm targets</h3></header>
-          <input type="hidden" name="targetMode" value="selectedTokens">
           <div class="wi-target-chip-row">
             {{#each selectedTargetChips}}<span class="wi-target-chip"><img src="{{img}}" alt=""><strong>{{name}}</strong><i class="fa-solid fa-check" aria-hidden="true"></i></span>{{else}}<span class="wi-empty-row"><i class="fa-solid fa-crosshairs"></i><strong>No Tokens selected.</strong><span>Control one or more Tokens on the canvas.</span></span>{{/each}}
           </div>
-          <details class="wi-local-disclosure" data-wi-level="advanced"><summary>Advanced targeting</summary>
-            <label>Target mode <select name="targetMode"><option value="selectedTokens">Selected Tokens</option><option value="chosenPlayerCharacters">Chosen player characters</option><option value="allPlayerCharacters">All player characters</option><option value="sceneActors">Scene Actors</option></select></label>
-          </details>
           <footer class="wi-task-step__action"><button type="button" class="wi-primary-action" data-action="goToHarmStage" data-stage="configure" {{#unless hasSelectedTargets}}disabled{{/unless}}>Continue</button></footer>
         </section>{{/if}}
 
         {{#if (eq harmStage "configure")}}<section class="wi-task-stage" aria-labelledby="wi-harm-input-title">
-          <input type="hidden" name="targetMode" value="selectedTokens">
           <header><h3 id="wi-harm-input-title">{{provider.label}}</h3><span>{{selectedTargetChips.length}} target{{#unless (eq selectedTargetChips.length 1)}}s{{/unless}}</span></header>
           {{#if isHarm}}
             {{#if isDirectInjury}}
               <div class="wi-composed-fields">
-                <label>Canonical Injury <input name="injuryTargetId" value="head-skull" aria-label="Canonical Injury target"></label>
-                <label>Severity rank <input name="damage" type="number" min="1" max="10" step="1" value="3"></label>
+                <label class="wide">Canonical Injury <select name="canonicalEntryId">{{#each canonicalInjuries}}<option value="{{id}}">{{label}}</option>{{/each}}</select></label>
                 <label class="wide">Player-facing note <input name="publicNote" placeholder="Optional context for the resulting Injury"></label>
+                <details class="wide gm-hub-audit-disclosure wi-local-disclosure"><summary>Advanced / Audit</summary><div class="gm-hub-audit-fields">
+                  <label class="wide wi-compact-checkbox"><span>Override canonical table selection</span><input name="useCanonicalInjuryOverride" type="checkbox"></label>
+                  <label>Canonical target ID <input name="injuryTargetId" value="head.skull"></label>
+                  <label>Severity rank <input name="damage" type="number" min="1" max="10" step="1" value="3"></label>
+                </div></details>
               </div>
             {{else}}
               <div class="wi-harm-composer">
@@ -106,11 +105,12 @@
                   <label class="wi-segment-choice"><input type="radio" name="damageSourceKind" value="fixed" checked><span>Fixed</span></label>
                   <label class="wi-segment-choice"><input type="radio" name="damageSourceKind" value="dice"><span>Dice</span></label>
                   <label class="wi-segment-choice"><input type="radio" name="damageSourceKind" value="fixedPlusDice"><span>Fixed + Dice</span></label>
-                  <div class="wi-inline-numbers"><label>Amount <input name="damage" type="number" min="0" step="1" value="6"></label><label>Dice <input name="diceCount" type="number" min="0" step="1" value="0"></label><label>d <input name="dieFaces" type="number" min="1" step="1" value="6"></label></div>
+                  <div class="wi-inline-numbers"><label data-wi-damage-fixed>Amount <input name="damage" type="number" min="0" step="1" value="6"></label><label data-wi-damage-dice>Number of dice <input name="diceCount" type="number" min="1" step="1" value="1"></label><label data-wi-damage-dice>Die size <input name="dieFaces" type="number" min="1" step="1" value="6"></label></div>
                 </fieldset>
                 <fieldset><legend>Location</legend>
                   <label>Method <select name="locationKind"><option value="general">Choose location</option><option value="randomGeneral">Random general location</option><option value="randomSpecific">Random specific location</option><option value="canonicalTarget">Canonical Injury target</option></select></label>
-                  <label>Location <select name="location"><option value="torso">Torso</option>{{#each locations}}{{#unless (eq id "torso")}}<option value="{{id}}">{{label}}</option>{{/unless}}{{/each}}</select></label>
+                  <label data-wi-harm-general-location>Location <select name="location"><option value="torso">Torso</option>{{#each locations}}{{#unless (eq id "torso")}}<option value="{{id}}">{{label}}</option>{{/unless}}{{/each}}</select></label>
+                  <label data-wi-harm-specific-location hidden>Specific hit location <select name="injuryTargetId" disabled>{{#each canonicalTargets}}<option value="{{targetId}}" data-general-location="{{generalLocation}}">{{label}}</option>{{/each}}</select></label>
                 </fieldset>
               </div>
               <details class="wi-local-disclosure" data-wi-level="advanced"><summary>Advanced damage options</summary><div class="wi-composed-fields">
@@ -126,9 +126,10 @@
           {{/if}}
           {{#if isWear}}
             <div class="wi-composed-fields">
-              <label class="wide">Equipment <select name="itemUuid">{{#each selectedTargetItems}}<option value="{{uuid}}">{{actorName}} · {{name}} ({{type}})</option>{{else}}<option value="">Select a target with equipment</option>{{/each}}</select></label>
-              <label>Wear to apply <input name="wear" type="number" min="0" step="1" value="1"></label>
-              <label>Armor location <select name="location"><option value="">Weapon / whole Item</option>{{#each locations}}<option value="{{id}}">{{label}}</option>{{/each}}</select></label>
+              <label class="wide">Equipment shared by all targets <select name="sharedWearItem">{{#each sharedWearItems}}<option value="{{key}}" data-item-type="{{type}}">{{name}} ({{typeLabel}})</option>{{else}}<option value="">No shared Weapons or Armor</option>{{/each}}</select></label>
+              <label>Operation <select name="wearOperation"><option value="apply">Apply Wear</option><option value="remove">Remove Wear</option></select></label>
+              <label>Wear amount <input name="wear" type="number" min="1" step="1" value="1"></label>
+              <label data-wi-wear-location hidden>Armor location <select name="location" disabled>{{#each locations}}<option value="{{id}}">{{label}}</option>{{/each}}</select></label>
               {{#if (eq provider.id "wear.correct")}}<label class="wide">Correction reason <textarea name="reason" required></textarea></label>{{/if}}
             </div>
           {{/if}}
@@ -146,14 +147,14 @@
     {{else}}
       <section class="gm-hub-procedure">
         <label class="gm-hub-provider">Procedure
-          <select name="providerId" data-action="selectProvider">{{#each providers}}<option value="{{id}}" {{#if selected}}selected{{/if}} {{#unless availability.enabled}}disabled{{/unless}}>{{label}}{{#unless availability.enabled}} — {{availability.reason}}{{/unless}}</option>{{/each}}</select>
+          <select name="providerId" data-wi-provider-select>{{#each providers}}<option value="{{id}}" {{#if selected}}selected{{/if}} {{#unless availability.enabled}}disabled{{/unless}}>{{label}}{{#unless availability.enabled}} — {{availability.reason}}{{/unless}}</option>{{/each}}</select>
         </label>
         {{#if isCondition}}
           <div class="gm-hub-grid">
             {{#if isConditionRating}}
-            <label>Condition <select name="conditionId">{{#each conditionIds}}<option value="{{id}}">{{label}}</option>{{/each}}</select></label>
+            <label>Condition <select name="conditionId" data-wi-condition-selector>{{#each conditionIds}}<option value="{{id}}">{{label}}</option>{{/each}}</select></label>
             <label>Rating / amount <input name="rating" type="number" min="1" step="1" value="1"></label>
-            <label>Location <select name="location"><option value="">None</option>{{#each locations}}<option value="{{id}}">{{label}}</option>{{/each}}</select></label>
+            <label data-wi-condition-location-field hidden>Trauma location <select name="location" disabled><option value="">Choose location</option>{{#each locations}}<option value="{{id}}">{{label}}</option>{{/each}}</select></label>
             {{/if}}
             <details class="wide gm-hub-audit-disclosure wi-local-disclosure" {{#if isContributionAction}}open{{/if}}{{#if isReconcile}}open{{/if}}>
               <summary>Advanced / Audit</summary>
@@ -177,42 +178,45 @@
         {{#if isQuarrel}}
           <div class="gm-hub-grid">
             {{#if isFixedHitsQuarrel}}
-            <label>Acting stat <select name="actingStatId"><option value="muscle">Muscle</option><option value="robustness">Robustness</option><option value="agility">Agility</option><option value="quickness">Quickness</option><option value="finesse">Finesse</option><option value="intelligence">Intelligence</option><option value="willpower">Willpower</option><option value="personality">Personality</option><option value="score">NPC Score</option></select></label>
+            <label>Acting Ability / Skill <select name="actingStatId"><option value="muscle">Muscle</option><option value="robustness">Robustness</option><option value="agility">Agility</option><option value="quickness">Quickness</option><option value="finesse">Finesse</option><option value="intelligence">Intelligence</option><option value="willpower">Willpower</option><option value="personality">Personality</option></select></label>
             <label>Fixed opposition Hits <input name="fixedHits" type="number" step="1" value="0"></label>
             <label class="wide">Opposition label <input name="difficultyLabel" value="Opposition"></label>
-            <fieldset class="wide gm-hub-check-side">
-              <legend>Acting Check</legend>
-              <label><input name="actingReverse" type="checkbox"> Reverse digits</label>
+            <details class="wide gm-hub-audit-disclosure wi-local-disclosure"><summary>Advanced Check Options</summary><div class="gm-hub-audit-fields">
+              <label class="wide wi-compact-checkbox"><span>Reverse digits</span><input name="actingReverse" type="checkbox"></label>
               <label>Manual d100 <input name="actingManualRoll" type="number" min="1" max="100" step="1"></label>
-              <label class="wide">Manual-roll reason <input name="actingManualReason"></label>
+              <label>Manual-roll reason <input name="actingManualReason"></label>
               <label class="wide">Situational modifiers <textarea name="actingSituational" placeholder="Label | target % delta | +Hits delta"></textarea></label>
               <label class="wide">Disable required modifier IDs <input name="actingDisabledRequired"></label>
               <label class="wide">Force optional modifier IDs <input name="actingForcedOptional"></label>
               <label class="wide">Override reason <input name="actingOverrideReason"></label>
-            </fieldset>
+            </div></details>
             {{/if}}
             {{#if isOpposedQuarrel}}
             <fieldset class="wide gm-hub-check-side">
               <legend>Initiator Check</legend>
-              <label>Initiator stat <select name="initiatorStatId"><option value="muscle">Muscle</option><option value="robustness">Robustness</option><option value="agility">Agility</option><option value="quickness">Quickness</option><option value="finesse">Finesse</option><option value="intelligence">Intelligence</option><option value="willpower">Willpower</option><option value="personality">Personality</option><option value="score">NPC Score</option></select></label>
-              <label><input name="initiatorReverse" type="checkbox"> Reverse digits</label>
-              <label>Manual d100 <input name="initiatorManualRoll" type="number" min="1" max="100" step="1"></label>
-              <label class="wide">Manual-roll reason <input name="initiatorManualReason"></label>
-              <label class="wide">Situational modifiers <textarea name="initiatorSituational" placeholder="Label | target % delta | +Hits delta"></textarea></label>
-              <label class="wide">Disable required modifier IDs <input name="initiatorDisabledRequired"></label>
-              <label class="wide">Force optional modifier IDs <input name="initiatorForcedOptional"></label>
-              <label class="wide">Override reason <input name="initiatorOverrideReason"></label>
+              <label>Initiator Ability / Skill <select name="initiatorStatId"><option value="muscle">Muscle</option><option value="robustness">Robustness</option><option value="agility">Agility</option><option value="quickness">Quickness</option><option value="finesse">Finesse</option><option value="intelligence">Intelligence</option><option value="willpower">Willpower</option><option value="personality">Personality</option></select></label>
+              <details class="wide gm-hub-audit-disclosure wi-local-disclosure"><summary>Advanced Check Options</summary><div class="gm-hub-audit-fields">
+                <label class="wide wi-compact-checkbox"><span>Reverse digits</span><input name="initiatorReverse" type="checkbox"></label>
+                <label>Manual d100 <input name="initiatorManualRoll" type="number" min="1" max="100" step="1"></label>
+                <label>Manual-roll reason <input name="initiatorManualReason"></label>
+                <label class="wide">Situational modifiers <textarea name="initiatorSituational" placeholder="Label | target % delta | +Hits delta"></textarea></label>
+                <label class="wide">Disable required modifier IDs <input name="initiatorDisabledRequired"></label>
+                <label class="wide">Force optional modifier IDs <input name="initiatorForcedOptional"></label>
+                <label class="wide">Override reason <input name="initiatorOverrideReason"></label>
+              </div></details>
             </fieldset>
             <fieldset class="wide gm-hub-check-side">
               <legend>Opposition Check</legend>
-              <label>Opposition stat <select name="oppositionStatId"><option value="muscle">Muscle</option><option value="robustness">Robustness</option><option value="agility">Agility</option><option value="quickness">Quickness</option><option value="finesse">Finesse</option><option value="intelligence">Intelligence</option><option value="willpower">Willpower</option><option value="personality">Personality</option><option value="score">NPC Score</option></select></label>
-              <label><input name="oppositionReverse" type="checkbox"> Reverse digits</label>
-              <label>Manual d100 <input name="oppositionManualRoll" type="number" min="1" max="100" step="1"></label>
-              <label class="wide">Manual-roll reason <input name="oppositionManualReason"></label>
-              <label class="wide">Situational modifiers <textarea name="oppositionSituational" placeholder="Label | target % delta | +Hits delta"></textarea></label>
-              <label class="wide">Disable required modifier IDs <input name="oppositionDisabledRequired"></label>
-              <label class="wide">Force optional modifier IDs <input name="oppositionForcedOptional"></label>
-              <label class="wide">Override reason <input name="oppositionOverrideReason"></label>
+              <label>Opposition Ability / Skill <select name="oppositionStatId"><option value="muscle">Muscle</option><option value="robustness">Robustness</option><option value="agility">Agility</option><option value="quickness">Quickness</option><option value="finesse">Finesse</option><option value="intelligence">Intelligence</option><option value="willpower">Willpower</option><option value="personality">Personality</option></select></label>
+              <details class="wide gm-hub-audit-disclosure wi-local-disclosure"><summary>Advanced Check Options</summary><div class="gm-hub-audit-fields">
+                <label class="wide wi-compact-checkbox"><span>Reverse digits</span><input name="oppositionReverse" type="checkbox"></label>
+                <label>Manual d100 <input name="oppositionManualRoll" type="number" min="1" max="100" step="1"></label>
+                <label>Manual-roll reason <input name="oppositionManualReason"></label>
+                <label class="wide">Situational modifiers <textarea name="oppositionSituational" placeholder="Label | target % delta | +Hits delta"></textarea></label>
+                <label class="wide">Disable required modifier IDs <input name="oppositionDisabledRequired"></label>
+                <label class="wide">Force optional modifier IDs <input name="oppositionForcedOptional"></label>
+                <label class="wide">Override reason <input name="oppositionOverrideReason"></label>
+              </div></details>
             </fieldset>
             {{/if}}
           </div>
@@ -266,13 +270,4 @@
     {{/if}}
   </main>
 
-  {{#if preview}}
-    <aside class="gm-hub-preview" aria-live="polite">
-      <header><h2>{{preview.presentation.title}}</h2><strong>Prepared · revision {{preview.revision}}</strong></header>
-      <p>{{preview.presentation.summary}}</p>
-      {{#each preview.targetPlans}}<article class="{{#unless legal}}illegal{{/unless}}"><strong>{{actorUuid}}</strong>{{#each steps}}<div>{{label}}</div>{{/each}}{{#each warnings}}<p class="warning">{{this}}</p>{{/each}}</article>{{/each}}
-      {{#if preview.presentation.gmModified}}<strong class="gm-modified">GM Modified</strong>{{/if}}
-      <footer><button type="button" data-action="cancelPreview">Cancel</button><button type="button" data-action="apply"><i class="fa-solid {{#if isNavigation}}fa-arrow-up-right-from-square{{else}}fa-check{{/if}}"></i> {{applyLabel}}</button></footer>
-    </aside>
-  {{/if}}
 </form>

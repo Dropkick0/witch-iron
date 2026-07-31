@@ -55,6 +55,15 @@ test("combat card presents actor portraits and roll summaries without relying on
   assert.doesNotMatch(html, /type="number"/);
 });
 
+test("combat card presents Token identity first and Actor identity second when they differ", () => {
+  const value = workflow("awaitingResponse");
+  value.opposition.tokenName = "North Gate Sentinel";
+  value.opposition.actorName = "Iron Warden";
+  const html = renderCombatWorkflowCard(value);
+  assert.match(html, /<strong>North Gate Sentinel<\/strong>\s*<small>Iron Warden<\/small>/);
+  assert.match(html, /tabindex="-1"/);
+});
+
 test("active card controls carry the current revision and user-authored text is escaped", () => {
   const value = workflow("awaitingLocation"); value.cost = { required: true, note: "Lose <the blade> & flee" };
   const html = renderCombatWorkflowCard(value);

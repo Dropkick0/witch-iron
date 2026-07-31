@@ -2,7 +2,7 @@
   <section class="wi-panel wi-medicine-panel">
     <h2>Injuries &amp; Treatment</h2>
     {{#each medicine.injuries}}
-      <article class="wi-medical-row wi-item-row">
+      <article class="wi-medical-row wi-item-row" data-wi-row>
         <button type="button" class="wi-link-button" data-action="openItem" data-item-id="{{itemId}}"><strong>{{name}}</strong></button>
         <span>{{specificLocationLabel}} · Severity {{damage}}</span>
         <span>{{treatmentRequirementLabel}}{{#if treatmentPhaseLabel}} · {{treatmentPhaseLabel}}{{/if}}</span>
@@ -19,7 +19,7 @@
     <h2>Diseases</h2>
     {{#if medicalGm}}<button type="button" data-action="createItem" data-item-type="disease"><i class="fa-solid fa-virus"></i> Assign Disease</button>{{/if}}
     {{#each medicine.diseases}}
-      <article class="wi-medical-row wi-item-row">
+      <article class="wi-medical-row wi-item-row" data-wi-row>
         <button type="button" class="wi-link-button" data-action="openItem" data-item-id="{{itemId}}"><strong>{{name}}</strong></button>
         <span>{{currentHits}} Hits · {{stateLabel}}</span>
         <span>Next {{nextNightId}}{{#unless nextNightId}}not scheduled{{/unless}}</span>
@@ -34,7 +34,7 @@
   <section class="wi-panel wi-medicine-panel">
     <h2>Condition Care</h2>
     {{#each medicine.conditions}}
-      <article class="wi-medical-row wi-item-row"><strong>{{label}}</strong><span>Rating {{rating}}</span>
+      <article class="wi-medical-row wi-item-row" data-wi-row><strong>{{label}}</strong><span>Rating {{rating}}</span>
         {{#if ../editable}}
           {{#if canCare}}<button type="button" data-action="careForCondition" data-condition-id="{{id}}">Care…</button>{{/if}}
           {{#if canRecoverTrauma}}<button type="button" data-action="proposeTraumaRecovery">Propose Recover Trauma</button>{{/if}}
@@ -45,7 +45,7 @@
   <section class="wi-panel">
     <h2>Active Treatment Cases</h2>
     {{#each medicine.activeTreatmentCases}}
-      <article class="wi-medical-row wi-item-row"><strong>{{kindLabel}}</strong><span>{{phaseLabel}}</span><span>Target {{targetHits}} Hits</span>
+      <article class="wi-medical-row wi-item-row" data-wi-row><strong>{{kindLabel}}</strong><span>{{phaseLabel}}</span><span>Target {{targetHits}} Hits</span>
         {{#if (eq phase "awaitingPrimaryCheck")}}
           <button type="button" data-action="continuePrimaryMedicalTreatment" data-case-id="{{caseId}}">Begin Treatment Check</button>
           <button type="button" data-action="cancelMedicalTreatment" data-case-id="{{caseId}}">Cancel Case</button>

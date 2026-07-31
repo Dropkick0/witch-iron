@@ -3,8 +3,8 @@ import type { ResolutionRecordV1 } from "./resolution.ts";
 
 export const MEDICAL_SCHEMA_VERSION = 2 as const;
 export const DISEASE_SCHEMA_VERSION = 1 as const;
-export const MEDICAL_PROCEDURE_REGISTRY_VERSION = "1.6.0" as const;
-export const DISEASE_REGISTRY_VERSION = "1.6.0" as const;
+export const MEDICAL_PROCEDURE_REGISTRY_VERSION = "1.6.1" as const;
+export const DISEASE_REGISTRY_VERSION = "1.6.1" as const;
 
 export type TreatmentKind = "medicalAid" | "standardSurgery" | "advancedSurgery";
 export type TreatmentPhase =

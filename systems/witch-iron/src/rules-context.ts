@@ -396,7 +396,7 @@ function purposeFromAction(action: CheckActionId): CheckPurpose {
 }
 function checkTarget(actor: FoundryActorDocument, statId: CheckIntentV1["statId"]): number {
   if (!statId) throw new Error("CHECK_INTENT_STAT_REQUIRED");
-  if (statId === "score") {
+  if (actor.type === "npc" || statId === "score") {
     const value = actor.system.stats?.score;
     if (value === undefined) throw new Error("CHECK_TARGET_MISSING");
     return Number(value);

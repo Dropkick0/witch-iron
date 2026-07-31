@@ -12,7 +12,7 @@ Object.assign(globalThis, {
   canvas: { scene: { id: "scene" }, tokens: { controlled: [] } },
 });
 
-const { CombatHud, assignedHudActor, buildCombatHudView, buildHudResponseRows, clampHudRect, eligibleHudActors, parseCombatHudTokenRef, pendingHudResponses, registerCombatHud, tokenHudActors } = await import("../src/hud/combat-hud.ts");
+const { CombatHud, assignedHudActor, buildCombatHudView, buildHudResponseRows, clampHudRect, computeHudUsableHorizontalRect, eligibleHudActors, parseCombatHudTokenRef, pendingHudResponses, registerCombatHud, tokenHudActors } = await import("../src/hud/combat-hud.ts");
 const { buildActorCombatProfile } = await import("../src/combat-profile.ts");
 const { emptyActorEffectState } = await import("../src/effect-state.ts");
 const zeroWear = { head: 0, torso: 0, leftArm: 0, rightArm: 0, leftLeg: 0, rightLeg: 0 };
@@ -35,6 +35,20 @@ test("HUD geometry clamps size and position inside compact and expanded viewport
     clampHudRect({ x: 1800, y: 900, width: 320, height: 480 }, { width: 1920, height: 1080 }),
     { x: 1592, y: 592, width: 320, height: 480 },
   );
+});
+
+test("HUD usable geometry excludes visible left and right bottom obstacles and centers exactly", () => {
+  const usable = computeHudUsableHorizontalRect(
+    { left: 0, width: 1440 },
+    [
+      { left: 0, right: 120, top: 0, bottom: 900, width: 120, height: 900 },
+      { left: 1160, right: 1440, top: 0, bottom: 900, width: 280, height: 900 },
+      { left: 0, right: 1440, top: 0, bottom: 100, width: 1440, height: 100 },
+    ],
+    720,
+  );
+  assert.deepEqual(usable, { left: 128, right: 1152, width: 1024, centerX: 640 });
+  assert.equal(usable.centerX, (usable.left + usable.right) / 2);
 });
 
 test("HUD actor selection uses owned controlled tokens, deduplicates, and falls back to the assigned character", () => {

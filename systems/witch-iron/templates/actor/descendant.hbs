@@ -52,9 +52,9 @@
   {{#if editable}}<details class="wi-local-disclosure" data-wi-level="advanced">
     <summary>Advanced · Adjust Conditions</summary>
     <div class="wi-condition-entry" data-condition-entry>
-      <select data-condition-id>{{#each conditionOptions}}<option value="{{id}}">{{label}}</option>{{/each}}</select>
+      <select data-condition-id data-wi-condition-selector>{{#each conditionOptions}}<option value="{{id}}">{{label}}</option>{{/each}}</select>
       <input data-condition-rating type="number" min="1" step="1" value="1" aria-label="Condition rating">
-      <select data-condition-location><option value="">No location</option>{{#each hitLocations}}<option value="{{id}}">{{label}}</option>{{/each}}</select>
+      <label data-wi-condition-location-field hidden>Trauma location<select data-condition-location disabled><option value="">Choose location</option>{{#each hitLocations}}<option value="{{id}}">{{label}}</option>{{/each}}</select></label>
       <button type="button" data-action="applyCondition">Apply</button>
     </div></details>{{/if}}
 </section>

@@ -28,7 +28,7 @@ export function legacySnapshotEvaluation(setup: CheckSetupSnapshot): Readonly<Ru
   const traceId = `trace:legacy:${stableRuleDigest(digest)}`;
   return freeze({
     schemaVersion: 1, evaluationId: `evaluation:legacy:${stableRuleDigest(digest)}`,
-    registryVersion: "1.6.0", contextId: `context:legacy:${stableRuleDigest(digest)}`,
+    registryVersion: "1.6.1", contextId: `context:legacy:${stableRuleDigest(digest)}`,
     contextDigest: digest, evaluationKind: "check",
     phasesEvaluated: ["contextValidation", "checkTarget", "checkSuccessHits", "finalize"],
     valid: true, final: true, targetDelta: 0, successHitsDelta: 0, protectionAv: 0,
@@ -270,7 +270,7 @@ function sourceRevision(actor: FoundryActorDocument, context: CheckContext): str
   // workflow UUIDs are transport identity and may normalize differently when
   // a player socket is resolved by the GM, but do not affect Check options.
   const ruleContext = {
-    statId: context.statId, purpose: context.purpose, tags: [...context.tags],
+    statId: context.statId, requestedStatId: context.requestedStatId, purpose: context.purpose, tags: [...context.tags],
     attackMode: context.attackMode, combatActionId: context.combatActionId, weaponItemId: context.weaponItemId, targetIsMob: context.targetIsMob,
     locations: context.locations ? [...context.locations] : undefined,
     situationalModifiers: context.situationalModifiers ? structuredClone(context.situationalModifiers) : undefined,
@@ -286,7 +286,7 @@ function validateContext(actor: FoundryActorDocument, context: CheckContext): vo
   if (!Array.isArray(context.tags)) throw new Error("Check context tags are required.");
 }
 function targetFor(actor: FoundryActorDocument, statId: CheckContext["statId"]): number {
-  if (statId === "score") {
+  if (actor.type === "npc" || statId === "score") {
     const value = actor.system.stats?.score; if (value === undefined) throw new Error(`${actor.name} has no NPC Score.`); return Number(value);
   }
   const value = actor.system.abilities?.[statId]?.value; if (value === undefined) throw new Error(`${actor.name} has no ${statId} Ability.`); return Number(value);

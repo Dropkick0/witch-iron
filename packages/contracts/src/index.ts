@@ -46,7 +46,7 @@ export * from "./medical.ts";
 export * from "./rules.ts";
 export * from "./resolution.ts";
 
-export const WITCH_IRON_API_VERSION = "1.6.0" as const;
+export const WITCH_IRON_API_VERSION = "1.6.1" as const;
 export const EQUIPMENT_SCHEMA_VERSION = 5 as const;
 export const INJURY_SCHEMA_VERSION = 2 as const;
 export const ACTOR_EFFECT_SCHEMA_VERSION = 2 as const;
@@ -193,6 +193,8 @@ export interface CheckSituationalModifier { id: string; label: string; targetDel
 export interface CheckContext {
   actorUuid: string;
   statId: ActorCheckStatId;
+  /** The Ability/Skill selected by the operator before an NPC's Check is resolved through NPC Score. */
+  requestedStatId?: ActorCheckStatId;
   purpose: CheckPurpose;
   tags: CheckTag[];
   targetActorUuid?: string;

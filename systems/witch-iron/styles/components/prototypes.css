@@ -13,8 +13,10 @@
   color: var(--wi-color-on-strong);
   background: transparent;
 }
-.application.witch-iron > .window-header button.fa-solid {
-  font-family: var(--wi-font-icon);
+.application.witch-iron > .window-header :is(button, .window-control, .header-control).fa-solid,
+.application.witch-iron > .window-header :is(button, .window-control, .header-control) > i.fa-solid {
+  font-family: var(--wi-font-icon) !important;
+  font-style: normal;
   font-weight: 900;
 }
 
@@ -269,9 +271,10 @@
   grid-template-columns: minmax(0, 1fr) auto auto;
   gap: var(--wi-space-2);
   align-items: center;
-  min-height: 2.1rem;
-  padding: .25rem var(--wi-space-2);
-  border-bottom: var(--wi-border-quiet) solid var(--wi-color-divider);
+  min-height: var(--wi-row-min-compact);
+  padding: var(--wi-row-padding-block) var(--wi-row-padding-inline);
+  border: var(--wi-row-border-width) solid var(--wi-color-divider);
+  border-radius: var(--wi-row-radius);
 }
 .wi-compact-item-row:nth-child(even) { background: var(--wi-color-row-alt); }
 .wi-item-identity { display: grid; min-width: 0; min-height: 0; padding: 0; border: 0; color: inherit; background: none; text-align: start; }
@@ -332,12 +335,13 @@
   grid-template-columns: minmax(11rem, 1fr) auto minmax(7rem, auto);
   gap: var(--wi-space-3);
   align-items: center;
-  min-height: 2.8rem;
-  padding: .3rem var(--wi-space-2);
-  border-bottom: var(--wi-border-quiet) solid var(--wi-color-divider);
+  min-height: var(--wi-row-min-standard);
+  padding: var(--wi-row-padding-block) var(--wi-row-padding-inline);
+  border: var(--wi-row-border-width) solid var(--wi-color-divider);
+  border-radius: var(--wi-row-radius);
   background: var(--wi-color-surface-raised);
 }
-.wi-weapon-action-row:last-child { border-bottom: 0; }
+.wi-weapon-action-row:last-child { border-bottom-width: var(--wi-row-border-width); }
 .wi-weapon-action-row.needs-attention { border-inline-start: var(--wi-border-frame) solid var(--wi-color-warning); }
 .wi-weapon-metrics { display: flex; gap: var(--wi-space-3); }
 .wi-weapon-metrics > span { display: grid; justify-items: end; }
@@ -349,7 +353,7 @@
 .witch-iron-combat-hud {
   position: fixed !important;
   z-index: var(--wi-z-overlay);
-  inset: auto 19rem 0 0 !important;
+  inset: auto var(--wi-dock-right-inset, 19rem) 0 var(--wi-dock-left-inset, 0px) !important;
   width: auto !important;
   height: auto !important;
   min-width: 0;
@@ -375,8 +379,8 @@
 .wi-action-dock button > * { pointer-events: none; }
 .wi-action-dock__core {
   display: grid;
-  grid-template-columns: 2rem minmax(7rem, .6fr) auto minmax(33rem, 1.4fr) minmax(8rem, .55fr) auto auto auto;
-  grid-template-areas: "portrait identity urgent hotbar weapon primary sheet collapse";
+  grid-template-columns: minmax(0, 1fr) var(--wi-hotbar-reserve-width, 33rem) minmax(0, 1fr);
+  grid-template-areas: "left hotbar right";
   gap: var(--wi-space-2);
   align-items: center;
   min-height: 6.25rem;
@@ -384,29 +388,30 @@
   color: var(--wi-color-on-strong);
   background: var(--wi-texture-frame);
 }
+.wi-action-dock__core-left,
+.wi-action-dock__core-right { display: flex; min-width: 0; gap: var(--wi-space-2); align-items: center; }
+.wi-action-dock__core-left { grid-area: left; justify-content: start; }
+.wi-action-dock__core-right { grid-area: right; justify-content: end; }
+.wi-action-dock__core-left > img { width: 2rem; height: 2rem; flex: 0 0 auto; border: var(--wi-border-quiet) solid currentColor; object-fit: cover; }
+.wi-action-dock__core-right > button { min-width: 2rem; min-height: 2rem; padding: .25rem .5rem; }
+.wi-action-dock__core-right > .wi-primary-action { min-width: 4.5rem; min-height: 2.15rem; }
 .wi-action-dock__core.is-empty {
   grid-template-columns: minmax(0, 1fr);
   grid-template-areas: none;
   min-height: 2.5rem;
   padding-block: var(--wi-space-1);
 }
-.wi-action-dock__core > img { grid-area: portrait; width: 2rem; height: 2rem; border: var(--wi-border-quiet) solid currentColor; object-fit: cover; }
 .wi-action-dock__core > .wi-empty-state { grid-column: 1 / -1; display: flex; gap: var(--wi-space-2); align-items: center; min-height: 2rem; padding: .25rem .5rem; color: var(--wi-color-on-strong); }
 .wi-action-dock__core > .wi-empty-state > span { color: var(--wi-color-on-strong-muted); }
-.wi-action-dock__identity { grid-area: identity; display: grid; min-width: 0; }
+.wi-action-dock__identity { display: grid; min-width: 0; }
 .wi-action-dock__identity button { min-height: 0; padding: 0; overflow: hidden; border: 0; color: inherit; background: none; font-family: var(--wi-font-heading); text-align: start; text-overflow: ellipsis; white-space: nowrap; }
 .wi-action-dock__identity span,
 .wi-action-dock__weapon span { color: var(--wi-color-on-strong-muted); font-size: .72rem; }
-.wi-action-dock__urgent { grid-area: urgent; display: flex; gap: var(--wi-space-1); }
+.wi-action-dock__urgent { display: flex; gap: var(--wi-space-1); }
 .wi-action-dock__urgent span { padding: .15rem .35rem; border: var(--wi-border-quiet) solid var(--wi-color-on-strong-muted); font-size: .72rem; white-space: nowrap; }
-.wi-action-dock__hotbar-reserve { grid-area: hotbar; min-width: 33rem; min-height: 5.5rem; pointer-events: none; }
-.wi-action-dock__weapon { grid-area: weapon; display: grid; min-width: 0; }
+.wi-action-dock__hotbar-reserve { grid-area: hotbar; width: var(--wi-hotbar-reserve-width, 33rem); min-width: 0; min-height: 5.5rem; pointer-events: none; }
+.wi-action-dock__weapon { display: grid; min-width: 0; }
 .wi-action-dock__weapon strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.wi-action-dock__core > button { min-width: 2rem; min-height: 2rem; padding: .25rem .5rem; }
-.wi-action-dock__core > .wi-primary-action { min-width: 4.5rem; min-height: 2.15rem; }
-.wi-action-dock__core > .wi-primary-action { grid-area: primary; }
-.wi-action-dock__core > button[data-action="openActor"] { grid-area: sheet; }
-.wi-action-dock__core > .wi-action-dock__minimize-toggle { grid-area: collapse; }
 .wi-action-dock__minimize-toggle { white-space: nowrap; }
 .wi-action-dock__drawer-tabs {
   display: flex;
@@ -466,9 +471,10 @@
   grid-template-columns: minmax(9rem, 1fr) minmax(6rem, auto) minmax(11rem, 1fr) auto;
   gap: var(--wi-space-2);
   align-items: center;
-  min-height: 2.5rem;
-  padding: .25rem var(--wi-space-3);
-  border-bottom: var(--wi-border-quiet) solid var(--wi-color-divider);
+  min-height: var(--wi-row-min-compact);
+  padding: var(--wi-row-padding-block) var(--wi-row-padding-inline);
+  border: var(--wi-row-border-width) solid var(--wi-color-divider);
+  border-radius: var(--wi-row-radius);
 }
 .wi-dock-response-row:nth-child(even) { background: var(--wi-color-row-alt); }
 .wi-dock-response-row.is-unavailable { color: var(--wi-color-ink-muted); }
@@ -477,11 +483,12 @@
 .witch-iron-combat-hud.wi-hud-minimized .wi-action-dock__drawer-tabs,
 .witch-iron-combat-hud.wi-hud-minimized .wi-action-dock__drawer { display: none; }
 .witch-iron-combat-hud.wi-hud-minimized .wi-action-dock__core {
-  grid-template-columns: minmax(15rem, 1fr) auto;
-  grid-template-areas: "hotbar collapse";
+  grid-template-columns: minmax(0, 1fr) var(--wi-hotbar-reserve-width, 33rem) minmax(0, 1fr);
+  grid-template-areas: "left hotbar right";
   min-height: 3.25rem;
 }
-.witch-iron-combat-hud.wi-hud-minimized .wi-action-dock__core > :not(.wi-action-dock__hotbar-reserve):not(.wi-action-dock__minimize-toggle) { display: none; }
+.witch-iron-combat-hud.wi-hud-minimized .wi-action-dock__core > :not(.wi-action-dock__hotbar-reserve):not(.wi-action-dock__core-right) { display: none; }
+.witch-iron-combat-hud.wi-hud-minimized .wi-action-dock__core-right > :not(.wi-action-dock__minimize-toggle) { display: none; }
 .witch-iron-combat-hud.wi-hud-minimized .wi-action-dock__minimize-toggle,
 #hotbar > .wi-dock-recovery-control {
   position: absolute;
@@ -510,7 +517,7 @@ body.wi-integrated-hotbar #ui-bottom #hotbar {
   --hotbar-size: 42px;
   position: fixed !important;
   z-index: 101;
-  inset: auto auto .35rem var(--wi-hotbar-center-x, calc((100vw - 19rem) / 2)) !important;
+  inset: auto auto .35rem var(--wi-hotbar-center-x, 50vw) !important;
   display: flex !important;
   margin: 0;
   padding: 0;
@@ -535,21 +542,33 @@ body.wi-integrated-hotbar #ui-bottom {
 body.wi-integrated-hotbar #ui-bottom #hotbar { pointer-events: auto; }
 
 /* The persistent Campaign Clock is an instrument, not a document. */
-.campaign-clock-panel { min-width: 22rem; }
+.campaign-clock-panel { max-width: calc(100vw - 16px); }
 .campaign-clock-panel .window-header { min-height: 1.65rem; }
 .campaign-clock-panel .window-header :is(button, .window-control) { color: var(--wi-color-on-strong); opacity: 1; }
 .campaign-clock-panel,
 .campaign-clock-panel .window-content,
-.campaign-clock-panel .wi-clock-content { overflow: visible !important; }
-.campaign-clock-panel .wi-clock-content { display: flex; gap: var(--wi-space-2); align-items: center; padding: .3rem .45rem; border-top: var(--wi-border-strong) solid var(--wi-color-accent); }
-.campaign-clock-panel .wi-clock-value { display: flex; flex: 1; gap: var(--wi-space-2); align-items: baseline; white-space: nowrap; }
+.campaign-clock-panel .wi-clock-content { overflow: hidden; }
+.campaign-clock-panel .wi-clock-content { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: var(--wi-space-2); align-items: center; padding: .3rem .45rem; border-top: var(--wi-border-strong) solid var(--wi-color-accent); }
+.campaign-clock-panel .wi-clock-value { display: flex; min-width: 0; gap: var(--wi-space-2); align-items: baseline; white-space: nowrap; }
 .campaign-clock-panel .wi-clock-value strong { text-transform: none; }
-.campaign-clock-panel .wi-clock-value > span:last-child { color: var(--wi-color-ink-muted); font-size: .75rem; }
+.campaign-clock-panel .wi-clock-value > span:last-child { min-width: 0; overflow: hidden; color: var(--wi-color-ink-muted); font-size: .75rem; text-overflow: ellipsis; }
 .campaign-clock-panel .wi-clock-separator { color: var(--wi-color-accent); }
-.campaign-clock-panel .wi-clock-detail { position: relative; }
-.campaign-clock-panel .wi-clock-detail summary { display: grid; place-items: center; width: 1.75rem; height: 1.75rem; cursor: pointer; list-style: none; }
-.campaign-clock-panel .wi-clock-detail > span { position: absolute; z-index: calc(var(--wi-z-overlay) + 1); inset: calc(100% + .25rem) 0 auto auto; width: max-content; max-width: 20rem; padding: var(--wi-space-2); border: var(--wi-border-quiet) solid var(--wi-color-border); background: var(--wi-color-surface-raised); box-shadow: var(--wi-shadow-raised); }
-.campaign-clock-panel .wi-clock-actions { display: flex; gap: var(--wi-space-1); }
+.campaign-clock-panel .wi-clock-help { display: grid; place-items: center; width: 2rem; min-width: 2rem; height: 2rem; min-height: 2rem; margin: 0; padding: 0; }
+.wi-clock-help-popover {
+  position: fixed;
+  z-index: calc(var(--wi-z-overlay) + 1);
+  inset: 8px 8px auto auto;
+  width: max-content;
+  max-width: min(20rem, calc(100vw - 16px));
+  margin: 0;
+  padding: var(--wi-space-2);
+  border: var(--wi-border-quiet) solid var(--wi-color-border);
+  color: var(--wi-color-ink);
+  background: var(--wi-color-surface-raised);
+  box-shadow: var(--wi-shadow-raised);
+}
+.wi-clock-help-popover:not(:popover-open) { display: none; }
+.campaign-clock-panel .wi-clock-actions { display: flex; flex-wrap: wrap; justify-content: end; gap: var(--wi-space-1); }
 .campaign-clock-panel .wi-clock-actions button { display: inline-flex; gap: .3rem; align-items: center; width: auto; min-width: 2rem; min-height: 2rem; margin: 0; padding: .2rem .5rem; }
 
 /* Semantic location cards replace the legacy silhouette. */
@@ -604,7 +623,7 @@ body.wi-integrated-hotbar #ui-bottom #hotbar { pointer-events: auto; }
 }
 
 /* GM task command center */
-.gm-hub-shell.is-harm-prototype { grid-template-rows: auto minmax(0, 1fr); }
+.gm-hub-shell.is-harm-prototype { grid-template-rows: auto auto minmax(0, 1fr); }
 .gm-hub-shell.is-harm-prototype .gm-hub-body { padding: 0; }
 .gm-hub-shell.is-harm-prototype .gm-hub-tabs { display: flex; min-height: 2.1rem; overflow-x: auto; }
 .gm-hub-shell.is-harm-prototype .gm-hub-tabs button { flex: 0 0 auto; min-height: 2.1rem; padding: .2rem .65rem; }
@@ -661,7 +680,7 @@ body.wi-integrated-hotbar #ui-bottom #hotbar { pointer-events: auto; }
 .wi-shop-browser > header input { width: min(22rem, 45%); }
 .wi-shop-workflow[data-task="buy"] .wi-shop-stage { grid-template-columns: minmax(22rem, 1fr) minmax(18rem, .45fr); }
 .wi-shop-results { display: grid; align-content: start; }
-.wi-shop-result { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: var(--wi-space-2); align-items: center; padding: var(--wi-space-2); border-bottom: var(--wi-border-quiet) solid var(--wi-color-divider); background: var(--wi-color-surface-raised); }
+.wi-shop-result { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: var(--wi-space-2); align-items: center; min-height: var(--wi-row-min-standard); padding: var(--wi-row-padding-block) var(--wi-row-padding-inline); border: var(--wi-row-border-width) solid var(--wi-color-divider); border-radius: var(--wi-row-radius); background: var(--wi-color-surface-raised); }
 .wi-shop-result:nth-child(even) { background: var(--wi-color-row-alt); }
 .wi-shop-result.is-selected { border-inline-start: var(--wi-border-frame) solid var(--wi-color-accent); }
 .wi-shop-inspector { display: grid; align-content: start; gap: var(--wi-space-3); padding: var(--wi-space-4); border-inline-start: var(--wi-border-strong) solid var(--wi-color-frame); background: var(--wi-color-surface-raised); overflow: auto; }
@@ -885,16 +904,15 @@ body.wi-integrated-hotbar #ui-bottom #hotbar { pointer-events: auto; }
   .wi-shop-cart { grid-template-columns: 1fr; }
 }
 @media (max-width: 1200px) {
-  .campaign-clock-panel { min-width: 19rem; }
   .campaign-clock-panel .wi-clock-value > :is(.wi-clock-separator, span:last-child) { display: none; }
   .wi-action-dock__core {
-    grid-template-columns: 2rem minmax(6rem, 1fr) 19.875rem auto auto auto;
-    grid-template-areas: "portrait identity hotbar primary sheet collapse";
+    grid-template-columns: minmax(0, 1fr) var(--wi-hotbar-reserve-width, 19.875rem) minmax(0, 1fr);
+    grid-template-areas: "left hotbar right";
     min-height: 6.25rem;
   }
   .wi-action-dock__urgent,
   .wi-action-dock__weapon { display: none; }
-  .wi-action-dock__hotbar-reserve { min-width: 19.875rem; min-height: 5.5rem; }
+  .wi-action-dock__hotbar-reserve { min-height: 5.5rem; }
   .wi-action-dock__drawer-tabs { justify-content: start; overflow-x: auto; }
   .wi-action-dock__drawer-tabs button { flex: 0 0 auto; }
   body.wi-integrated-hotbar #hotbar #action-bar {

@@ -379,9 +379,10 @@
   gap: var(--wi-space-2);
   align-items: center;
   min-width: 0;
-  padding: var(--wi-space-2) var(--wi-space-3);
-  border: var(--wi-border-quiet) solid var(--wi-color-divider);
-  border-top: 0;
+  min-height: var(--wi-row-min-standard);
+  padding: var(--wi-row-padding-block) var(--wi-row-padding-inline);
+  border: var(--wi-row-border-width) solid var(--wi-color-divider);
+  border-radius: var(--wi-row-radius);
   background: var(--wi-color-surface-raised);
 }
 .wi-catalog-row:nth-child(even) { background: var(--wi-color-row-alt); }

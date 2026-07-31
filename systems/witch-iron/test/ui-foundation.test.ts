@@ -174,7 +174,11 @@ test("proof surfaces expose stable semantic component and accessibility contract
   assert.match(anatomy, /data-wi-component="wi-anatomy-map"/);
   assert.match(anatomy, /data-wi-component="wi-anatomy-text-fallback"/);
   assert.match(showroom, /data-wi-surface="wi-component-showroom"/);
-  assert.match(showroom, /disabled title="No legal target">Disabled/);
+  assert.match(showroom, /disabled aria-describedby="wi-showroom-disabled-reason">Disabled/);
+  assert.match(showroom, /data-state="pending"/);
+  assert.match(showroom, /data-state="success"/);
+  assert.match(showroom, /data-state="warning"/);
+  assert.match(showroom, /data-state="error"/);
   for (const component of [
     "wi-action-footer",
     "wi-field",
@@ -201,7 +205,10 @@ test("grouped response prompts preserve every request as an ordered queue", asyn
   const actions = await readFile(new URL("../src/chat/combat-actions.ts", import.meta.url), "utf8");
   assert.match(actions, /requests\.slice\(1\)/);
   assert.match(actions, /pendingResponsePrompts\.set\(request\.key, request\)/);
-  assert.match(actions, /first\.origin\?\.focus\(\)/);
+  assert.match(actions, /restoreUiFocus\(first\.origin, persistentCard\)/);
+  assert.match(actions, /focusOpenResponsePrompt/);
+  assert.match(actions, /deferredResponsePromptMessageUuids/);
+  assert.doesNotMatch(actions, /deliveredResponsePrompts\.delete\(request\.key\)/);
 });
 
 test("visual candidate audit enforces complete, correctly sized, non-duplicate triads and neutral proofs", async () => {

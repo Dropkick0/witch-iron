@@ -10,7 +10,7 @@ import type {
 export const RULE_DEFINITION_SCHEMA_VERSION = 1 as const;
 export const RULE_EVALUATION_SCHEMA_VERSION = 1 as const;
 export const RESOLUTION_RECORD_SCHEMA_VERSION = 1 as const;
-export const RULE_REGISTRY_VERSION = "1.6.0" as const;
+export const RULE_REGISTRY_VERSION = "1.6.1" as const;
 
 export const RULE_KEYS = Object.freeze([
   "condition.pain.checkTarget",
@@ -347,7 +347,7 @@ export interface RuleEvaluationTraceV1 {
 export interface RuleEvaluationResultV1 {
   schemaVersion: 1;
   evaluationId: string;
-  registryVersion: "1.6.0";
+  registryVersion: "1.6.1";
   contextId: string;
   contextDigest: string;
   evaluationKind: RuleEvaluationKind;

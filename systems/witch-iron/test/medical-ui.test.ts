@@ -48,7 +48,8 @@ test("Medicine Actor tab and Disease Item sheet expose structured state without 
   assert.match(injury, /resolvedEffectsJson/);
   assert.match(sheetSource, /id: "medicine"/);
   assert.match(sheetSource, /openMedicalCheck/);
-  assert.match(sheetSource, /MEDICAL_CHECK_STAT_IDS.*"score"/);
+  assert.doesNotMatch(sheetSource, /MEDICAL_CHECK_STAT_IDS.*"score"/);
+  assert.match(sheetSource, /const MEDICAL_CHECK_STAT_IDS[\s\S]*"intelligence"/);
   assert.match(sheetSource, /openMedicalCheck\(treatment, practitioner, statId, true, \(\) => void \(this as any\)\.render\(\)\)/);
   assert.match(sheetSource, /onComplete\?\.\(\)/);
   assert.match(sheetSource, /isPermissionRejection\(message\).*ui\.notifications\.warn/s);
@@ -73,7 +74,9 @@ test("GM Hub and HUD provide compact Disease and treatment visibility", async ()
   assert.match(hubSource, /Each explicit contact receives the universal Check Builder/);
   assert.match(hubSource, /purpose: "quarrel"/);
   assert.match(hubSource, /openNextContagionCheck/);
-  assert.match(hubSource, /actor\.type === "npc"[\s\S]*\["score"\]/);
+  assert.doesNotMatch(hubSource, /actor\.type === "npc"[\s\S]*\["score"\]/);
+  assert.match(hubSource, /function hardshipStats[\s\S]*return \["robustness", "willpower", "muscle"/);
+  assert.match(hubSource, /createCommandId\(\)/);
   assert.doesNotMatch(hubSource, /Provide the persisted Hardship Check ChatMessage UUID/);
 });
 

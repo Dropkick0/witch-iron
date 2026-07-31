@@ -21,6 +21,7 @@ export interface WitchIronThemeApi {
 
 const themes = new Map<string, WitchIronThemeDefinition>();
 let showroom: ComponentShowroom | undefined;
+export { announceUiStatus, isVisibleFocusTarget, restoreUiFocus, setAsyncControlState } from "./ui-interactions.ts";
 
 function validTheme(definition: WitchIronThemeDefinition): WitchIronThemeDefinition {
   const id = String(definition.id ?? "").trim();

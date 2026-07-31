@@ -49,6 +49,29 @@ test("preview discovers only applicable required Conditions, equipped Items, and
   assert.ok(preview.options.every((option) => option.selection === "required"));
 });
 
+test("NPC Checks always use NPC Score while preserving the selected conceptual Ability", () => {
+  const value = actor();
+  value.type = "npc";
+  value.system.stats = { score: 63 };
+  value.system.conditions = [];
+  const npcContext: CheckContext = {
+    actorUuid: value.uuid,
+    statId: "score",
+    requestedStatId: "intelligence",
+    purpose: "quarrel",
+    tags: ["mental"],
+  };
+  const preview = previewCheck(value, npcContext);
+  assert.equal(preview.baseTarget, 63);
+  assert.equal(preview.finalTarget, 63);
+  const setup = assembleCheck(value, npcContext, {
+    sourceRevision: preview.sourceRevision,
+    selectedModifierIds: preview.defaultModifierIds,
+  }, { isGM: true });
+  assert.equal(setup.context.statId, "score");
+  assert.equal(setup.context.requestedStatId, "intelligence");
+});
+
 test("medical Check purposes discover carried tools and Advanced Surgery fails closed without Surgery Tools", () => {
   const value = actor();
   const blade = value.items.get("blade");

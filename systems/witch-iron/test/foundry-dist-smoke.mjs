@@ -119,7 +119,7 @@ for (const pack of manifest.packs) {
   }
 }
 
-assert.equal(game.witchIron.api.version, "1.6.0");
+assert.equal(game.witchIron.api.version, "1.6.1");
 assert.equal(typeof game.witchIron.api.combat.workflowForMessage, "function");
 assert.equal(typeof game.witchIron.api.combat.legalActionsForWorkflow, "function");
 assert.equal(typeof game.witchIron.api.combat.resolveDamagePreview, "function");

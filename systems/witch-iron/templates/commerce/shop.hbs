@@ -21,7 +21,7 @@
           <select data-commerce-subgroup aria-label="Table subgroup"><option value="">All table groups</option>{{#each subgroups}}<option value="{{value}}" {{#if active}}selected{{/if}}>{{value}}</option>{{/each}}</select>
           <div class="wi-commerce-list wi-shop-results">
             {{#each entries}}
-              <article class="wi-shop-result{{#if selected}} is-selected{{/if}}" data-commerce-row data-search="{{search}}">
+              <article class="wi-shop-result{{#if selected}} is-selected{{/if}}" data-wi-row data-commerce-row data-search="{{search}}">
                 <button type="button" class="wi-item-identity" data-action="inspect" data-catalog-id="{{id}}"><strong>{{name}}</strong><span>{{subgroup}} · {{priceSilver}}s · {{encumbrance}} Enc</span><small>{{qualityLabel}}</small></button>
                 {{#if availabilityLabel}}<button type="button" class="wi-lock-action" data-action="resolveRestriction" data-catalog-id="{{id}}" title="{{availabilityLabel}}"><i class="fa-solid fa-lock"></i></button>{{/if}}
                 {{#if service}}<button type="button" data-action="selectService" data-catalog-id="{{id}}" class="{{#if selected}}active{{/if}}">{{#if selected}}Selected{{else}}Hire{{/if}}</button>
@@ -32,7 +32,7 @@
               {{#if hiredServices.length}}
                 <details class="wi-shop-services">
                   <summary>Hired services ({{hiredServices.length}})</summary>
-                  {{#each hiredServices}}<div class="wi-item-row"><strong>{{serviceName}}</strong><span>{{upkeepLabel}}</span></div>{{/each}}
+                  {{#each hiredServices}}<div class="wi-item-row" data-wi-row><strong>{{serviceName}}</strong><span>{{upkeepLabel}}</span></div>{{/each}}
                 </details>
               {{/if}}
             </section>
@@ -49,7 +49,7 @@
         </aside>
       {{else if isSell}}
         <section class="wi-shop-single-task"><header><h2>Sell from Inventory</h2><p>State that will be removed is disclosed before the sale.</p></header><div class="wi-commerce-list">
-          {{#each sellable}}<article class="wi-shop-result"><div class="wi-item-identity"><strong>{{name}}</strong><span>{{quantity}} owned · {{location}} · {{listedCostSilver}}s each</span>{{#if warningLabel}}<small class="wi-warning">{{warningLabel}}</small>{{/if}}</div><span>{{encumbrance}} Enc</span><div class="wi-quantity"><button type="button" data-action="removeSell" data-item-id="{{itemId}}" aria-label="Remove one">−</button><output>{{selected}}</output><button type="button" data-action="addSell" data-item-id="{{itemId}}" aria-label="Sell one">+</button></div></article>
+          {{#each sellable}}<article class="wi-shop-result" data-wi-row><div class="wi-item-identity"><strong>{{name}}</strong><span>{{quantity}} owned · {{location}} · {{listedCostSilver}}s each</span>{{#if warningLabel}}<small class="wi-warning">{{warningLabel}}</small>{{/if}}</div><span>{{encumbrance}} Enc</span><div class="wi-quantity"><button type="button" data-action="removeSell" data-item-id="{{itemId}}" aria-label="Remove one">−</button><output>{{selected}}</output><button type="button" data-action="addSell" data-item-id="{{itemId}}" aria-label="Sell one">+</button></div></article>
           {{else}}<p class="wi-empty-state"><strong>Nothing is available to sell.</strong><span>Stored and protected Items may not be eligible.</span></p>{{/each}}
         </div></section>
       {{else}}

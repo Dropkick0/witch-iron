@@ -1364,7 +1364,7 @@ function participant(actor: FoundryActorDocument, role: CombatParticipantRole, s
 }
 
 function actorCheckTarget(actor: FoundryActorDocument, statId: ActorCheckStatId): number {
-  if (statId === "score") {
+  if (actor.type === "npc" || statId === "score") {
     const score = actor.system.stats?.score;
     if (score === undefined) throw new Error(`${actor.name} has no NPC Score.`);
     return Number(score);

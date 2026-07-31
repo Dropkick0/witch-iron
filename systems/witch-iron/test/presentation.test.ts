@@ -40,7 +40,9 @@ test("Line Dashboard and Campaign Clock expose the authorized foundation without
   assert.match(clock, /^<section\b/); assert.match(clock, /This changes campaign time only|Time changes do not resolve/);
   assert.match(clock, /Show campaign phase and calendar detail/);
   assert.match(clock, /<strong>Phase:<\/strong> \{\{phaseLabel\}\}/);
-  assert.match(css, /\.campaign-clock-panel \.window-content[\s\S]*overflow: visible !important/);
+  assert.doesNotMatch(css, /\.campaign-clock-panel \.window-content\s*\{[^}]*overflow:\s*visible/);
+  assert.match(clock, /popovertarget="witch-iron-clock-help"/);
+  assert.match(clock, /popover="auto"/);
   assert.match(css, /\.wi-line-dashboard/); assert.match(css, /@container wi-app \(max-width: 699px\)/);
   const clockSource = await readFile(new URL("../src/campaign-clock.ts", import.meta.url), "utf8");
   assert.match(clockSource, /position:\s*\{[^}]*left:\s*\d+/s);

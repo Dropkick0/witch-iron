@@ -22,6 +22,7 @@ import { openTrappingsShop } from "../commerce-app.ts";
 import { buildActorInventoryProjection } from "../inventory-state.ts";
 import { defaultDiseaseData } from "../medical-state.ts";
 import { openMonsterQuickInspect } from "../monster-quick-inspect.ts";
+import { bindContextualConditionLocations } from "../ui-interactions.ts";
 
 const ActorSheetBase = foundry.applications.api.HandlebarsApplicationMixin(
   foundry.applications.sheets.ActorSheetV2,
@@ -35,7 +36,7 @@ const HIT_LOCATIONS: HitLocation[] = [
   "leftLeg",
   "rightLeg",
 ];
-const MEDICAL_CHECK_STAT_IDS: readonly ActorCheckStatId[] = ["score", ...ABILITY_IDS];
+const MEDICAL_CHECK_STAT_IDS: readonly ActorCheckStatId[] = [...ABILITY_IDS];
 
 function medicalStatOptions(defaultId: ActorCheckStatId): string {
   return MEDICAL_CHECK_STAT_IDS.map((id) =>
@@ -172,7 +173,7 @@ async function applyConditionFromSheet(
   const row = target.closest<HTMLElement>("[data-condition-entry]");
   const id = row?.querySelector<HTMLSelectElement>("[data-condition-id]")?.value as RatedConditionId;
   const rating = Number(row?.querySelector<HTMLInputElement>("[data-condition-rating]")?.value);
-  const locationValue = row?.querySelector<HTMLSelectElement>("[data-condition-location]")?.value;
+  const locationValue = id === "trauma" ? row?.querySelector<HTMLSelectElement>("[data-condition-location]")?.value : undefined;
   if (!RATED_CONDITION_IDS.includes(id) || !Number.isInteger(rating) || rating < 1) {
     return ui.notifications.error("Choose a Condition and enter a positive whole-number rating.");
   }
@@ -273,7 +274,7 @@ async function startMedicalTreatment(
   if (!practitioners.length) return ui.notifications.error("No owned practitioner is available.");
   const actorOptions = practitioners.map((candidate) =>
     `<option value="${escapeHtml(candidate.uuid)}"${candidate.uuid === this.actor.uuid ? " selected" : ""}>${escapeHtml(candidate.name)}</option>`).join("");
-  const statOptions = medicalStatOptions(this.actor.type === "npc" ? "score" : "intelligence");
+  const statOptions = medicalStatOptions("intelligence");
   const surgeryControls = kind !== "medicalAid"
     ? `<fieldset><legend>Team</legend><label><input type="radio" name="team" value="none" checked> None</label><label><input type="radio" name="team" value="extraHands"> Extra Hands</label><label><input type="radio" name="team" value="trainedTeam"> Trained Team</label>
          <label>Helper Actor <select name="helperActorUuid"><option value="">Choose when using Extra Hands</option>${actorOptions}</select></label>
@@ -386,7 +387,7 @@ async function continueMedicalTreatment(
   const options = practitioners.map((candidate) =>
     `<option value="${escapeHtml(candidate.uuid)}"${candidate.uuid === treatment.practitionerActorUuid ? " selected" : ""}>${escapeHtml(candidate.name)}</option>`).join("");
   const defaultPractitioner = practitioners.find((candidate) => candidate.uuid === treatment.practitionerActorUuid);
-  const statOptions = medicalStatOptions(defaultPractitioner?.type === "npc" ? "score" : "intelligence");
+  const statOptions = medicalStatOptions("intelligence");
   const fields = await requestFields("Prepare After Care",
     `<label>Provider <select name="practitionerActorUuid">${options}</select></label><label>Check Ability <select name="statId">${statOptions}</select></label>`,
     "Begin After Care");
@@ -412,7 +413,7 @@ async function continuePrimaryMedicalTreatment(
     return ui.notifications.error("Only the practitioner owner or GM may begin this Check.");
   }
   const fields = await requestFields("Begin Treatment Check",
-    `<label>Check Ability <select name="statId">${medicalStatOptions(practitioner.type === "npc" ? "score" : "intelligence")}</select></label>`,
+    `<label>Check Ability <select name="statId">${medicalStatOptions("intelligence")}</select></label>`,
     "Begin Check");
   if (!fields) return;
   const statId = fields.statId as ActorCheckStatId;
@@ -578,11 +579,12 @@ async function applyDiseaseTreatment(
     : `<p class="hint">${disease.diseaseId === "rotfever"
       ? "Rotfever may use a carried Plague Mask. Other evidence requires GM attestation."
       : "This canonical remedy requires a GM attestation."}</p>`;
+  const treatmentNightId = createCommandId();
   const values = await requestFields("Prepare Disease Treatment",
     `<p><strong>${escapeHtml(String(disease.name))}</strong> · ${Number(disease.currentHits)} Hits</p>
-     <label>Night ID <input name="nightId" required maxlength="80"></label>
      <label>Practitioner <select name="practitionerActorUuid">${practitionerOptions}</select></label>
-     <label>Evidence Item <select name="itemUuid">${evidenceOptions}</select></label>${attestation}`, "Apply Treatment");
+     <label>Evidence Item <select name="itemUuid">${evidenceOptions}</select></label>${attestation}
+     <details class="wi-local-disclosure" data-wi-level="advanced"><summary>Advanced / Audit</summary><label>Night ID <input name="nightId" required maxlength="80" value="${escapeHtml(treatmentNightId)}"></label></details>`, "Apply Treatment");
   if (!values?.nightId?.trim()) return;
   const nightId = values.nightId.trim();
   const practitioner = practitioners.find((candidate) => candidate.uuid === values.practitionerActorUuid);
@@ -608,8 +610,9 @@ async function resolveDiseaseNight(
   event.preventDefault();
   const diseaseItemUuid = target.dataset.itemUuid;
   if (!diseaseItemUuid) return;
+  const diseaseNightId = createCommandId();
   const values = await requestFields("Resolve Disease Night",
-    `<label>Night ID <input name="nightId" required maxlength="80"></label><label>Hardship Ability <select name="statId">${ABILITY_IDS.map((id) => `<option value="${id}"${id === "robustness" ? " selected" : ""}>${label(id)}</option>`).join("")}</select></label>`,
+    `<label>Hardship Ability <select name="statId">${ABILITY_IDS.map((id) => `<option value="${id}"${id === "robustness" ? " selected" : ""}>${label(id)}</option>`).join("")}</select></label><details class="wi-local-disclosure" data-wi-level="advanced"><summary>Advanced / Audit</summary><label>Night ID <input name="nightId" required maxlength="80" value="${escapeHtml(diseaseNightId)}"></label></details>`,
     "Begin Nightly Check");
   if (!values?.nightId?.trim()) return;
   const nightId = values.nightId.trim();
@@ -662,13 +665,14 @@ async function careForCondition(
     compatible[conditionId]?.includes(String(item.system.catalogId ?? ""))
     && item.system.inventoryLocation !== "stored"
     && Number(item.system.quantity ?? 1) > 0);
+  const conditionIntervalId = createCommandId();
   const values = await requestFields(`Care for ${label(conditionId)}`,
     `<label>Method <select name="method"><option value="direct">Action · reduce by 2</option><option value="check">Suitable Check · reduce 1 per Hit</option></select></label>
      <label>Medical tool <select name="toolItemUuid"><option value="">No Item</option>${tools.map((item) =>
        `<option value="${escapeHtml(item.uuid)}">${escapeHtml(item.name)}</option>`).join("")}</select></label>
      <label>Condition source <select name="sourceContributionId">${sourceOptions}</select></label>
-     ${conditionId === "fatigue" ? '<label>Stable day ID <input name="intervalId" maxlength="80"></label>' : ""}
-     <label>Check Ability <select name="statId">${ABILITY_IDS.map((id) => `<option value="${id}"${id === "intelligence" ? " selected" : ""}>${label(id)}</option>`).join("")}</select></label>`,
+     <label>Check Ability <select name="statId">${ABILITY_IDS.map((id) => `<option value="${id}"${id === "intelligence" ? " selected" : ""}>${label(id)}</option>`).join("")}</select></label>
+     ${conditionId === "fatigue" ? `<details class="wi-local-disclosure" data-wi-level="advanced"><summary>Advanced / Audit</summary><label>Stable day ID <input name="intervalId" maxlength="80" value="${escapeHtml(conditionIntervalId)}"></label></details>` : ""}`,
     "Continue");
   if (!values) return;
   const execute = async (checkReceiptUuid?: string) => {
@@ -1032,7 +1036,7 @@ async function lineSimpleAction(this: LineSheet, event: PointerEvent, target: HT
     return;
   }
   if (action === "addMember") {
-    const values = await requestFields("Add Line Member", '<label>Name snapshot <input name="name" required></label><label>Actor UUID (optional) <input name="actorUuid"></label><label>Lifecycle <select name="lifecycle"><option value="candidate">Candidate</option><option value="active">Active</option><option value="dead">Dead</option><option value="retired">Retired</option><option value="missing">Missing</option><option value="mutatedBeyondPlay">Mutated Beyond Play</option><option value="otherwiseLost">Otherwise Lost</option></select></label><label>Lineage IDs, comma separated <input name="lineages"></label><label>Tier snapshot <input name="tier" type="number" min="0" max="10"></label>', "Add Member");
+    const values = await requestFields("Add Line Member", '<label>Name snapshot <input name="name" required></label><label>Lifecycle <select name="lifecycle"><option value="candidate">Candidate</option><option value="active">Active</option><option value="dead">Dead</option><option value="retired">Retired</option><option value="missing">Missing</option><option value="mutatedBeyondPlay">Mutated Beyond Play</option><option value="otherwiseLost">Otherwise Lost</option></select></label><label>Tier snapshot <input name="tier" type="number" min="0" max="10"></label><details class="wi-local-disclosure" data-wi-level="advanced"><summary>Advanced / Audit</summary><label>Actor UUID (optional) <input name="actorUuid"></label><label>Lineage IDs, comma separated <input name="lineages"></label></details>', "Add Member");
     if (values) await report(await api().commands.execute({ type: "line.member.add", commandId: createCommandId(), lineActorUuid: this.actor.uuid, expectedRevision: revision, displayName: values.name ?? "", lifecycle: values.lifecycle as any, ...(values.actorUuid ? { actorUuid: values.actorUuid.trim() } : {}), ...(values.lineages ? { lineageIds: values.lineages.split(",").map((value) => value.trim()).filter(Boolean) as LineageId[] } : {}), ...(values.tier ? { tier: Number(values.tier) } : {}) }));
     return;
   }
@@ -1157,7 +1161,9 @@ abstract class WitchIronActorSheet extends ActorSheetBase {
     // Foundry disables controls on non-editable document forms, so explicitly
     // restore only this non-mutating action for observers.
     requestAnimationFrame(() => {
-      (this as unknown as { element: HTMLElement }).element
+      const element = (this as unknown as { element: HTMLElement }).element;
+      bindContextualConditionLocations(element);
+      element
         .querySelectorAll<HTMLButtonElement>('[data-action="openMonsterInspect"]')
         .forEach((button: HTMLButtonElement) => { button.disabled = false; });
     });

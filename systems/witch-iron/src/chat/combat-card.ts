@@ -7,7 +7,7 @@ export function renderCombatWorkflowCard(record: CombatWorkflowRecord): string {
   const location = record.location;
   const wear = record.battleWear;
   const controls = phaseControls(record);
-  return `<article class="witch-iron chat-card wi-chat-card combat-workflow-card" data-wi-surface="${combatSurface(record)}" data-wi-component="wi-chat-card" data-workflow-id="${escape(record.workflowId)}" data-revision="${record.revision}">
+  return `<article class="witch-iron chat-card wi-chat-card combat-workflow-card" tabindex="-1" data-wi-surface="${combatSurface(record)}" data-wi-component="wi-chat-card" data-workflow-id="${escape(record.workflowId)}" data-revision="${record.revision}">
     <h2 class="wi-black-bar wi-combat-phase">${phaseBar(record)}</h2>
     <header class="wi-combat-header">${duel(record)}</header>
     ${checkStrip(record)}
@@ -107,10 +107,13 @@ function duel(record: CombatWorkflowRecord): string {
 function duelist(value: CombatParticipant, role: CombatParticipantRole, record: CombatWorkflowRecord): string {
   const acting = record.actingAttacker === role ? "Attacker" : record.actingDefender === role ? "Defender" : role === "initiator" ? "Initiator" : "Opposition";
   const result = role === "initiator" ? record.initiatorCheck : record.oppositionCheck;
+  const primaryName = value.tokenName ?? value.actorName;
+  const secondaryActor = value.tokenName && value.tokenName !== value.actorName ? `<small>${escape(value.actorName)}</small>` : "";
   return `<section class="wi-combat-duelist" data-wi-check-role="${role}" title="${result ? "Right-click to modify this Check" : "Awaiting Check"}">
     <img src="icons/svg/mystery-man.svg" data-wi-participant-portrait data-actor-uuid="${escape(value.actorUuid)}" alt="Portrait of ${escape(value.actorName)}">
     <span class="wi-combat-role">${acting}</span>
-    <strong>${escape(value.actorName)}</strong>
+    <strong>${escape(primaryName)}</strong>
+    ${secondaryActor}
     <small>${value.weaponName ? escape(value.weaponName) : "Unarmed"}</small>
     ${result ? `<span class="wi-combat-roll"><b class="wi-number">${result.roll}</b>${record.checkEdits?.[role] ? "*" : ""} / ${result.modifiedTarget}% · <b class="wi-number">${signed(result.hits)}</b> Hits</span>` : `<span class="wi-combat-roll">Awaiting roll</span>`}
   </section>`;

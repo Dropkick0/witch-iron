@@ -72,7 +72,11 @@ Descendant and NPC sheets use Foundry V14's `ActorSheetV2`; Weapon, Armor, and I
 
 Combat cards use a reusable anatomical decision surface. Defender location selection and attacker path adjustment are client-local drafts until their explicit confirmation dispatches the appropriate revision-checked command. The selector consumes the canonical rules adjacency graph and combat profiles; it does not persist previews or reconstruct state from HTML.
 
-The lower-left Combat Readiness HUD is a frameless V14 `ApplicationV2`. It resolves owned controlled tokens, falls back to the user's assigned character, and renders only canonical combat-profile data. Actor, Item, Token, control, canvas, and user hooks schedule a debounced read-only refresh. Client settings control visibility and compact scale. The HUD never mutates an Actor or Item.
+Combat Workflow schema 3 remains a single-target authority. One ChatMessage stores the workflow, exactly one target is accepted, and the existing revision-checked commands own every mutation. While a response popup is open it is the only editable response surface; the card and persistent dock expose one recovery action. Closing with Escape is transient UI state and creates no command, revision, event, or receipt.
+
+The persistent integrated dock is a frameless V14 `ApplicationV2` around Foundry's real native `1–0` hotbar. GM selection uses the selected or last-valid Scene Token; players use an owned selected/last-controlled Token and then their assigned character. Unowned selection cannot disclose or bind player data. One client geometry controller measures the visible Foundry chrome and centers both the native hotbar and dock reserve on the usable horizontal viewport. Actor, Item, Token, control, canvas, sidebar, player-list, hotbar-page, viewport, and user changes schedule one debounced read-only refresh. The dock never mutates an Actor or Item directly.
+
+The Campaign Clock is a contained thin instrument. Ordinary controls remain inside its content box; only its help popover enters the browser top layer, where it maintains an eight-pixel viewport margin.
 
 The UI follows the Witch Iron formatting guide's typography and hierarchy with locally bundled OFL fonts: IM FELL English Roman for body text, IM FELL English SC for headings and labels, and EB Garamond Bold for prominent numbers. Parchment surfaces, black category bars, thin outlines, and restrained crimson accents are scoped to Witch Iron applications and cards; no runtime font CDN is used.
 

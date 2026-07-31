@@ -41,14 +41,15 @@
         <p class="wi-warning"><strong>Rout checkpoint required.</strong> Resolve Mob Steel or a GM-attested nearby Leader before automation can continue.</p>
         <button type="button" data-action="resolveMobRoutSteel" {{#unless mobSteelConfigured}}disabled title="Configure a Steel stat first"{{/unless}}>Roll Mob Steel</button>
         {{#if canConfigureCombatInstincts}}
-          <label>Nearby Leader UUID <input data-mob-leader-uuid type="text" placeholder="Actor.…"></label>
-          <label>Leadership Check
-            <select data-mob-leader-stat>
-              <option value="personality">Personality</option>
-              <option value="willpower">Willpower</option>
-              <option value="score">NPC Score</option>
-            </select>
-          </label>
+          <details class="wi-local-disclosure" data-wi-level="advanced"><summary>Advanced / Audit</summary>
+            <label>Nearby Leader UUID <input data-mob-leader-uuid type="text" placeholder="Actor.…"></label>
+            <label>Leadership Check
+              <select data-mob-leader-stat>
+                <option value="personality">Personality</option>
+                <option value="willpower">Willpower</option>
+              </select>
+            </label>
+          </details>
           <button type="button" data-action="resolveMobRoutLeader">GM Attest &amp; Roll Leader</button>
           <button type="button" class="wi-secondary-action" data-action="deferMobRout">GM Resolve Later</button>
         {{/if}}
@@ -127,9 +128,9 @@
   </div>
   {{#if editable}}
     <div class="wi-condition-entry" data-condition-entry>
-      <select data-condition-id>{{#each conditionOptions}}<option value="{{id}}">{{label}}</option>{{/each}}</select>
+      <select data-condition-id data-wi-condition-selector>{{#each conditionOptions}}<option value="{{id}}">{{label}}</option>{{/each}}</select>
       <input data-condition-rating type="number" min="1" step="1" value="1" aria-label="Condition rating">
-      <select data-condition-location><option value="">No location</option>{{#each hitLocations}}<option value="{{id}}">{{label}}</option>{{/each}}</select>
+      <label data-wi-condition-location-field hidden>Trauma location<select data-condition-location disabled><option value="">Choose location</option>{{#each hitLocations}}<option value="{{id}}">{{label}}</option>{{/each}}</select></label>
       <button type="button" data-action="applyCondition">Apply</button>
     </div>
   {{/if}}

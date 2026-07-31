@@ -37,7 +37,7 @@
   --wi-font-numeric: ui-monospace, monospace;
   --wi-font-code: ui-monospace, monospace;
   --wi-font-readable: system-ui, sans-serif;
-  --wi-font-icon: "Font Awesome 6 Free";
+  --wi-font-icon: "Font Awesome 6 Pro", "Font Awesome 6 Free";
   --wi-weight-normal: 400;
   --wi-weight-medium: 600;
   --wi-weight-bold: 700;
@@ -57,6 +57,17 @@
   --wi-control-compact: 2rem;
   --wi-control-standard: 2.25rem;
   --wi-control-touch: 2.75rem;
+  --wi-row-min-compact: 2rem;
+  --wi-row-min-standard: 2.5rem;
+  --wi-row-padding-block: var(--wi-space-1);
+  --wi-row-padding-inline: var(--wi-space-2);
+  --wi-row-border-width: var(--wi-border-quiet);
+  --wi-row-radius: var(--wi-radius-small);
+  --wi-panel-padding-block: var(--wi-space-3);
+  --wi-panel-padding-inline: var(--wi-space-3);
+  --wi-panel-border-width: var(--wi-border-quiet);
+  --wi-panel-radius: var(--wi-radius-medium);
+  --wi-state-edge-width: var(--wi-border-frame);
   --wi-radius-small: 2px;
   --wi-radius-medium: 4px;
   --wi-radius-large: 8px;

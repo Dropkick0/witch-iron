@@ -401,12 +401,23 @@ async function prepareTargetPlan(
     if (!Number.isInteger(procedure.amount) || procedure.amount < 1) throw new Error("Condition reduction must be a positive integer.");
     steps.push({ id: "condition", label: `Reduce ${procedure.conditionId} by ${procedure.amount}` });
   } else if (procedure.kind === "wear.apply" || procedure.kind === "wear.correct") {
-    const item = await requiredItem(environment, procedure.itemUuid, actor);
+    const item = await requiredWearItem(environment, actor, procedure);
+    if (item.type === "armor" && !procedure.location) throw new Error("Choose an Armor location.");
+    if (item.type === "weapon" && procedure.location) throw new Error("Weapon Wear does not use a Hit Location.");
+    normalizedInput.itemUuid = item.uuid;
+    normalizedInput.itemName = item.name;
+    normalizedInput.itemType = item.type;
     revisions.itemRevisions = [{ itemUuid: item.uuid, sourceRevision: equipmentSourceRevision(item) }];
     expectedResult.itemName = item.name;
     expectedResult.itemType = item.type;
     if (procedure.location) expectedResult.location = procedure.location;
-    steps.push({ id: "wear", label: procedure.kind === "wear.apply" ? `Apply ${procedure.amount} Wear` : `Set Wear to ${procedure.resultingWear}`, sourceUuid: item.uuid });
+    if (procedure.kind === "wear.apply" && (procedure.operation ?? "apply") === "remove") {
+      if (!Number.isInteger(procedure.amount) || procedure.amount < 1) throw new Error("Wear removal must be a positive integer.");
+      normalizedInput.resultingWear = Math.max(0, equipmentWearAt(item, procedure.location) - procedure.amount);
+      steps.push({ id: "wear", label: `Remove ${procedure.amount} Wear`, sourceUuid: item.uuid });
+    } else {
+      steps.push({ id: "wear", label: procedure.kind === "wear.apply" ? `Apply ${procedure.amount} Wear` : `Set Wear to ${procedure.resultingWear}`, sourceUuid: item.uuid });
+    }
   } else if (procedure.mode === "canonicalInjury") {
     const entry = CANONICAL_INJURY_REGISTRY.find((candidate) => candidate.targetId === procedure.targetId && candidate.damageRank === procedure.damageRank);
     if (!entry) throw new Error("Canonical Injury target and Damage rank do not resolve to an entry.");
@@ -522,7 +533,8 @@ async function applyPlan(plan: GmHubTargetPlanV1, childCommandId: string, batchI
   if (request.kind === "condition.removeReversible") return environment.executeDomain({ type: "effect.reversible.remove", commandId: childCommandId, actorUuid: actor.uuid, expectedEffectRevision: effectRevision, conditionId: request.conditionId, ...(request.location ? { location: request.location } : {}) });
   if (request.kind === "condition.acknowledgeInstruction") return environment.executeDomain({ type: "effect.instruction.acknowledge", commandId: childCommandId, actorUuid: actor.uuid, expectedEffectRevision: effectRevision, contributionId: request.contributionIdsByActorUuid[actor.uuid] });
   if (request.kind === "effect.reconcile") return environment.executeDomain({ type: "anatomy.reconcile", commandId: childCommandId, actorUuid: actor.uuid, expectedEffectRevision: effectRevision, reason: request.reason });
-  if (request.kind === "wear.apply") return environment.executeDomain({ type: "equipment.applyWear", commandId: childCommandId, actorUuid: actor.uuid, itemUuid: request.itemUuid, expectedItemSourceRevision: plan.revisions.itemRevisions![0]!.sourceRevision, amount: request.amount, ...(request.location ? { location: request.location } : {}) });
+  if (request.kind === "wear.apply" && (request.operation ?? "apply") === "remove") return environment.executeDomain({ type: "equipment.setWear", commandId: childCommandId, actorUuid: actor.uuid, itemUuid: request.itemUuid!, expectedItemSourceRevision: plan.revisions.itemRevisions![0]!.sourceRevision, resultingWear: request.resultingWear, ...(request.location ? { location: request.location } : {}), reason: "GM Operations Hub Remove Wear" });
+  if (request.kind === "wear.apply") return environment.executeDomain({ type: "equipment.applyWear", commandId: childCommandId, actorUuid: actor.uuid, itemUuid: request.itemUuid!, expectedItemSourceRevision: plan.revisions.itemRevisions![0]!.sourceRevision, amount: request.amount, ...(request.location ? { location: request.location } : {}) });
   if (request.kind === "wear.correct") return environment.executeDomain({ type: "equipment.setWear", commandId: childCommandId, actorUuid: actor.uuid, itemUuid: request.itemUuid, expectedItemSourceRevision: plan.revisions.itemRevisions![0]!.sourceRevision, resultingWear: request.resultingWear, ...(request.location ? { location: request.location } : {}), reason: request.reason });
   if (request.existingCombatResult) return { ok: true, commandType: "combat.resolve", data: plan.expectedResult, events: [] };
   if ((request.mode === "incomingDamage" || request.mode === "finalNetDamage") && request.mobDamage) {
@@ -768,7 +780,7 @@ function procedureHasGmModification(request: GmHubProcedureRequestV1): boolean {
 
 function validateCardinality(providerId: string, targets: readonly GmHubResolvedTargetV1[], request: GmHubProcedureRequestV1): void {
   if (providerId === "quarrel.opposed" && targets.length !== 2) throw new Error("Opposed Quarrel requires exactly two targets.");
-  if ((providerId === "wear.apply" || providerId === "wear.correct" || providerId.startsWith("mob.")) && targets.length !== 1) throw new Error("This provider requires exactly one target.");
+  if ((providerId === "wear.correct" || providerId.startsWith("mob.")) && targets.length !== 1) throw new Error("This provider requires exactly one target.");
   if ("source" in request && (request.source.kind === "weaponBacked" || request.source.kind === "existingCombatResult") && targets.length !== 1) {
     throw new Error("Weapon-backed and existing-combat Harm require exactly one target.");
   }
@@ -1129,6 +1141,27 @@ async function requiredActor(environment: GmHubServiceEnvironment, uuid: string)
 async function requiredItem(environment: GmHubServiceEnvironment, uuid: string, actor?: FoundryActorDocument) {
   const item = await environment.resolveItem(uuid); if (!item || (actor && item.parent !== actor)) throw new Error(`Item not found on target: ${uuid}`); return item;
 }
+async function requiredWearItem(environment: GmHubServiceEnvironment, actor: FoundryActorDocument, request: {
+  itemUuid?: string; itemName?: string; itemType?: "weapon" | "armor";
+}) {
+  if (request.itemUuid) {
+    const item = await requiredItem(environment, request.itemUuid, actor);
+    if (item.type !== "weapon" && item.type !== "armor") throw new Error("Only Weapons and Armor can receive Wear.");
+    return item;
+  }
+  if (!request.itemName?.trim() || (request.itemType !== "weapon" && request.itemType !== "armor")) throw new Error("Choose a Weapon or Armor shared by every target.");
+  const ownedItems = typeof (actor.items as any).values === "function"
+    ? [...(actor.items as any).values()]
+    : [...actor.items];
+  const matches = ownedItems.filter((item: FoundryItemDocument) => item.type === request.itemType && item.name === request.itemName);
+  if (matches.length !== 1) throw new Error(`${actor.name} must have exactly one ${request.itemName} ${request.itemType} to use grouped Wear.`);
+  return matches[0]!;
+}
+function equipmentWearAt(item: FoundryItemDocument, location?: string): number {
+  if (item.type === "weapon") return Number(item.system.wear ?? 0);
+  if (!location) throw new Error("Choose an Armor location.");
+  return Number(item.system.wearByLocation?.[location] ?? 0);
+}
 function requireGm(environment: GmHubServiceEnvironment) { if (!environment.user().isGM) throw new Error("GM_HUB_PERMISSION_DENIED"); }
 function requireActiveGm(environment: GmHubServiceEnvironment) {
   requireGm(environment);
@@ -1136,13 +1169,13 @@ function requireActiveGm(environment: GmHubServiceEnvironment) {
 }
 function hubEvent(environment: GmHubServiceEnvironment, hubRevision: number, commandId: string, type: GmHubEventV1["type"], payload: Record<string, unknown>, ids: { batchId?: string; previewId?: string; targetId?: string } = {}): GmHubEventV1 {
   return freeze({
-    eventId: environment.createId(), contractVersion: "1.6.0", type, timestamp: environment.now(),
+    eventId: environment.createId(), contractVersion: "1.6.1", type, timestamp: environment.now(),
     actingUserId: environment.executingUserId(), hubRevision, commandId, ...ids,
     payload: freeze({ ...structuredClone(payload), requestedByUserId: environment.user().id }),
   });
 }
 function toEvent(event: GmHubEventV1, revision: number): WitchIronEvent {
-  return { id: event.eventId, type: event.type, timestamp: event.timestamp, contractVersion: "1.6.0", revision, actingUserId: event.actingUserId, payload: event.payload };
+  return { id: event.eventId, type: event.type, timestamp: event.timestamp, contractVersion: "1.6.1", revision, actingUserId: event.actingUserId, payload: event.payload };
 }
 function ok<T>(commandType: WitchIronCommand["type"], data: T, event?: WitchIronEvent): CommandResult<T> { return { ok: true, commandType, data: freeze(structuredClone(data)), events: event ? [event] : [] }; }
 function message(error: unknown) { return error instanceof Error ? error.message : String(error); }

@@ -382,3 +382,48 @@ test("direct Wear presentation names the Item and shows readable durability", as
   assert.match(content, /Armed Descendant<\/strong>: Iron Blade · Wear 2 · 6 remaining/);
   assert.doesNotMatch(content, /Actor\.target\.Item/);
 });
+
+test("group Wear resolves one shared Weapon by name per Actor and can remove Wear", async () => {
+  const h = harness();
+  const first = actor("Actor.first");
+  const second = actor("Actor.second");
+  const firstWeapon = item(first, "blade-one", "weapon", {
+    schemaVersion: 4, baseDamage: 6, wear: 4, equipped: true, range: 0, attackMode: "melee",
+    checkStatId: "score", catalogId: "blade", configurationStatus: "configured", mechanicsSource: "catalog",
+    traitIds: [], encumbrance: 1, description: "", commandReceipts: [],
+  });
+  const secondWeapon = item(second, "blade-two", "weapon", { ...firstWeapon.system, wear: 3 });
+  firstWeapon.name = "Iron Blade";
+  secondWeapon.name = "Iron Blade";
+  h.addActor(first);
+  h.addActor(second);
+
+  const preview = await h.service.preview({
+    type: "gmHub.preview.prepare", schemaVersion: 1, commandId: "group-wear-preview", expectedHubRevision: 0,
+    providerId: "wear.apply",
+    targetQuery: { schemaVersion: 1, mode: "chosenActors", actorUuids: [first.uuid, second.uuid], filters: { mob: "exclude" } },
+    procedureRequest: { kind: "wear.apply", itemName: "Iron Blade", itemType: "weapon", operation: "remove", amount: 2 },
+    overrides: [], presentationPolicy: "public",
+  });
+  assert.equal(preview.ok, true);
+  const normalizedWear = preview.data?.targetPlans
+    .map((plan) => [plan.actorUuid, plan.normalizedInput.itemUuid, plan.normalizedInput.resultingWear])
+    .sort((left, right) => String(left[0]).localeCompare(String(right[0])));
+  assert.deepEqual(normalizedWear, [
+    [first.uuid, firstWeapon.uuid, 2],
+    [second.uuid, secondWeapon.uuid, 1],
+  ]);
+
+  const batch = await h.service.execute({
+    type: "gmHub.batch.execute", schemaVersion: 1, commandId: "group-wear-batch", expectedHubRevision: 1,
+    previewId: preview.data!.previewId, expectedPreviewRevision: 1,
+  });
+  assert.equal(batch.ok, true);
+  const wearCommands = h.commands.filter((command) => command.type === "equipment.setWear");
+  assert.deepEqual(wearCommands
+    .map((command: any) => [command.actorUuid, command.itemUuid, command.resultingWear])
+    .sort((left, right) => String(left[0]).localeCompare(String(right[0]))), [
+    [first.uuid, firstWeapon.uuid, 2],
+    [second.uuid, secondWeapon.uuid, 1],
+  ]);
+});

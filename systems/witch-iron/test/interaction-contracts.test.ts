@@ -1,0 +1,135 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+
+const root = new URL("../", import.meta.url);
+const source = (path: string) => readFile(new URL(path, root), "utf8");
+
+test("native GM Hub provider selection has one committed change path and no delegated select action", async () => {
+  const [app, template] = await Promise.all([source("src/gm-hub-app.ts"), source("templates/gm-hub/gm-hub.hbs")]);
+  assert.doesNotMatch(template, /<select[^>]*data-action=/);
+  assert.match(template, /data-wi-provider-select/);
+  assert.match(app, /providerSelect\.addEventListener\("change"/);
+  assert.match(app, /committedProviderId === this\.providerId/);
+  assert.match(app, /requestAnimationFrame\(\(\) => element\.querySelector<HTMLElement>\(selector\)\?\.focus\(\)\)/);
+});
+
+test("contextual forms hide irrelevant fields and clear hidden condition locations", async () => {
+  const [interactions, app, template] = await Promise.all([
+    source("src/ui-interactions.ts"),
+    source("src/gm-hub-app.ts"),
+    source("templates/gm-hub/gm-hub.hbs"),
+  ]);
+  assert.match(interactions, /condition\.value === "trauma"/);
+  assert.match(interactions, /location\.value = ""/);
+  assert.match(interactions, /location\.disabled = !available/);
+  assert.match(app, /bindContextualConditionLocations/);
+  assert.match(app, /bindContextualHarmFields/);
+  assert.match(template, /data-wi-damage-fixed/);
+  assert.match(template, /data-wi-harm-general-location/);
+  assert.match(template, /data-wi-harm-specific-location/);
+  assert.match(template, /data-wi-wear-location/);
+});
+
+test("Campaign Clock owns one width contract and only its popover escapes clipping", async () => {
+  const [app, template, css] = await Promise.all([
+    source("src/campaign-clock.ts"),
+    source("templates/campaign/clock.hbs"),
+    source("styles/components/prototypes.css"),
+  ]);
+  assert.match(app, /position: \{ width: 360/);
+  assert.match(template, /popovertarget="witch-iron-clock-help"/);
+  assert.match(template, /popover="auto"/);
+  assert.doesNotMatch(css, /campaign-clock-panel[\s\S]{0,180}overflow:\s*visible/);
+  assert.match(css, /\.wi-clock-help-popover[\s\S]*inset:\s*8px 8px/);
+});
+
+test("dock and native hotbar share measured usable-viewport geometry through one controller", async () => {
+  const [app, template, css] = await Promise.all([
+    source("src/hud/combat-hud.ts"),
+    source("templates/hud/combat-hud.hbs"),
+    source("styles/components/prototypes.css"),
+  ]);
+  assert.match(app, /class CombatHudGeometryController/);
+  assert.match(app, /computeHudUsableHorizontalRect/);
+  assert.match(app, /--wi-hotbar-center-x/);
+  assert.match(app, /visualViewport\?\.addEventListener\("resize"/);
+  assert.match(template, /wi-action-dock__core-left[\s\S]*wi-action-dock__hotbar-reserve[\s\S]*wi-action-dock__core-right/);
+  assert.doesNotMatch(css, /--wi-hotbar-center-x,\s*calc\(\(100vw - 19rem\)/);
+});
+
+test("shared row and panel geometry is semantic and theme-independent", async () => {
+  const [tokens, css, showroom] = await Promise.all([
+    source("styles/tokens.css"),
+    source("styles/components/foundation.css"),
+    source("templates/ui/component-showroom.hbs"),
+  ]);
+  for (const token of [
+    "--wi-row-min-compact", "--wi-row-min-standard", "--wi-row-padding-block", "--wi-row-padding-inline",
+    "--wi-row-border-width", "--wi-row-radius", "--wi-panel-padding-block", "--wi-panel-padding-inline",
+    "--wi-panel-border-width", "--wi-panel-radius", "--wi-state-edge-width",
+  ]) assert.match(tokens, new RegExp(token));
+  assert.match(css, /\[data-wi-row\]/);
+  assert.match(css, /\[data-wi-panel\]/);
+  assert.match(showroom, /data-wi-row data-state="pending"/);
+});
+
+test("all required interaction states and reduced-motion behavior remain visible", async () => {
+  const [tokens, css, showroom] = await Promise.all([
+    source("styles/tokens.css"),
+    source("styles/components/foundation.css"),
+    source("templates/ui/component-showroom.hbs"),
+  ]);
+  for (const state of ["pending", "success", "warning", "error"]) assert.match(css + showroom, new RegExp(`data-state="${state}"`));
+  assert.match(css, /:active/);
+  assert.match(css, /\[aria-pressed="true"\]/);
+  assert.match(css, /\[aria-busy="true"\]/);
+  assert.match(tokens, /@media \(prefers-reduced-motion: reduce\)[\s\S]*--wi-motion-fast:\s*0ms[\s\S]*--wi-motion-normal:\s*0ms/);
+});
+
+test("single-target response presentation has one editable owner surface and safe close recovery", async () => {
+  const [actions, card, dock] = await Promise.all([
+    source("src/chat/combat-actions.ts"),
+    source("src/chat/combat-card.ts"),
+    source("templates/hud/combat-hud.hbs"),
+  ]);
+  assert.match(actions, /responsePromptMessageUuids/);
+  assert.match(actions, /__witchIronDeferredResponsePrompts/);
+  assert.match(actions, /deferredResponsePromptMessageUuids\(\)\.has\(messageUuid\)/);
+  assert.match(actions, /deferredResponsePromptMessageUuids\(\)\.add\(request\.messageUuid\)/);
+  assert.match(actions, /typeof choice !== "string"/);
+  assert.match(actions, /respondButton\.hidden = true/);
+  assert.match(actions, /Focus response/);
+  assert.doesNotMatch(actions, /deliveredResponsePrompts\.delete\(request\.key\)/);
+  assert.match(actions, /real client reload[\s\S]*clears these transient Sets/);
+  assert.match(actions, /restoreUiFocus\(first\.origin, persistentCard\)/);
+  assert.match(card, /tabindex="-1"/);
+  assert.match(dock, /data-action="focusResponsePrompt"/);
+});
+
+test("1.6.1 preserves Combat Workflow schema 3 and exactly-one-target weapon attacks", async () => {
+  const [contracts, weaponUse] = await Promise.all([source("../../packages/contracts/src/index.ts"), source("src/weapon-use.ts")]);
+  assert.match(contracts, /COMBAT_WORKFLOW_SCHEMA_VERSION = 3 as const/);
+  assert.match(weaponUse, /targets\.length !== 1/);
+  assert.match(weaponUse, /Target exactly one token with an Actor before attacking/);
+  assert.doesNotMatch(weaponUse, /targetPolicies|defenderBranches|multiOwner/);
+});
+
+test("the real-client audit accepts runtime credentials and owns the exact 36-image evidence contract", async () => {
+  const [rootPackage, audit, session, report] = await Promise.all([
+    source("../../package.json"),
+    source("../../scripts/audit-ui-interactions.mjs"),
+    source("../../scripts/lib/foundry-client-session.mjs"),
+    source("../../scripts/lib/ui-interaction-report.mjs"),
+  ]);
+  assert.match(rootPackage, /"audit:ui-interactions": "node scripts\/audit-ui-interactions\.mjs"/);
+  assert.match(audit, /FOUNDRY_GM_PASSWORD/);
+  assert.match(audit, /FOUNDRY_PLAYER_PASSWORD/);
+  assert.match(audit, /page\.mouse\.down\(\)/);
+  assert.match(audit, /page\.keyboard\.press/);
+  assert.match(audit, /surface: \{ id: "campaign-clock"/);
+  assert.match(audit, /surfaces = \[[\s\S]*gm-hub[\s\S]*integrated-dock[\s\S]*response-popup[\s\S]*response-card[\s\S]*component-showroom/);
+  assert.match(session, /pointerdown[\s\S]*mousedown[\s\S]*click[\s\S]*input[\s\S]*change[\s\S]*focusin[\s\S]*keydown/);
+  assert.match(report, /screenshots\.length === 36/);
+  assert.doesNotMatch(audit, /password:\s*["'][^"']+["']/);
+});

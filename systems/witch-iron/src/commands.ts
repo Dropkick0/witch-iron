@@ -903,7 +903,7 @@ function assertCheckRollV2Fields(command: Extract<WitchIronCommand, { type: "che
 
 function getActorCheckTarget(actor: FoundryActorDocument, statId: ActorCheckStatId | undefined): number {
   if (!statId) throw new Error("Actor Checks require a stat ID.");
-  if (statId === "score") {
+  if (actor.type === "npc" || statId === "score") {
     const score = actor.system.stats?.score;
     if (score === undefined) throw new Error(`${actor.name} has no NPC Score.`);
     return score;

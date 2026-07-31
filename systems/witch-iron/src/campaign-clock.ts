@@ -106,7 +106,7 @@ async function createLine(this: CampaignClock, event: PointerEvent): Promise<voi
 export class CampaignClock extends Base {
   static DEFAULT_OPTIONS = {
     id: "witch-iron-campaign-clock", classes: ["witch-iron", "campaign-clock-panel"],
-    position: { width: 310, height: "auto", top: 70, left: 90 }, window: { title: "Campaign Clock", minimizable: true, resizable: false },
+    position: { width: 360, height: "auto", top: 70, left: 90 }, window: { title: "Campaign Clock", minimizable: true, resizable: false },
     actions: { configureClock, createLine },
   };
   static PARTS = { clock: { template: "systems/witch-iron/templates/campaign/clock.hbs" } };
@@ -131,11 +131,16 @@ export class CampaignClock extends Base {
 
 export function registerCampaignClock(): void {
   Hooks.once("ready", () => {
-    clock = new CampaignClock();
-    void clock.render(true);
+    openCampaignClock();
   });
+  Hooks.on("witchIron.openCampaignClock", openCampaignClock);
   Hooks.on("witchIron.event", (event: { type?: string }) => { if (event?.type?.startsWith("campaign.")) void clock?.render(true); });
   Hooks.on("witchIron.campaignChanged", () => { void clock?.render(true); });
+}
+
+export function openCampaignClock(): void {
+  clock ??= new CampaignClock();
+  void clock.render(true);
 }
 
 function escapeHtml(value: string): string {

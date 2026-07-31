@@ -3,6 +3,7 @@ import { renderCombatWorkflowCard } from "./combat-card.ts";
 import { overwhelmModifier, resolveWeaponQualities } from "@witch-iron/rules";
 import { createCommandId } from "../ids.ts";
 import { deterministicActiveGm } from "../socket.ts";
+import { announceUiStatus, restoreUiFocus, setAsyncControlState } from "../ui-interactions.ts";
 
 const pendingCardActors = new Set<string>();
 const automaticResolutions = new Set<string>();
@@ -11,10 +12,26 @@ const deliveredResponsePrompts = new Set<string>();
 const pendingResponsePrompts = new Map<string, PendingResponsePrompt>();
 let responsePromptTimer: ReturnType<typeof setTimeout> | undefined;
 let responsePromptOpen = false;
+let responsePromptElement: HTMLElement | undefined;
+const responsePromptMessageUuids = new Set<string>();
 let cardRefreshTimer: ReturnType<typeof setTimeout> | undefined;
 
 export function isResponsePromptOpen(): boolean {
   return responsePromptOpen;
+}
+
+function deferredResponsePromptMessageUuids(): Set<string> {
+  const shared = globalThis as typeof globalThis & { __witchIronDeferredResponsePrompts?: Set<string> };
+  return shared.__witchIronDeferredResponsePrompts ??= new Set<string>();
+}
+
+export function focusOpenResponsePrompt(messageUuid?: string): boolean {
+  if (!responsePromptOpen || !responsePromptElement?.isConnected) return false;
+  if (messageUuid && !responsePromptMessageUuids.has(messageUuid)) return false;
+  const selected = responsePromptElement.querySelector<HTMLElement>(".wi-response-request[aria-current=true] select");
+  const first = responsePromptElement.querySelector<HTMLElement>(".wi-response-request select:not(:disabled)");
+  (selected ?? first ?? responsePromptElement.querySelector<HTMLElement>("button[data-action=respond]"))?.focus({ preventScroll: true });
+  return true;
 }
 
 export function registerCombatCardActions(): void {
@@ -51,7 +68,17 @@ export function registerCombatCardActions(): void {
     for (const button of root.querySelectorAll<HTMLButtonElement>("[data-wi-combat-action]")) {
       const required = commandType(button);
       if (required && (!legal.includes(required) || !await eligibleForRoleButton(button, record))) button.hidden = true;
-      button.addEventListener("click", () => void act(message.uuid, structuredClone(record), button));
+      if (button.dataset.wiCombatBound === "true") continue;
+      button.dataset.wiCombatBound = "true";
+      button.addEventListener("click", async () => {
+        if (button.getAttribute("aria-busy") === "true") return;
+        setAsyncControlState(button, true, "Working…");
+        try {
+          await act(message.uuid, structuredClone(record), button);
+        } finally {
+          setAsyncControlState(button, false);
+        }
+      });
     }
   });
   Hooks.on("updateActor", (actor: FoundryActorDocument) => scheduleCombatCardRefresh(actor.uuid));
@@ -107,6 +134,7 @@ export function renderResponseRequestCollection(requests: readonly ResponseReque
 
 async function maybeDeliverResponsePrompt(messageUuid: string, record: CombatWorkflowRecord, root: HTMLElement): Promise<void> {
   if (record.status !== "awaitingResponse") return;
+  if (deferredResponsePromptMessageUuids().has(messageUuid)) return;
   const actor = await fromUuid(record.opposition.actorUuid).catch(() => null);
   if (actor?.documentName !== "Actor") return;
   const activePlayerOwner = [...game.users].some((user) =>
@@ -141,20 +169,27 @@ async function flushResponsePrompts(): Promise<void> {
   responsePromptTimer = undefined;
   if (responsePromptOpen || pendingResponsePrompts.size === 0) return;
   responsePromptOpen = true;
-  Hooks.callAll("witchIron.responsePromptChanged", true);
   const requests = [...pendingResponsePrompts.values()];
   pendingResponsePrompts.clear();
+  responsePromptMessageUuids.clear();
+  for (const request of requests) responsePromptMessageUuids.add(request.messageUuid);
+  Hooks.callAll("witchIron.responsePromptChanged", true);
+  await syncRenderedResponseControls(requests.map((request) => request.messageUuid));
   const first = requests[0]!;
   const DialogV2 = (foundry.applications.api as unknown as {
     DialogV2: { wait(options: Record<string, unknown>): Promise<unknown> };
   }).DialogV2;
-  let choice: string | undefined;
+  let choice: unknown;
   try {
     choice = await DialogV2.wait({
       window: { title: requests.length === 1 ? `Respond as ${first.view.actorName}` : `${requests.length} Combat Responses` },
       classes: ["witch-iron", "wi-response-request-dialog"],
       content: renderResponseRequestCollection(requests.map((request) => request.view)),
       rejectClose: false,
+      render: (_event: Event, dialog: { element: HTMLElement }) => {
+        responsePromptElement = dialog.element;
+        requestAnimationFrame(() => focusOpenResponsePrompt(first.messageUuid));
+      },
       buttons: [
         {
           action: "respond",
@@ -169,13 +204,25 @@ async function flushResponsePrompts(): Promise<void> {
           callback: () => "persistent",
         },
       ],
-    }) as string | undefined;
+    });
   } finally {
     responsePromptOpen = false;
+    responsePromptElement = undefined;
+    responsePromptMessageUuids.clear();
     Hooks.callAll("witchIron.responsePromptChanged", false);
-    first.origin?.focus();
+    await syncRenderedResponseControls(requests.map((request) => request.messageUuid));
+    const persistentCard = findRenderedMessageRoots(first.messageUuid)
+      .find((root) => root.checkVisibility())
+      ?.querySelector<HTMLElement>(".combat-workflow-card")
+      ?? findRenderedMessageRoots(first.messageUuid)[0]?.querySelector<HTMLElement>(".combat-workflow-card");
+    restoreUiFocus(first.origin, persistentCard);
   }
-  if (choice === undefined || choice === "persistent") {
+  if (typeof choice !== "string" || choice === "persistent") {
+    for (const request of requests) deferredResponsePromptMessageUuids().add(request.messageUuid);
+    // Closing or deferring the transient prompt hands editing authority back to
+    // the persistent card for this page session. Keep the delivery keys so a
+    // card refresh or parallel chat hydration cannot immediately reopen it; a
+    // real client reload naturally clears these transient Sets and redelivers.
     if (pendingResponsePrompts.size) responsePromptTimer = setTimeout(() => void flushResponsePrompts(), 120);
     return;
   }
@@ -462,6 +509,7 @@ async function act(messageUuid: string, record: CombatWorkflowRecord, button: HT
       const result = await api().commands.execute({ type: "combat.respond", ...base, oppositionStatId: statId,
         responseManeuver, responseManeuvers: (checkSetup.selectedManeuverIds ?? []) as CombatResponseManeuver[], checkSetup, ...(weapon ? { oppositionWeaponItemId: weapon } : {}) });
       if (!result.ok) throw new Error(result.error ?? "The combat response failed.");
+      announceUiStatus(`${actor.actorName} response submitted. Combat workflow updated.`);
     });
     return;
   } else if (action === "recordCost") {
@@ -525,6 +573,23 @@ async function setupResponseControls(root: HTMLElement, record: CombatWorkflowRe
     api().combat.profileForActor(record.opposition.actorUuid).catch(() => undefined),
   ]);
   if (actor?.documentName !== "Actor") return;
+  const respondButton = root.querySelector<HTMLButtonElement>('[data-wi-combat-action="respond"]');
+  if (responsePromptOpen && responsePromptMessageUuids.has(messageUuid)) {
+    if (respondButton) respondButton.hidden = true;
+    const status = document.createElement("p");
+    status.className = "wi-response-popup-status";
+    status.dataset.state = "pending";
+    status.innerHTML = '<i class="fa-solid fa-window-restore" aria-hidden="true"></i> Response controls are open in the owner popup.';
+    const focusButton = document.createElement("button");
+    focusButton.type = "button";
+    focusButton.className = "wi-secondary-action";
+    focusButton.dataset.wiFocusResponse = "";
+    focusButton.textContent = "Focus response";
+    focusButton.addEventListener("click", () => focusOpenResponsePrompt(messageUuid));
+    host.replaceChildren(status, focusButton);
+    return;
+  }
+  if (respondButton) respondButton.hidden = false;
   const actionLabel = document.createElement("label"); actionLabel.textContent = "Response ";
   const action = document.createElement("select"); action.dataset.wiResponseAction = "";
   action.add(new Option("Dodge", "dodge"));
@@ -536,6 +601,24 @@ async function setupResponseControls(root: HTMLElement, record: CombatWorkflowRe
     action.add(new Option(`${item.name} · Weapon Response · ${label(item.checkStatId)}`, `weapon:${item.itemId}`));
   }
   actionLabel.append(action); host.replaceChildren(actionLabel);
+}
+
+function findRenderedMessageRoots(messageUuid: string): HTMLElement[] {
+  const messageId = messageUuid.split(".").at(-1) ?? "";
+  return [...document.querySelectorAll<HTMLElement>(`[data-message-id="${CSS.escape(messageId)}"]`)];
+}
+
+async function syncRenderedResponseControls(messageUuids: readonly string[]): Promise<void> {
+  for (const messageUuid of new Set(messageUuids)) {
+    const message = await fromUuid(messageUuid).catch(() => null);
+    const record = message?.documentName === "ChatMessage"
+      ? (message as FoundryChatMessageDocument).flags.witchIron?.combatWorkflow
+      : undefined;
+    if (!record) continue;
+    for (const root of findRenderedMessageRoots(messageUuid)) {
+      await setupResponseControls(root, record, messageUuid);
+    }
+  }
 }
 
 function commandType(button: HTMLButtonElement): WitchIronCommand["type"] | undefined {

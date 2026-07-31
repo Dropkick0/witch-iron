@@ -5,7 +5,7 @@ import { buildMobProjection, normalizeMobState } from "../mob-state.ts";
 import { createCommandId } from "../ids.ts";
 import { MEDICAL_SETTING, normalizeMedicalState } from "../medical-state.ts";
 import { startAttackWithWeapon } from "../weapon-use.ts";
-import { isResponsePromptOpen, respondToWorkflowFromSelection } from "../chat/combat-actions.ts";
+import { focusOpenResponsePrompt, isResponsePromptOpen, respondToWorkflowFromSelection } from "../chat/combat-actions.ts";
 
 const ApplicationBase = foundry.applications.api.HandlebarsApplicationMixin(foundry.applications.api.ApplicationV2);
 const CONDITION_DETAILS: Record<string, { icon: string; tooltip: string }> = {
@@ -25,6 +25,7 @@ const CONDITION_DETAILS: Record<string, { icon: string; tooltip: string }> = {
 };
 let hud: CombatHud | undefined;
 let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+let geometryController: CombatHudGeometryController | undefined;
 // ApplicationV2 may replace its rendered part tree during a forced render.
 // Keep this client-only presentation state outside the part instance so a
 // drawer cannot flash open and then be lost during that replacement.
@@ -37,6 +38,147 @@ export function clampHudRect(rect: HudRect, viewport: { width: number; height: n
   const x = Math.min(Math.max(margin, rect.x), Math.max(margin, viewport.width - width - margin));
   const y = Math.min(Math.max(margin, rect.y), Math.max(margin, viewport.height - height - margin));
   return { x, y, width, height };
+}
+
+export interface HudObstacleRect {
+  readonly left: number;
+  readonly right: number;
+  readonly top: number;
+  readonly bottom: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface HudUsableHorizontalRect {
+  readonly left: number;
+  readonly right: number;
+  readonly width: number;
+  readonly centerX: number;
+}
+
+export function computeHudUsableHorizontalRect(
+  viewport: { readonly left: number; readonly width: number },
+  obstacles: readonly HudObstacleRect[],
+  bottomBandTop: number,
+  margin = 8,
+): HudUsableHorizontalRect {
+  const viewportLeft = viewport.left + margin;
+  const viewportRight = viewport.left + viewport.width - margin;
+  const midpoint = (viewportLeft + viewportRight) / 2;
+  let left = viewportLeft;
+  let right = viewportRight;
+  for (const obstacle of obstacles) {
+    if (obstacle.width <= 0 || obstacle.height <= 0 || obstacle.bottom <= bottomBandTop) continue;
+    if (obstacle.right <= midpoint) left = Math.max(left, obstacle.right + margin);
+    else if (obstacle.left >= midpoint) right = Math.min(right, obstacle.left - margin);
+  }
+  if (right - left < 320) {
+    left = viewportLeft;
+    right = viewportRight;
+  }
+  return Object.freeze({ left, right, width: right - left, centerX: (left + right) / 2 });
+}
+
+class CombatHudGeometryController {
+  private frame: number | ReturnType<typeof setTimeout> | undefined;
+  private frameUsesAnimationFrame = false;
+  private connected = false;
+  private readonly resizeObserver = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(() => this.schedule());
+  private readonly mutationObserver = typeof MutationObserver === "undefined" ? undefined : new MutationObserver(() => this.schedule());
+  private readonly onViewportChange = () => this.schedule();
+  private hudElement: HTMLElement | undefined;
+  private hotbarElement: HTMLElement | undefined;
+
+  connect(): void {
+    if (this.connected) return;
+    this.connected = true;
+    window.addEventListener("resize", this.onViewportChange, { passive: true });
+    window.visualViewport?.addEventListener("resize", this.onViewportChange, { passive: true });
+    window.visualViewport?.addEventListener("scroll", this.onViewportChange, { passive: true });
+  }
+
+  observe(hudElement: HTMLElement, hotbarElement?: HTMLElement | null): void {
+    this.connect();
+    this.hudElement = hudElement;
+    this.hotbarElement = hotbarElement ?? undefined;
+    this.resizeObserver?.disconnect();
+    this.mutationObserver?.disconnect();
+    for (const element of this.geometryElements()) {
+      this.resizeObserver?.observe(element);
+      this.mutationObserver?.observe(element, { attributes: true, attributeFilter: ["class", "style", "hidden", "aria-expanded"], childList: element === this.hotbarElement });
+    }
+    this.schedule();
+  }
+
+  schedule(): void {
+    if (this.frame !== undefined) return;
+    const update = () => {
+      this.frame = undefined;
+      this.update();
+    };
+    this.frameUsesAnimationFrame = typeof requestAnimationFrame === "function";
+    this.frame = this.frameUsesAnimationFrame ? requestAnimationFrame(update) : setTimeout(update, 0);
+  }
+
+  disconnect(): void {
+    if (this.frame !== undefined) {
+      if (this.frameUsesAnimationFrame && typeof cancelAnimationFrame === "function") cancelAnimationFrame(this.frame as number);
+      else clearTimeout(this.frame as ReturnType<typeof setTimeout>);
+    }
+    this.frame = undefined;
+    this.resizeObserver?.disconnect();
+    this.mutationObserver?.disconnect();
+    if (this.connected) {
+      window.removeEventListener("resize", this.onViewportChange);
+      window.visualViewport?.removeEventListener("resize", this.onViewportChange);
+      window.visualViewport?.removeEventListener("scroll", this.onViewportChange);
+    }
+    this.connected = false;
+  }
+
+  private geometryElements(): HTMLElement[] {
+    const elements = [this.hudElement, this.hotbarElement];
+    // Measure the visible controls themselves. The broad #ui-left/#ui-right
+    // layout columns meet at the viewport midpoint even when most of their
+    // area is empty; treating those containers as obstacles collapses the
+    // usable rectangle into a narrow strip.
+    for (const selector of ["#navigation", "#controls", "#players", "#sidebar"]) {
+      elements.push(document.querySelector<HTMLElement>(selector) ?? undefined);
+    }
+    return [...new Set(elements.filter((element): element is HTMLElement => Boolean(element)))];
+  }
+
+  private update(): void {
+    if (!this.hudElement?.isConnected) return;
+    const visualViewport = window.visualViewport;
+    const viewport = {
+      left: visualViewport?.offsetLeft ?? 0,
+      width: visualViewport?.width ?? document.documentElement.clientWidth,
+    };
+    const viewportTop = visualViewport?.offsetTop ?? 0;
+    const viewportHeight = visualViewport?.height ?? document.documentElement.clientHeight;
+    const hudHeight = this.hudElement.getBoundingClientRect().height;
+    const hotbarHeight = this.hotbarElement?.getBoundingClientRect().height ?? 0;
+    const bottomBandTop = viewportTop + viewportHeight - Math.max(140, hudHeight, hotbarHeight + 32);
+    const obstacles = this.geometryElements()
+      .filter((element) => element !== this.hudElement && element !== this.hotbarElement && isVisibleGeometryElement(element))
+      .map((element) => element.getBoundingClientRect());
+    const usable = computeHudUsableHorizontalRect(viewport, obstacles, bottomBandTop);
+    const documentWidth = document.documentElement.clientWidth;
+    const hotbarWidth = this.hotbarElement?.getBoundingClientRect().width ?? 0;
+    const maximumReserve = Math.max(220, usable.width - 320);
+    const reserveWidth = Math.min(Math.max(hotbarWidth + 16, window.innerWidth <= 1200 ? 318 : 528), maximumReserve);
+    document.body.style.setProperty("--wi-dock-left-inset", `${usable.left}px`);
+    document.body.style.setProperty("--wi-dock-right-inset", `${Math.max(0, documentWidth - usable.right)}px`);
+    document.body.style.setProperty("--wi-hotbar-center-x", `${usable.centerX}px`);
+    document.body.style.setProperty("--wi-hotbar-reserve-width", `${reserveWidth}px`);
+  }
+}
+
+function isVisibleGeometryElement(element: HTMLElement): boolean {
+  const style = getComputedStyle(element);
+  const rect = element.getBoundingClientRect();
+  return style.display !== "none" && style.visibility !== "hidden" && rect.width > 0 && rect.height > 0;
 }
 
 export interface CombatHudActorCandidate { readonly uuid: string; readonly name: string; readonly img?: string; readonly actor: FoundryActorDocument }
@@ -246,6 +388,9 @@ export class CombatHud extends ApplicationBase {
         if (!messageUuid || !responseAction) return;
         await respondToWorkflowFromSelection(messageUuid, responseAction);
       },
+      focusResponsePrompt() {
+        focusOpenResponsePrompt();
+      },
       async toggleMinimize(this: CombatHud) {
         await game.settings.set("witch-iron", "combatHudMinimized", !game.settings.get("witch-iron", "combatHudMinimized"));
         await this.render(true);
@@ -374,12 +519,7 @@ export class CombatHud extends ApplicationBase {
         nativeHotbar.dataset.wiIntegrated = "true";
         document.body.append(nativeHotbar);
       }
-      const hotbarReserve = element.querySelector<HTMLElement>(".wi-action-dock__hotbar-reserve");
-      const reserveRect = hotbarReserve?.getBoundingClientRect();
-      const hotbarCenter = reserveRect && reserveRect.width > 0
-        ? reserveRect.left + (reserveRect.width / 2)
-        : document.documentElement.clientWidth / 2;
-      document.body.style.setProperty("--wi-hotbar-center-x", `${hotbarCenter}px`);
+      geometryController?.observe(element, nativeHotbar);
     }
     element.classList.toggle("wi-hud-minimized", minimized);
     const minimizeToggle = element.querySelector<HTMLButtonElement>(".wi-action-dock__minimize-toggle");
@@ -401,10 +541,13 @@ export class CombatHud extends ApplicationBase {
       // control on screen, so an icon-target click must always restore the
       // dock immediately.
       event.preventDefault();
-      event.stopImmediatePropagation();
+      event.stopPropagation();
       void game.settings
         .set("witch-iron", "combatHudMinimized", !game.settings.get("witch-iron", "combatHudMinimized"))
-        .then(() => this.render(true));
+        .then(() => {
+          geometryController?.schedule();
+          return this.render(true);
+        });
     });
     // The ApplicationV2 shell exists before its Handlebars part tree is
     // inserted. Delegate from that stable shell so tabs added or replaced by
@@ -425,16 +568,21 @@ export class CombatHud extends ApplicationBase {
       }, true);
       element.addEventListener("keydown", (event) => {
         const tab = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-dock-drawer]");
-        if (!tab || !element.contains(tab)) return;
         if (event.key === "Escape") {
+          if (!activeHudDrawer) return;
+          event.preventDefault();
+          event.stopPropagation();
+          const activeTab = element.querySelector<HTMLButtonElement>(`[data-dock-drawer][data-drawer="${activeHudDrawer}"]`);
           activeHudDrawer = "";
           const root = element.querySelector<HTMLElement>(".wi-action-dock");
           if (root) root.dataset.activeDrawer = "";
           for (const candidate of element.querySelectorAll<HTMLButtonElement>("[data-dock-drawer]")) {
             candidate.setAttribute("aria-pressed", "false");
           }
+          activeTab?.focus();
           return;
         }
+        if (!tab || !element.contains(tab)) return;
         if (!["ArrowLeft", "ArrowRight"].includes(event.key)) return;
         event.preventDefault();
         const tabs = [...element.querySelectorAll<HTMLButtonElement>("[data-dock-drawer]")];
@@ -442,21 +590,14 @@ export class CombatHud extends ApplicationBase {
         tabs[(index + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length]?.focus();
       });
     }
-    element.addEventListener("keydown", (event) => {
-      if (event.key !== "Escape" || !activeHudDrawer) return;
-      activeHudDrawer = "";
-      const root = element.querySelector<HTMLElement>(".wi-action-dock");
-      if (root) root.dataset.activeDrawer = "";
-      for (const candidate of element.querySelectorAll<HTMLButtonElement>("[data-dock-drawer]")) {
-        candidate.setAttribute("aria-pressed", "false");
-      }
-    });
+    geometryController?.schedule();
   }
 }
 
 export function registerCombatHud(): void {
   Hooks.once("ready", () => {
     if (typeof document !== "undefined") document.body.classList.add("wi-integrated-hotbar");
+    geometryController = new CombatHudGeometryController();
     hud = new CombatHud();
     // Render the persistent instrument immediately even when no Actor is
     // eligible. The delayed hydration pass below may enrich its context, but
@@ -465,6 +606,9 @@ export function registerCombatHud(): void {
     // The local User can become ready before the world Actor collection has
     // finished hydrating. Re-resolve the read-only fallback once after startup.
     setTimeout(scheduleCombatHudRefresh, 750);
+    if (typeof window !== "undefined") {
+      window.addEventListener("beforeunload", () => geometryController?.disconnect(), { once: true });
+    }
   });
   Hooks.on("controlToken", (token: any, controlled: boolean) => {
     if (controlled && token?.actor && (game.user.isGM || token.actor.isOwner)) {
@@ -475,11 +619,15 @@ export function registerCombatHud(): void {
     scheduleCombatHudRefresh();
   });
   for (const event of ["canvasReady", "updateActor", "createItem", "updateItem", "deleteItem", "createToken", "updateToken", "deleteToken", "updateScene", "updateUser", "createChatMessage", "updateChatMessage", "deleteChatMessage"]) Hooks.on(event, scheduleCombatHudRefresh);
+  for (const event of ["collapseSidebar", "renderSidebarTab", "renderPlayerList", "renderHotbar"]) {
+    Hooks.on(event, () => geometryController?.schedule());
+  }
   Hooks.on("witchIron.responsePromptChanged", scheduleCombatHudRefresh);
 }
 
 export function scheduleCombatHudRefresh(): void {
   if (!hud) return;
+  geometryController?.schedule();
   if (refreshTimer) clearTimeout(refreshTimer);
   refreshTimer = setTimeout(() => {
     refreshTimer = undefined;

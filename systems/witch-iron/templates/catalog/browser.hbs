@@ -11,7 +11,7 @@
       <section data-catalog-group>
         <h2>{{subgroup}}</h2>
         {{#each entries}}
-          <article class="wi-catalog-row" data-catalog-row data-search="{{search}}">
+          <article class="wi-catalog-row" data-wi-row data-catalog-row data-search="{{search}}">
             <button type="button" class="wi-item-name" data-action="inspect" data-catalog-id="{{id}}">{{name}}</button>
             <span>{{encumbrance}} Enc</span><span>{{priceSilver}}s</span><span>{{statLabel}}</span><span class="wi-catalog-quality">{{qualityLabel}}</span>
             {{#if availabilityLabel}}<span class="wi-warning">{{availabilityLabel}}</span>{{/if}}
