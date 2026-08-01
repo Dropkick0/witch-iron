@@ -19,7 +19,7 @@ npm run smoke
 npm run audit:ui-interactions
 ```
 
-Witch Iron 1.6.1 targets Foundry VTT V14 build 365. Version 1.6 established the responsive three-region Actor workspace, persistent integrated dock around Foundry's real `1–0` hotbar, staged GM Hub, compact Monster Quick Inspect, Campaign Clock instrument, and swappable Witch Iron and Neutral Proof themes. Version 1.6.1 keeps those mechanics and layouts while correcting native-control handling, Clock containment, dock/hotbar geometry, focus restoration, interaction feedback, reduced motion, and the existing single-target combat-response presentation.
+Witch Iron 1.6.2 targets Foundry VTT V14 build 365. Version 1.6 established the responsive three-region Actor workspace, persistent integrated dock around Foundry's real `1–0` hotbar, staged GM Hub, compact Monster Quick Inspect, Campaign Clock instrument, and swappable Witch Iron and Neutral Proof themes. Version 1.6.1 corrected native-control handling, Clock containment, dock/hotbar geometry, focus restoration, interaction feedback, reduced motion, and the existing single-target combat-response presentation. Version 1.6.2 completes the maintenance line with responsive framed windows, compact and matched hit-location workflows, and accurate Battle Wear presentation without changing combat mechanics.
 
 The interaction audit launches real GM and Player2 Foundry clients with `playwright-core`, exercises pointer and keyboard input, validates geometry and accessibility, checks cleanup, and writes its evidence outside the repository. Runtime configuration is supplied through environment variables; credentials are never stored:
 
@@ -27,7 +27,7 @@ The interaction audit launches real GM and Player2 Foundry clients with `playwri
 $env:FOUNDRY_URL = "http://127.0.0.1:30000"
 $env:FOUNDRY_GM = "Gamemaster"
 $env:FOUNDRY_PLAYER = "Player2"
-$env:WI_UI_AUDIT_DIR = "C:\path\outside\repository\Witch-Iron-1.6.1-Audit"
+$env:WI_UI_AUDIT_DIR = "C:\path\outside\repository\Witch-Iron-1.6.2-Audit"
 npm run audit:ui-interactions
 ```
 

@@ -116,7 +116,8 @@ async function requestReason(title: string, actionLabel: string, fieldLabel = "A
   }).DialogV2;
   const value = await DialogV2.wait({
     classes: ["witch-iron", "wi-dialog"],
-    window: { title },
+    position: { width: 520, height: "auto" },
+    window: { title, resizable: true },
     content: `<label>${fieldLabel} <input name="reason" type="text" maxlength="240" required></label>`,
     buttons: [
       { action: "continue", label: actionLabel, default: true, callback: (_event: Event, button: HTMLButtonElement) =>
@@ -135,7 +136,8 @@ async function requestFields(title: string, content: string, actionLabel: string
     : content;
   const value = await DialogV2.wait({
     classes: ["witch-iron", "wi-dialog"],
-    window: { title }, content: composedContent,
+    position: { width: isMedicalWorkflow ? 560 : 520, height: "auto" },
+    window: { title, resizable: true }, content: composedContent,
     buttons: [
       { action: "continue", label: actionLabel, default: true, callback: (_event: Event, button: HTMLButtonElement) => {
         const form = button.closest("form"); if (!form) return {};
@@ -358,7 +360,8 @@ async function startMedicalTreatment(
   const DialogV2 = (foundry.applications.api as any).DialogV2;
   const accepted = await DialogV2.confirm({
     classes: ["witch-iron", "wi-dialog"],
-    window: { title: `Begin ${kind === "medicalAid" ? "Medical Aid" : kind === "standardSurgery" ? "Surgery" : procedure?.name}` },
+    position: { width: 520, height: "auto" },
+    window: { title: `Begin ${kind === "medicalAid" ? "Medical Aid" : kind === "standardSurgery" ? "Surgery" : procedure?.name}`, resizable: true },
     content: `<p><strong>${escapeHtml(String((injury as any).name))}</strong></p><p>Target: <strong>${Number((preview as any).targetHits)} Hits</strong></p><p>The resulting Check will be persisted through the universal Check Builder.</p>`,
     yes: { label: "Create Treatment Case" }, no: { label: "Cancel" },
   });
@@ -434,7 +437,8 @@ async function cancelMedicalTreatment(
   const DialogV2 = (foundry.applications.api as any).DialogV2;
   const accepted = await DialogV2.confirm({
     classes: ["witch-iron", "wi-dialog"],
-    window: { title: "Cancel Treatment Case" },
+    position: { width: 480, height: "auto" },
+    window: { title: "Cancel Treatment Case", resizable: true },
     content: "<p>Cancel this Treatment Case before any primary outcome is committed?</p>",
     yes: { label: "Cancel Treatment" }, no: { label: "Keep Case" },
   });
@@ -1355,6 +1359,7 @@ export class NpcSheet extends WitchIronActorSheet {
 export class LineSheet extends ActorSheetBase {
   static DEFAULT_OPTIONS = {
     classes: ["witch-iron", "actor-sheet", "line-sheet"], position: { width: 1080, height: 780 }, tag: "form",
+    window: { resizable: true },
     form: { closeOnSubmit: false, submitOnChange: false },
     actions: { lineSetupAllocation, lineSimpleAction, lineHistoryFilter },
   };

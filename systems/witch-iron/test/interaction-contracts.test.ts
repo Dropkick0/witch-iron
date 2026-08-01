@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import test from "node:test";
 
 const root = new URL("../", import.meta.url);
@@ -42,6 +42,58 @@ test("Campaign Clock owns one width contract and only its popover escapes clippi
   assert.match(template, /popover="auto"/);
   assert.doesNotMatch(css, /campaign-clock-panel[\s\S]{0,180}overflow:\s*visible/);
   assert.match(css, /\.wi-clock-help-popover[\s\S]*inset:\s*8px 8px/);
+});
+
+test("every framed Witch Iron application and transient dialog is responsively resizable", async () => {
+  const paths = (await readdir(new URL("src/", root), { recursive: true }))
+    .filter((path) => path.endsWith(".ts"))
+    .map((path) => `src/${path.replaceAll("\\", "/")}`);
+  for (const path of paths) {
+    const text = await source(path);
+    for (const match of text.matchAll(/DialogV2\.(?:wait|confirm|prompt)\(\{/gu)) {
+      const options = text.slice(match.index, match.index + 600);
+      assert.match(options, /window:[\s\S]{0,400}resizable:\s*true/u, `${path} contains a non-resizable DialogV2 call`);
+    }
+    for (const match of text.matchAll(/static DEFAULT_OPTIONS\s*=\s*\{/gu)) {
+      const options = text.slice(match.index, match.index + 800);
+      const framed = !/window:\s*\{[^}]*frame:\s*false/u.test(options);
+      if (framed) assert.match(options, /window:\s*\{[^}]*resizable:\s*true/u, `${path} contains a non-resizable framed application`);
+    }
+  }
+  const dock = await source("src/hud/combat-hud.ts");
+  assert.match(dock, /window:\s*\{\s*frame:\s*false,\s*positioned:\s*false\s*\}/u);
+});
+
+test("hit-location phases share one compact selection surface with visible actions", async () => {
+  const [app, dialog, anatomy, css] = await Promise.all([
+    source("src/chat/combat-location-dialog.ts"),
+    source("templates/dialogs/combat-location.hbs"),
+    source("templates/shared/anatomy-body.hbs"),
+    source("styles/components/rollout.css"),
+  ]);
+  assert.match(app, /position:\s*\{\s*width:\s*720,\s*height:\s*680/u);
+  assert.match(dialog, /wi-app-shell\{\{#if coverEditing\}\} is-cover-editing\{\{\/if\}\}/u);
+  assert.match(dialog, /<details class="wi-cover-editor"/u);
+  assert.match(dialog, /wi-cover-editor__body/u);
+  assert.match(anatomy, /<details class="wi-anatomy-text-interface"/u);
+  assert.match(css, /\.witch-iron-location-dialog \.wi-location-dialog-content[\s\S]*grid-template-rows:[^;]*minmax\(18rem, 1fr\)[^;]*;/u);
+  assert.match(css, /\.wi-location-dialog-content\.is-cover-editing[\s\S]*grid-template-rows:\s*auto auto auto auto auto minmax\(18rem, 1fr\)/u);
+  assert.match(css, /\.witch-iron-location-dialog \.wi-location-dialog-actions[\s\S]*position:\s*relative/u);
+  assert.match(css, /\.witch-iron-location-dialog \.wi-anatomy-text-interface\[open\][\s\S]*max-height:\s*11rem/u);
+});
+
+test("Battle Wear cards preserve base values and use full-width centered controls", async () => {
+  const [actions, css] = await Promise.all([
+    source("src/chat/combat-actions.ts"),
+    source("styles/components/rollout.css"),
+  ]);
+  assert.match(actions, /basePreview[\s\S]*previewDamageForWorkflow\(messageUuid, 0, \[\]\)/u);
+  assert.match(actions, /baseDamageOutput\.textContent = basePreview \? compactNumber\(basePreview\.averageDamage\)/u);
+  assert.match(actions, /baseSoakOutput\.textContent = basePreview \? compactNumber\(basePreview\.effectiveProtection\)/u);
+  assert.doesNotMatch(actions, /baseDamageOutput\.textContent = String\(preview\.averageDamage\)/u);
+  assert.doesNotMatch(actions, /baseSoakOutput\.textContent = String\(preview\.effectiveProtection\)/u);
+  assert.match(css, /\.witch-iron\.chat-card \.wi-battle-wear-controls[\s\S]*grid-template-columns:\s*1fr/u);
+  assert.match(css, /\.witch-iron\.chat-card \.wi-wear-choice[\s\S]*text-align:\s*center/u);
 });
 
 test("dock and native hotbar share measured usable-viewport geometry through one controller", async () => {
@@ -107,7 +159,7 @@ test("single-target response presentation has one editable owner surface and saf
   assert.match(dock, /data-action="focusResponsePrompt"/);
 });
 
-test("1.6.1 preserves Combat Workflow schema 3 and exactly-one-target weapon attacks", async () => {
+test("1.6.2 preserves Combat Workflow schema 3 and exactly-one-target weapon attacks", async () => {
   const [contracts, weaponUse] = await Promise.all([source("../../packages/contracts/src/index.ts"), source("src/weapon-use.ts")]);
   assert.match(contracts, /COMBAT_WORKFLOW_SCHEMA_VERSION = 3 as const/);
   assert.match(weaponUse, /targets\.length !== 1/);

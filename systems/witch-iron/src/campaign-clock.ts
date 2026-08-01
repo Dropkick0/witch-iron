@@ -40,7 +40,8 @@ async function configureClock(this: CampaignClock, event: PointerEvent): Promise
   const DialogV2 = (foundry.applications.api as unknown as { DialogV2: { wait(options: Record<string, unknown>): Promise<unknown> } }).DialogV2;
   const result = await DialogV2.wait({
     classes: ["witch-iron", "wi-dialog"],
-    window: { title: recovering ? "Recover Campaign Clock" : state.phase === "unconfigured" ? "Configure Campaign Clock" : "Correct Campaign Clock" },
+    position: { width: 600, height: "auto" },
+    window: { title: recovering ? "Recover Campaign Clock" : state.phase === "unconfigured" ? "Configure Campaign Clock" : "Correct Campaign Clock", resizable: true },
     content: `<section class="wi-administrative-dialog wi-app-body" data-wi-surface="workflow-campaign-clock-correction"><header><p class="wi-eyebrow">Campaign administration</p><h2>${recovering ? "Recover Campaign Clock" : "Correct Campaign Clock"}</h2><span>Revision ${state.revision}</span></header><div class="wi-form-grid"><label>Year <input name="year" type="number" min="0" step="1" value="${state.year ?? 0}" required></label><label>Season <select name="season">${seasons}</select></label><label>Phase <select name="phase">${phases}</select></label><label>Display calendar label <input name="label" value="${state.calendarLabel ?? ""}"></label><label class="wide">${recovering ? "Recovery reason" : state.phase === "unconfigured" ? "Public note" : "Audit reason"} <textarea name="reason"${requiresReason ? " required" : ""}></textarea></label></div><p class="wi-validation-guidance" data-wi-validation-guidance role="status"></p><aside class="wi-warning-panel"><strong>Time only</strong><span>Seasonal Actions, Events, aging, lifespan, and Elder death are not resolved here.</span></aside></section>`,
     buttons: [
       { action: "confirm", label: "Apply Clock", default: true, disabled: true, callback: (_event: Event, button: HTMLButtonElement) => {
@@ -77,7 +78,8 @@ async function createLine(this: CampaignClock, event: PointerEvent): Promise<voi
   const ownerChoices = availableOwners.map((user) => `<label><input name="owners" type="checkbox" value="${escapeHtml(user.id)}"${defaults.includes(user) ? " checked" : ""}> ${escapeHtml(user.name)}</label>`).join("");
   const result = await DialogV2.wait({
     classes: ["witch-iron", "wi-dialog"],
-    window: { title: "Create Line" },
+    position: { width: 520, height: "auto" },
+    window: { title: "Create Line", resizable: true },
     content: `<section class="wi-administrative-dialog wi-app-body" data-wi-surface="workflow-line-create"><header><p class="wi-eyebrow">Campaign foundation</p><h2>Create a Line</h2></header><label>Line name <input name="name" required></label><fieldset><legend>Owner users</legend>${ownerChoices}</fieldset><p class="wi-validation-guidance" data-wi-validation-guidance role="status">Enter a Line name to continue.</p><aside class="wi-permission-state"><i class="fa-solid fa-users" aria-hidden="true"></i><span>Select at least one owner. Multiple owners are supported.</span></aside></section>`,
     buttons: [
       { action: "create", label: "Create Line", default: true, disabled: true, callback: (_event: Event, button: HTMLButtonElement) => {
@@ -106,7 +108,7 @@ async function createLine(this: CampaignClock, event: PointerEvent): Promise<voi
 export class CampaignClock extends Base {
   static DEFAULT_OPTIONS = {
     id: "witch-iron-campaign-clock", classes: ["witch-iron", "campaign-clock-panel"],
-    position: { width: 360, height: "auto", top: 70, left: 90 }, window: { title: "Campaign Clock", minimizable: true, resizable: false },
+    position: { width: 360, height: "auto", top: 70, left: 90 }, window: { title: "Campaign Clock", minimizable: true, resizable: true },
     actions: { configureClock, createLine },
   };
   static PARTS = { clock: { template: "systems/witch-iron/templates/campaign/clock.hbs" } };

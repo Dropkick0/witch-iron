@@ -182,7 +182,7 @@ async function flushResponsePrompts(): Promise<void> {
   let choice: unknown;
   try {
     choice = await DialogV2.wait({
-      window: { title: requests.length === 1 ? `Respond as ${first.view.actorName}` : `${requests.length} Combat Responses` },
+      window: { title: requests.length === 1 ? `Respond as ${first.view.actorName}` : `${requests.length} Combat Responses`, resizable: true },
       classes: ["witch-iron", "wi-response-request-dialog"],
       content: renderResponseRequestCollection(requests.map((request) => request.view)),
       rejectClose: false,
@@ -348,7 +348,8 @@ async function requestAuditReason(title: string, labelText: string): Promise<str
   }).DialogV2;
   const value = await DialogV2.wait({
     classes: ["witch-iron", "wi-dialog"],
-    window: { title },
+    position: { width: 520, height: "auto" },
+    window: { title, resizable: true },
     content: `<label>${foundry.utils.escapeHTML(labelText)} <input name="reason" type="text" maxlength="240" required></label>`,
     buttons: [
       { action: "continue", label: "Continue", default: true, callback: (_event: Event, button: HTMLButtonElement) =>
@@ -374,7 +375,8 @@ async function openMobResponseBuilder(
   }).DialogV2;
   const choice = await DialogV2.wait({
     classes: ["witch-iron", "wi-dialog"],
-    window: { title: "Respond to Mob Attack" },
+    position: { width: 520, height: "auto" },
+    window: { title: "Respond to Mob Attack", resizable: true },
     content: `<label>Response <select name="response"><option value="">Dodge</option>${choices.map((item) =>
       `<option value="${foundry.utils.escapeHTML(item.id)}">${foundry.utils.escapeHTML(item.name)}</option>`).join("")}</select></label>`,
     buttons: [
@@ -557,7 +559,8 @@ async function confirmCombatCancellation(): Promise<boolean> {
   }).DialogV2;
   return DialogV2.confirm({
     classes: ["witch-iron", "wi-dialog"],
-    window: { title: "Cancel Combat" },
+    position: { width: 480, height: "auto" },
+    window: { title: "Cancel Combat", resizable: true },
     content: "<p>Cancel this combat without applying equipment, Injury, or Condition changes?</p>",
     modal: true,
     rejectClose: false,
@@ -652,7 +655,8 @@ async function openInjury(uuid: string | undefined, record: CombatWorkflowRecord
     : "None";
   const DialogV2 = (foundry.applications.api as unknown as { DialogV2: { wait(options: Record<string, unknown>): Promise<unknown> } }).DialogV2;
   void DialogV2.wait({
-    window: { title: `Injury: ${injury.name}` },
+    position: { width: 620, height: "auto" },
+    window: { title: `Injury: ${injury.name}`, resizable: true },
     classes: ["witch-iron", "item-sheet", "wi-injury-preview"],
     content: `<div class="wi-sheet-content">
       <header class="wi-sheet-header"><div><h1>${safe(injury.name)}</h1><div class="wi-badges"><span>Severity <strong>${safe(injury.severity)}</strong></span><span>Damage <strong>${injury.damage}</strong></span></div></div></header>
@@ -739,9 +743,10 @@ async function appendDurability(root: HTMLElement, record: CombatWorkflowRecord,
   if (record.status !== "awaitingBattleWear" || !record.actingAttacker || !record.actingDefender) return;
   const controls = root.querySelector<HTMLElement>(".wi-combat-controls"); if (!controls) return;
   const attacker = participant(record, record.actingAttacker); const defender = participant(record, record.actingDefender);
-  const [attackProfile, defenseProfile] = await Promise.all([
+  const [attackProfile, defenseProfile, basePreview] = await Promise.all([
     api().combat.profileForActor(attacker.actorUuid, attacker.weaponItemId).catch(() => undefined),
     api().combat.profileForActor(defender.actorUuid).catch(() => undefined),
+    api().combat.previewDamageForWorkflow(messageUuid, 0, []).catch(() => undefined),
   ]);
   const location = record.location?.final; const details = document.createElement("p");
   details.className = "wi-durability-preview";
@@ -750,6 +755,10 @@ async function appendDurability(root: HTMLElement, record: CombatWorkflowRecord,
   const weaponQualities = resolveWeaponQualities(weapon?.traitIds ?? []);
   details.textContent = `Weapon durability: ${weapon ? `${weapon.name} ${weapon.wearState.remaining}${weaponQualities.battleWearAllowed ? "" : " (Battle Wear unavailable)"}` : "unarmed"}. Armor durability: ${armor?.map((item) => `${item.name} ${item.wearStateByLocation[location!].remaining}`).join(", ") || "none"}.`;
   controls.prepend(details);
+  const baseDamageOutput = controls.querySelector<HTMLElement>("[data-wi-base-damage]");
+  if (baseDamageOutput) baseDamageOutput.textContent = basePreview ? compactNumber(basePreview.averageDamage) : "—";
+  const baseSoakOutput = controls.querySelector<HTMLElement>("[data-wi-base-soak]");
+  if (baseSoakOutput) baseSoakOutput.textContent = basePreview ? compactNumber(basePreview.effectiveProtection) : "—";
   const weaponInput = controls.querySelector<HTMLInputElement>("[data-wi-weapon-wear]");
   if (weaponInput) weaponInput.max = String(weaponQualities.battleWearAllowed ? weapon?.wearState.remaining ?? 0 : 0);
   const allocations = controls.querySelector<HTMLElement>("[data-wi-armor-allocations]");
@@ -800,10 +809,6 @@ async function updateWearPreviews(controls: HTMLElement, record: CombatWorkflowR
     .map((input) => ({ armorItemId: input.dataset.armorItemId ?? "", amount: Number(input.value) })).filter((value) => value.amount > 0);
   const preview = await api().combat.previewDamageForWorkflow(messageUuid, weaponWear, armorWearAllocations).catch(() => undefined);
   if (!preview) return;
-  const baseDamageOutput = controls.querySelector<HTMLElement>("[data-wi-base-damage]");
-  if (baseDamageOutput) baseDamageOutput.textContent = String(preview.averageDamage);
-  const baseSoakOutput = controls.querySelector<HTMLElement>("[data-wi-base-soak]");
-  if (baseSoakOutput) baseSoakOutput.textContent = String(preview.effectiveProtection);
   const armorDiceOutput = controls.querySelector<HTMLOutputElement>("[data-wi-armor-dice]");
   if (armorDiceOutput) armorDiceOutput.textContent = `${armorWear}d6`;
   const net = controls.querySelector<HTMLElement>("[data-wi-net-damage-preview]");

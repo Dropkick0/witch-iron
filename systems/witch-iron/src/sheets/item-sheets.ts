@@ -23,6 +23,7 @@ abstract class WitchIronItemSheet extends ItemSheetBase {
   static DEFAULT_OPTIONS = {
     classes: ["witch-iron", "item-sheet"],
     position: { width: 700, height: 720 as number | "auto" },
+    window: { resizable: true },
     tag: "form",
     form: { closeOnSubmit: false, submitOnChange: true },
   };
@@ -55,6 +56,7 @@ export class WeaponSheet extends WitchIronItemSheet {
   static DEFAULT_OPTIONS = {
     classes: ["witch-iron", "item-sheet", "wi-weapon-sheet"],
     position: { width: 760, height: 620 },
+    window: { resizable: true },
     tag: "form",
     form: { closeOnSubmit: false, submitOnChange: true },
     actions: {
@@ -197,6 +199,7 @@ export class InjurySheet extends WitchIronItemSheet {
   static DEFAULT_OPTIONS = {
     classes: ["witch-iron", "item-sheet"],
     position: { width: 700, height: 720 },
+    window: { resizable: true },
     tag: "form",
     form: { closeOnSubmit: false, submitOnChange: true },
     actions: {

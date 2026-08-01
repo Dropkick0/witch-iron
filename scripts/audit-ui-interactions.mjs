@@ -14,8 +14,8 @@ const config = {
   gmPassword: args.gmPassword ?? process.env.FOUNDRY_GM_PASSWORD ?? "",
   playerPassword: args.playerPassword ?? process.env.FOUNDRY_PLAYER_PASSWORD ?? "",
   browser: args.browser ?? process.env.CHROME_PATH ?? "C:/Program Files/Google/Chrome/Application/chrome.exe",
-  evidence: path.resolve(args.evidence ?? process.env.WI_UI_AUDIT_DIR ?? path.join(ROOT, "..", "Witch-Iron-1.6.1-Interaction-Audit")),
-  version: "1.6.1",
+  evidence: path.resolve(args.evidence ?? process.env.WI_UI_AUDIT_DIR ?? path.join(ROOT, "..", "Witch-Iron-1.6.2-Interaction-Audit")),
+  version: "1.6.2",
 };
 const runId = `wi-161-${Date.now()}-${randomUUID().slice(0, 8)}`;
 const commitSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: ROOT, encoding: "utf8" }).trim();

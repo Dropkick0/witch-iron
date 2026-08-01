@@ -403,7 +403,7 @@ export class GmOperationsHub extends Base {
     try {
       const choice = await DialogV2.wait({
         classes: ["witch-iron", "wi-dialog", "wi-gm-preview-dialog"],
-        window: { title: preview.presentation.title },
+        window: { title: preview.presentation.title, resizable: true },
         position: { width: 520, height: "auto" },
         content: `<section class="wi-gm-preview-content"><p>${escapeHtml(preview.presentation.summary)}</p>${plans}${preview.presentation.gmModified ? '<strong class="gm-modified">GM Modified</strong>' : ""}</section>`,
         buttons: [
@@ -470,7 +470,8 @@ async function requestMedicalTargets(title: string): Promise<FoundryActorDocumen
   const DialogV2 = (foundry.applications.api as any).DialogV2;
   const value = await DialogV2.wait({
     classes: ["witch-iron", "wi-dialog"],
-    window: { title },
+    position: { width: 560, height: "auto" },
+    window: { title, resizable: true },
     content: `<fieldset><legend>Targeting</legend>
       <label><input type="radio" name="mode" value="selected" checked> Selected tokens (${selected.length})</label>
       <label><input type="radio" name="mode" value="chosen"> Chosen player characters</label>
@@ -499,7 +500,8 @@ async function requestMedicalValue(title: string, label: string, action: string)
   const automaticValue = createCommandId();
   const value = await DialogV2.wait({
     classes: ["witch-iron", "wi-dialog"],
-    window: { title }, content: `<p>The stable record identifier is generated automatically.</p><details class="wi-local-disclosure" data-wi-level="advanced"><summary>Advanced / Audit</summary><label>${label} <input name="value" required maxlength="80" value="${escapeHtml(automaticValue)}"></label></details>`,
+    position: { width: 520, height: "auto" },
+    window: { title, resizable: true }, content: `<p>The stable record identifier is generated automatically.</p><details class="wi-local-disclosure" data-wi-level="advanced"><summary>Advanced / Audit</summary><label>${label} <input name="value" required maxlength="80" value="${escapeHtml(automaticValue)}"></label></details>`,
     buttons: [
       { action: "confirm", label: action, default: true, callback: (_event: Event, button: HTMLButtonElement) =>
         button.closest("form")?.querySelector<HTMLInputElement>('[name="value"]')?.value.trim() },
@@ -513,7 +515,8 @@ async function requestMedicalRestDetails(): Promise<{ quality: "good" | "poor" |
   const DialogV2 = (foundry.applications.api as any).DialogV2;
   const value = await DialogV2.wait({
     classes: ["witch-iron", "wi-dialog"],
-    window: { title: "Rest Evidence" },
+    position: { width: 520, height: "auto" },
+    window: { title: "Rest Evidence", resizable: true },
     content: `<label>Rest quality <select name="quality"><option value="good">Good night's rest</option><option value="poor">Poor</option><option value="interrupted">Interrupted</option></select></label>
       <label>Shelter / bedding evidence <textarea name="evidence" placeholder="Clean Bedding, shelter, camp record, or GM declaration"></textarea></label>
       <p class="hint">Poor or interrupted rest records the declaration but invents no penalty.</p>`,
@@ -543,7 +546,8 @@ async function requestContagionFields(
   const automaticExposureId = createCommandId();
   const value = await DialogV2.wait({
     classes: ["witch-iron", "wi-dialog"],
-    window: { title: "Resolve Contagion" },
+    position: { width: 600, height: "auto" },
+    window: { title: "Resolve Contagion", resizable: true },
     content: `<p>Only explicitly selected Actors are candidates. The chosen source Actor is excluded automatically.</p>
       <label>Source Disease <select name="source">${sourceOptions}</select></label>
       <details class="wi-local-disclosure" data-wi-level="advanced"><summary>Advanced / Audit</summary>
@@ -638,7 +642,8 @@ async function confirmMedicalTargets(action: string, actors: readonly FoundryAct
   const DialogV2 = (foundry.applications.api as any).DialogV2;
   return Boolean(await DialogV2.confirm({
     classes: ["witch-iron", "wi-dialog"],
-    window: { title: action },
+    position: { width: 480, height: "auto" },
+    window: { title: action, resizable: true },
     content: `<p>This will affect:</p><ul>${actors.map((actor) => `<li>${escapeHtml(actor.name)}</li>`).join("")}</ul>`,
     yes: { label: confirmLabel }, no: { label: "Cancel" },
   }));

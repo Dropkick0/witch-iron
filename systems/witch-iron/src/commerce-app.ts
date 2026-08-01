@@ -266,7 +266,7 @@ export class TrappingsShopApp extends Base {
     const DialogV2 = (foundry.applications.api as any).DialogV2;
     await DialogV2.wait({
       classes: ["witch-iron", "wi-dialog"],
-      window: { title: entry.name },
+      window: { title: entry.name, resizable: true },
       position: { width: 560, height: "auto" },
       content: `<article class="wi-catalog-inspect wi-app-body" data-wi-surface="commerce-item-inspector"><header><p class="wi-eyebrow">Catalog entry</p><h2>${escape(entry.name)}</h2></header><dl class="wi-inspector-facts"><div><dt>Listed cost</dt><dd>${entry.priceSilver}s</dd></div><div><dt>Encumbrance</dt><dd>${entry.encumbrance}</dd></div><div><dt>Qualities</dt><dd>${escape(entry.qualities.map((quality) => `${quality.id}${quality.rating ? ` ${quality.rating}` : ""}`).join(", ") || "None")}</dd></div></dl><p>${escape(entry.description || "No additional use text.")}</p></article>`,
       buttons: [{ action: "close", label: "Close", default: true }],
@@ -293,7 +293,8 @@ export class TrappingsShopApp extends Base {
     const DialogV2 = (foundry.applications.api as any).DialogV2;
     const result = await DialogV2.wait({
       classes: ["witch-iron", "wi-dialog"],
-      window: { title: existing ? "Amend Actor Trade" : "Propose Actor Trade" },
+      position: { width: 620, height: "auto" },
+      window: { title: existing ? "Amend Actor Trade" : "Propose Actor Trade", resizable: true },
       content: `<section class="wi-trade-dialog wi-app-body" data-wi-surface="commerce-actor-trade"><header><p class="wi-eyebrow">Owner-approved exchange</p><h2>${existing ? "Amend Trade" : "Propose Trade"}</h2><span>Items move only after both owners accept this revision.</span></header><label>Other Actor <select name="actorUuid" ${existing ? "disabled" : ""}>${options}</select></label><section class="wi-trade-offer"><h3>Your offered Items</h3>${itemRows || "<p class=\"wi-empty-state\">No sellable Items.</p>"}</section><label>Silver offered by this Actor <input name="silver" type="number" min="0" step="1" value="${ownSilver}"></label><aside class="wi-warning-panel"><strong>Transfer state</strong><span>Equipped, loaded, and Instant Access state is cleared. Historical provenance remains.</span></aside></section>`,
       buttons: [{ action: "cancel", label: "Cancel" }, { action: "propose", label: existing ? "Save Amendment" : "Propose", default: true, callback: (_event: Event, button: any) => Object.fromEntries(new FormData(button.form).entries()) }],
     }) as Record<string, FormDataEntryValue> | undefined;
@@ -375,7 +376,8 @@ async function chooseCommerceActor(): Promise<FoundryActorDocument | undefined> 
   const DialogV2 = (foundry.applications.api as any).DialogV2;
   const result = await DialogV2.wait({
     classes: ["witch-iron", "wi-dialog"],
-    window: { title: "Open Trappings Shop" },
+    position: { width: 520, height: "auto" },
+    window: { title: "Open Trappings Shop", resizable: true },
     content: `<section class="wi-target-picker wi-app-body" data-wi-surface="commerce-actor-selector"><header><p class="wi-eyebrow">Commerce target</p><h2>Choose an Actor</h2></header><label>Actor <select name="actorUuid">${options}</select></label></section>`,
     buttons: [
       { action: "cancel", label: "Cancel" },

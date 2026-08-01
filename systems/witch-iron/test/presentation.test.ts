@@ -150,7 +150,7 @@ test("combat anatomy and HUD templates use accessible native controls and one ro
   assert.match(dialog, /aria-live=\"polite\"/);
   assert.match(dialog, /Select a Hit Location before confirming\./);
   assert.match(dialog, /^<section class=\"wi-location-dialog-content/);
-  assert.match(dialogSource, /position:\s*\{\s*width:\s*720,\s*height:\s*760,\s*top:\s*32\s*\}/);
+  assert.match(dialogSource, /position:\s*\{\s*width:\s*720,\s*height:\s*680,\s*top:\s*32\s*\}/);
   assert.match(checkBuilderSource, /position:\s*\{\s*width:\s*470,\s*height:\s*"auto",\s*top:\s*40\s*\}/);
   assert.doesNotMatch(card, /style=/);
   assert.doesNotMatch(dialog + body, /style=/);

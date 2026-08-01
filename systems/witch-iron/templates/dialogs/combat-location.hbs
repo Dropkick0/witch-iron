@@ -1,4 +1,4 @@
-<section class="wi-location-dialog-content wi-sheet-content wi-app-shell" data-wi-surface="workflow-hit-location-cover">
+<section class="wi-location-dialog-content wi-sheet-content wi-app-shell{{#if coverEditing}} is-cover-editing{{/if}}" data-wi-surface="workflow-hit-location-cover">
   <h2 class="wi-black-bar wi-location-dialog-phase">{{phaseLabel}}</h2>
   <header class="wi-location-dialog-actor">
     <img src="{{actorImg}}" alt="Portrait of {{actorName}}">
@@ -6,11 +6,14 @@
   </header>
   <p class="wi-location-dialog-instructions">{{instructions}}</p>
   {{#if coverEditing}}
-    <section class="wi-cover-editor" aria-label="Location Cover">
-      <label>Cover source <input type="text" maxlength="80" value="{{sourceLabel}}" data-cover-source placeholder="Optional label"></label>
-      <button type="button" class="wi-secondary-action" data-action="clearCover"><i class="fa-solid fa-broom" aria-hidden="true"></i> Clear Cover</button>
-      <small>Cover is exchange-scoped and blocks Injury only when the final location remains covered.</small>
-    </section>
+    <details class="wi-cover-editor" aria-label="Location Cover">
+      <summary><span><i class="fa-solid fa-shield" aria-hidden="true"></i> Cover options</span><small>{{coverCount}} marked</small></summary>
+      <div class="wi-cover-editor__body">
+        <label>Cover source <input type="text" maxlength="80" value="{{sourceLabel}}" data-cover-source placeholder="Optional label"></label>
+        <button type="button" class="wi-secondary-action" data-action="clearCover"><i class="fa-solid fa-broom" aria-hidden="true"></i> Clear Cover</button>
+        <small>Exchange-scoped. Injury is blocked only if the final location remains covered.</small>
+      </div>
+    </details>
   {{/if}}
   <section class="wi-location-ledger" aria-live="polite">
     {{#if adjustment}}
