@@ -245,7 +245,7 @@ export type GmHubEventType =
   | "gmHub.presentationPosted" | "gmHub.presentationFailed" | "gmHub.presetSaved" | "gmHub.presetDeleted"
   | "gmHub.savedGroupSaved" | "gmHub.savedGroupDeleted";
 export interface GmHubEventV1 {
-  eventId: string; contractVersion: "1.6.2"; type: GmHubEventType; timestamp: number; actingUserId: string;
+  eventId: string; contractVersion: "1.7.0"; type: GmHubEventType; timestamp: number; actingUserId: string;
   hubRevision: number; commandId: string; batchId?: string; previewId?: string; targetId?: string;
   payload: Readonly<Record<string, unknown>>;
 }
@@ -255,7 +255,7 @@ export interface GmHubWorldStateV1 {
 }
 export interface GmHubProviderDescriptorV1 {
   id: GmHubProviderId; version: 1; tab: GmHubTabId; label: string; targetKinds: Array<"actor" | "mob">;
-  availability: { enabled: boolean; reason?: string }; inputSchemaId: string; requiredApiVersion: "1.6.2";
+  availability: { enabled: boolean; reason?: string }; inputSchemaId: string; requiredApiVersion: "1.7.0";
   supportsAtomicBatch: boolean; supportsGmOverride: boolean;
 }
 

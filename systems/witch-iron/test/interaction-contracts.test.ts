@@ -159,12 +159,30 @@ test("single-target response presentation has one editable owner surface and saf
   assert.match(dock, /data-action="focusResponsePrompt"/);
 });
 
-test("1.6.2 preserves Combat Workflow schema 3 and exactly-one-target weapon attacks", async () => {
+test("1.7.0 uses Combat Workflow schema 4 while ordinary Weapons remain single-target", async () => {
   const [contracts, weaponUse] = await Promise.all([source("../../packages/contracts/src/index.ts"), source("src/weapon-use.ts")]);
-  assert.match(contracts, /COMBAT_WORKFLOW_SCHEMA_VERSION = 3 as const/);
+  assert.match(contracts, /COMBAT_WORKFLOW_SCHEMA_VERSION = 4 as const/);
   assert.match(weaponUse, /targets\.length !== 1/);
   assert.match(weaponUse, /Target exactly one token with an Actor before attacking/);
-  assert.doesNotMatch(weaponUse, /targetPolicies|defenderBranches|multiOwner/);
+  assert.match(weaponUse, /qualities\.area > 0/);
+});
+
+test("schema-4 exchange UI exposes authoritative Area centers, one response surface, GM intervention, and persistent dock recovery", async () => {
+  const targeting = await readFile(new URL("../src/chat/area-targeting.ts", import.meta.url), "utf8");
+  const actions = await readFile(new URL("../src/chat/combat-actions.ts", import.meta.url), "utf8");
+  const card = await readFile(new URL("../src/chat/combat-card.ts", import.meta.url), "utf8");
+  const dock = await readFile(new URL("../templates/hud/combat-hud.hbs", import.meta.url), "utf8");
+  assert.match(targeting, /Use Target Center/);
+  assert.match(targeting, /Choose Canvas Point/);
+  assert.match(targeting, /kind: "scenePoint"/);
+  assert.match(targeting, /window: \{ title: "Choose Area Center", resizable: true \}/);
+  assert.match(actions, /workflow-combat-branch-intervention/);
+  assert.match(actions, /combat\.response\.gmResolve/);
+  assert.match(actions, /combat\.branch\.cancel/);
+  assert.match(card, /chat-combat-exchange-terminal/);
+  assert.match(card, /Awaiting GM/);
+  assert.doesNotMatch(card, /Hidden Guard/);
+  assert.match(dock, /drawer-combat-responses/);
 });
 
 test("the real-client audit accepts runtime credentials and owns the exact 36-image evidence contract", async () => {

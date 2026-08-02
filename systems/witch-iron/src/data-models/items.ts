@@ -78,6 +78,7 @@ export class WeaponDataModel extends foundry.abstract.TypeDataModel {
   declare attackMode: WeaponData["attackMode"];
   declare checkStatId: WeaponData["checkStatId"];
   declare damageBonusStatId: WeaponData["damageBonusStatId"];
+  declare areaIncludesSelf: boolean;
   declare catalogId: string;
   declare configurationStatus: WeaponData["configurationStatus"];
   declare mechanicsSource: WeaponData["mechanicsSource"];
@@ -96,6 +97,7 @@ export class WeaponDataModel extends foundry.abstract.TypeDataModel {
       attackMode: new StringField({ required: true, nullable: false, choices: ["melee", "ranged"], initial: "melee" }),
       checkStatId: new StringField({ required: true, nullable: false, choices: [...ABILITY_IDS, "score"], initial: "muscle" }),
       damageBonusStatId: new StringField({ required: true, nullable: false, choices: ["muscle", "quickness", "none"], initial: "muscle" }),
+      areaIncludesSelf: new BooleanField({ required: true, nullable: false, initial: false }),
       mechanicsSource: new StringField({ required: true, nullable: false, choices: ["catalog", "explicit", "provisional"], initial: "provisional" }),
       traitIds: idArrayField(),
       encumbrance: new NumberField({ required: true, nullable: false, min: 0, initial: 0 }),
@@ -280,7 +282,7 @@ export class DiseaseDataModel extends foundry.abstract.TypeDataModel {
       // Legacy worlds must be able to hydrate unknown prose IDs long enough for the
       // migration to preserve them as fail-closed legacyUnmapped data.
       diseaseId: new StringField({ required: true, nullable: false, initial: "trench-bite" }),
-      registryVersion: new StringField({ required: true, nullable: false, initial: "1.6.2" }),
+      registryVersion: new StringField({ required: true, nullable: false, initial: "1.7.0" }),
       state: new StringField({ required: true, nullable: false, choices: ["active", "broken", "cured", "needsGmRuling"], initial: "active" }),
       baselineHits: new NumberField({ required: true, nullable: false, integer: true, min: 0, initial: 2 }),
       currentHits: new NumberField({ required: true, nullable: false, integer: true, min: 0, initial: 2 }),

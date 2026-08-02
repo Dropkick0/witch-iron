@@ -13,6 +13,8 @@ const pendingResponsePrompts = new Map<string, PendingResponsePrompt>();
 let responsePromptTimer: ReturnType<typeof setTimeout> | undefined;
 let responsePromptOpen = false;
 let responsePromptElement: HTMLElement | undefined;
+let responsePromptApplication: { close(options?: Record<string, unknown>): Promise<void> | void } | undefined;
+let responsePromptInvalidated = false;
 const responsePromptMessageUuids = new Set<string>();
 let cardRefreshTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -49,8 +51,10 @@ export function registerCombatCardActions(): void {
       return;
     }
     const root = html;
+    invalidateStaleResponsePrompt(message.uuid, record);
     const existingCard = root.querySelector<HTMLElement>(".combat-workflow-card");
     if (existingCard) existingCard.outerHTML = renderCombatWorkflowCard(record);
+    if (!game.user.isGM) root.querySelectorAll<HTMLElement>("[data-wi-gm-only]").forEach((element) => element.remove());
     const legal: readonly WitchIronCommand["type"][] = await api().combat.legalActionsForWorkflow(message.uuid).catch(() => [] as WitchIronCommand["type"][]);
     await hydrateParticipantPortraits(root);
     await setupResponseControls(root, record, message.uuid);
@@ -99,6 +103,9 @@ export interface ResponseRequestView {
   readonly actionLabel: string;
   readonly options: readonly { value: string; label: string }[];
   readonly complete: boolean;
+  readonly state?: "pending" | "deferred" | "committed" | "gmResolved";
+  readonly defenderId?: string;
+  readonly defenderRevision?: number;
 }
 
 interface PendingResponsePrompt {
@@ -120,12 +127,12 @@ export function renderResponseRequestCollection(requests: readonly ResponseReque
       <span>${requests.length} defender${requests.length === 1 ? "" : "s"}</span>
     </header>
     <div class="wi-response-request-list">${requests.map((request, index) =>
-      `<article class="wi-response-request${request.complete ? " is-complete" : ""}${index === selectedIndex ? " is-selected" : ""}" data-message-uuid="${foundry.utils.escapeHTML(request.messageUuid)}" data-revision="${request.revision}"${index === selectedIndex ? ' aria-current="true"' : ""}>
+      `<article class="wi-response-request${request.complete ? " is-complete" : ""}${index === selectedIndex ? " is-selected" : ""}" data-message-uuid="${foundry.utils.escapeHTML(request.messageUuid)}" data-revision="${request.revision}"${request.defenderId ? ` data-defender-id="${foundry.utils.escapeHTML(request.defenderId)}"` : ""}${index === selectedIndex ? ' aria-current="true"' : ""}>
         <span class="wi-response-request__index">${index + 1}</span>
         <span class="wi-response-request__target"><strong>${foundry.utils.escapeHTML(request.tokenName ?? request.actorName)}</strong>${request.tokenName && request.tokenName !== request.actorName ? `<small>${foundry.utils.escapeHTML(request.actorName)}</small>` : ""}</span>
         <label><span class="sr-only">Legal response for ${foundry.utils.escapeHTML(request.tokenName ?? request.actorName)}</span><select name="response" ${request.complete ? "disabled" : ""}>${request.options.map((option) =>
           `<option value="${foundry.utils.escapeHTML(option.value)}">${foundry.utils.escapeHTML(option.label)}</option>`).join("")}</select></label>
-        <span class="wi-response-request__state"><i class="fa-solid ${request.complete ? "fa-check" : "fa-hourglass-half"}" aria-hidden="true"></i> ${request.complete ? "Prepared" : "Pending"}</span>
+        <span class="wi-response-request__state"><i class="fa-solid ${request.complete ? "fa-check" : request.state === "deferred" ? "fa-clock-rotate-left" : "fa-hourglass-half"}" aria-hidden="true"></i> ${request.complete ? request.state === "gmResolved" ? "GM resolved" : "Committed" : request.state === "deferred" ? "Deferred" : "Pending"}</span>
       </article>`).join("")}</div>
     <aside class="wi-response-exchange__detail"><strong>Selected defender</strong><span>Applicable maneuvers and modifiers open together in Check Builder after this response is prepared.</span></aside>
     <footer><span>${complete} of ${requests.length} prepared</span><small>Persistent combat cards remain available in chat.</small></footer>
@@ -133,6 +140,10 @@ export function renderResponseRequestCollection(requests: readonly ResponseReque
 }
 
 async function maybeDeliverResponsePrompt(messageUuid: string, record: CombatWorkflowRecord, root: HTMLElement): Promise<void> {
+  if ((record.defenders?.length ?? 0) > 1) {
+    await queueExchangeResponsePrompts(messageUuid, record);
+    return;
+  }
   if (record.status !== "awaitingResponse") return;
   if (deferredResponsePromptMessageUuids().has(messageUuid)) return;
   const actor = await fromUuid(record.opposition.actorUuid).catch(() => null);
@@ -156,13 +167,43 @@ async function maybeDeliverResponsePrompt(messageUuid: string, record: CombatWor
       ...(record.opposition.tokenName ? { tokenName: record.opposition.tokenName } : {}),
       attackerName: record.initiator.actorName,
       actionLabel: record.attack ? `${label(record.attack.maneuver)} ${label(record.attack.mode)}` : "Attack",
-      options, complete: false,
+      options, complete: false, state: "pending",
     },
     options,
     ...(origin ? { origin } : {}),
   });
   if (responsePromptTimer) clearTimeout(responsePromptTimer);
   responsePromptTimer = setTimeout(() => void flushResponsePrompts(), 120);
+}
+
+async function queueExchangeResponsePrompts(messageUuid: string, record: CombatWorkflowRecord): Promise<void> {
+  if (record.status !== "awaitingResponses" || deferredResponsePromptMessageUuids().has(messageUuid)) return;
+  for (const branch of record.defenders ?? []) {
+    if (branch.responseState !== "pending" && branch.responseState !== "deferred") continue;
+    const actor = await fromUuid(branch.participant.actorUuid).catch(() => null);
+    if (actor?.documentName !== "Actor") continue;
+    const activePlayerOwner = [...game.users].some((user) => user.active && !user.isGM && actor.testUserPermission?.(user, "OWNER") === true);
+    if (game.user.isGM ? activePlayerOwner : actor.testUserPermission?.(game.user, "OWNER") !== true) continue;
+    const key = `${messageUuid}:${record.revision}:${branch.defenderId}:${game.user.id}`;
+    if (deliveredResponsePrompts.has(key)) continue;
+    const options = [{ value: "dodge", label: "Dodge" }];
+    const profile = await api().combat.profileForActor(actor.uuid).catch(() => undefined);
+    const legalIds = new Set(await api().combat.legalResponseWeaponIdsForWorkflow(messageUuid).catch(() => [] as readonly string[]));
+    for (const item of profile?.equippedWeapons.filter((entry) => entry.configurationStatus === "configured" && entry.attackMode === "melee" && ((record.attack?.mode ?? "melee") === "melee" || legalIds.has(entry.itemId))) ?? []) {
+      options.push({ value: `weapon:${item.itemId}`, label: `${item.name} · Weapon Response · ${label(item.checkStatId)}` });
+    }
+    deliveredResponsePrompts.add(key);
+    pendingResponsePrompts.set(key, { key, messageUuid, record: structuredClone(record), view: {
+      messageUuid, revision: record.revision, actorUuid: actor.uuid, actorName: actor.name,
+      tokenName: branch.participant.tokenName, attackerName: record.initiator.tokenName ?? record.initiator.actorName,
+      actionLabel: record.attack ? `${label(record.attack.maneuver)} ${label(record.attack.mode)}` : "Attack",
+      options, complete: false, state: branch.responseState, defenderId: branch.defenderId, defenderRevision: branch.revision,
+    }, options });
+  }
+  if (pendingResponsePrompts.size) {
+    if (responsePromptTimer) clearTimeout(responsePromptTimer);
+    responsePromptTimer = setTimeout(() => void flushResponsePrompts(), 120);
+  }
 }
 
 async function flushResponsePrompts(): Promise<void> {
@@ -180,14 +221,16 @@ async function flushResponsePrompts(): Promise<void> {
     DialogV2: { wait(options: Record<string, unknown>): Promise<unknown> };
   }).DialogV2;
   let choice: unknown;
+  let wasInvalidated = false;
   try {
     choice = await DialogV2.wait({
       window: { title: requests.length === 1 ? `Respond as ${first.view.actorName}` : `${requests.length} Combat Responses`, resizable: true },
       classes: ["witch-iron", "wi-response-request-dialog"],
       content: renderResponseRequestCollection(requests.map((request) => request.view)),
       rejectClose: false,
-      render: (_event: Event, dialog: { element: HTMLElement }) => {
+      render: (_event: Event, dialog: { element: HTMLElement; close(options?: Record<string, unknown>): Promise<void> | void }) => {
         responsePromptElement = dialog.element;
+        responsePromptApplication = dialog;
         requestAnimationFrame(() => focusOpenResponsePrompt(first.messageUuid));
       },
       buttons: [
@@ -203,11 +246,15 @@ async function flushResponsePrompts(): Promise<void> {
           label: requests.length === 1 ? "Respond from Card" : "Use Persistent Cards",
           callback: () => "persistent",
         },
+        ...(first.view.defenderId ? [{ action: "defer", label: "Defer", callback: () => "__defer__" }] : []),
       ],
     });
   } finally {
+    wasInvalidated = responsePromptInvalidated;
     responsePromptOpen = false;
     responsePromptElement = undefined;
+    responsePromptApplication = undefined;
+    responsePromptInvalidated = false;
     responsePromptMessageUuids.clear();
     Hooks.callAll("witchIron.responsePromptChanged", false);
     await syncRenderedResponseControls(requests.map((request) => request.messageUuid));
@@ -217,12 +264,23 @@ async function flushResponsePrompts(): Promise<void> {
       ?? findRenderedMessageRoots(first.messageUuid)[0]?.querySelector<HTMLElement>(".combat-workflow-card");
     restoreUiFocus(first.origin, persistentCard);
   }
+  if (wasInvalidated) {
+    if (pendingResponsePrompts.size) responsePromptTimer = setTimeout(() => void flushResponsePrompts(), 120);
+    return;
+  }
   if (typeof choice !== "string" || choice === "persistent") {
     for (const request of requests) deferredResponsePromptMessageUuids().add(request.messageUuid);
     // Closing or deferring the transient prompt hands editing authority back to
     // the persistent card for this page session. Keep the delivery keys so a
     // card refresh or parallel chat hydration cannot immediately reopen it; a
     // real client reload naturally clears these transient Sets and redelivers.
+    if (pendingResponsePrompts.size) responsePromptTimer = setTimeout(() => void flushResponsePrompts(), 120);
+    return;
+  }
+  if (choice === "__defer__" && first.view.defenderId && first.view.defenderRevision !== undefined) {
+    const result = await api().commands.execute({ type: "combat.response.defer", commandId: createCommandId(), workflowMessageUuid: first.messageUuid, expectedRevision: first.record.revision, defenderId: first.view.defenderId, expectedDefenderRevision: first.view.defenderRevision });
+    if (!result.ok) ui.notifications.error(result.error ?? "The response could not be deferred.");
+    for (const request of requests.slice(1)) pendingResponsePrompts.set(request.key, request);
     if (pendingResponsePrompts.size) responsePromptTimer = setTimeout(() => void flushResponsePrompts(), 120);
     return;
   }
@@ -234,12 +292,22 @@ async function flushResponsePrompts(): Promise<void> {
   for (const option of first.options) response.add(new Option(option.label, option.value, false, option.value === choice));
   const button = document.createElement("button");
   button.dataset.wiCombatAction = "respond";
+  if (first.view.defenderId) button.dataset.defenderId = first.view.defenderId;
+  if (first.view.defenderRevision !== undefined) button.dataset.defenderRevision = String(first.view.defenderRevision);
   controls.append(response, button);
   await act(first.messageUuid, structuredClone(first.record), button);
   for (const request of requests.slice(1)) {
     pendingResponsePrompts.set(request.key, request);
   }
   if (pendingResponsePrompts.size) responsePromptTimer = setTimeout(() => void flushResponsePrompts(), 120);
+}
+
+function invalidateStaleResponsePrompt(messageUuid: string, record: CombatWorkflowRecord): void {
+  if (!responsePromptOpen || !responsePromptElement?.isConnected || !responsePromptMessageUuids.has(messageUuid)) return;
+  const rows = [...responsePromptElement.querySelectorAll<HTMLElement>(`.wi-response-request[data-message-uuid="${CSS.escape(messageUuid)}"]`)];
+  if (!rows.length || rows.every((row) => Number(row.dataset.revision) === record.revision)) return;
+  responsePromptInvalidated = true;
+  void responsePromptApplication?.close({ animate: false });
 }
 
 async function setupMobSequenceActions(
@@ -451,10 +519,18 @@ async function refreshCombatCards(): Promise<void> {
 }
 
 async function act(messageUuid: string, record: CombatWorkflowRecord, button: HTMLButtonElement): Promise<void> {
-  const base = { commandId: createCommandId(), workflowMessageUuid: messageUuid, expectedRevision: record.revision };
+  const selectedBranch = button.dataset.defenderId ? record.defenders?.find((branch) => branch.defenderId === button.dataset.defenderId) : undefined;
+  const base = { commandId: createCommandId(), workflowMessageUuid: messageUuid, expectedRevision: record.revision,
+    ...(selectedBranch ? { defenderId: selectedBranch.defenderId, expectedDefenderRevision: Number(button.dataset.defenderRevision ?? selectedBranch.revision) } : {}) };
   const action = button.dataset.wiCombatAction;
   let command: WitchIronCommand | undefined;
-  if (action === "openLocation") {
+  if (action === "openResponses") {
+    deferredResponsePromptMessageUuids().delete(messageUuid);
+    deliveredResponsePrompts.forEach((key) => { if (key.startsWith(`${messageUuid}:`)) deliveredResponsePrompts.delete(key); });
+    await queueExchangeResponsePrompts(messageUuid, record);
+    await flushResponsePrompts();
+    return;
+  } else if (action === "openLocation") {
     const { openCombatLocationDialog } = await import("./combat-location-dialog.ts");
     openCombatLocationDialog(messageUuid, record);
     return;
@@ -476,7 +552,7 @@ async function act(messageUuid: string, record: CombatWorkflowRecord, button: HT
     if (!proposal) return ui.notifications.error("The Combat Instinct proposal is missing.");
     command = { type: "combat.instinct.disable", ...base, actorUuid: proposal.actorUuid };
   } else if (action === "respond") {
-    const actor = record.opposition;
+    const actor = selectedBranch ? { actorUuid: selectedBranch.participant.actorUuid, actorName: selectedBranch.participant.actorName } : record.opposition;
     const controls = button.closest<HTMLElement>(".wi-combat-controls");
     const responseAction = controls?.querySelector<HTMLSelectElement>("[data-wi-response-action]")?.value ?? "dodge";
     const weapon = responseAction.startsWith("weapon:") ? responseAction.slice(7) : undefined;
@@ -508,12 +584,37 @@ async function act(messageUuid: string, record: CombatWorkflowRecord, button: HT
       }] } : {}) };
     const { openCheckBuilder } = await import("../check-builder-dialog.ts");
     openCheckBuilder(context, weaponDocument ? `${weaponDocument.name} Response` : "Dodge", undefined, async (_assembledContext, checkSetup) => {
-      const result = await api().commands.execute({ type: "combat.respond", ...base, oppositionStatId: statId,
-        responseManeuver, responseManeuvers: (checkSetup.selectedManeuverIds ?? []) as CombatResponseManeuver[], checkSetup, ...(weapon ? { oppositionWeaponItemId: weapon } : {}) });
+      const responseCommand: WitchIronCommand = selectedBranch && game.user.isGM
+        ? { type: "combat.response.gmResolve", commandId: base.commandId, workflowMessageUuid: base.workflowMessageUuid,
+          expectedRevision: base.expectedRevision, defenderId: selectedBranch.defenderId,
+          expectedDefenderRevision: Number(button.dataset.defenderRevision ?? selectedBranch.revision), oppositionStatId: statId,
+          responseManeuver, responseManeuvers: (checkSetup.selectedManeuverIds ?? []) as CombatResponseManeuver[], checkSetup, ...(weapon ? { oppositionWeaponItemId: weapon } : {}) }
+        : { type: "combat.respond", ...base, oppositionStatId: statId,
+          responseManeuver, responseManeuvers: (checkSetup.selectedManeuverIds ?? []) as CombatResponseManeuver[], checkSetup, ...(weapon ? { oppositionWeaponItemId: weapon } : {}) };
+      const result = await api().commands.execute(responseCommand);
       if (!result.ok) throw new Error(result.error ?? "The combat response failed.");
       announceUiStatus(`${actor.actorName} response submitted. Combat workflow updated.`);
     });
     return;
+  } else if (action === "branchCost") {
+    if (!selectedBranch) return ui.notifications.error("The defender branch is missing.");
+    command = { type: "combat.recordCost", ...base, note: "" };
+  } else if (action === "branchCover") {
+    if (!selectedBranch) return ui.notifications.error("The defender branch is missing.");
+    await openAreaCoverReview(messageUuid, record, selectedBranch);
+    return;
+  } else if (action === "branchArmorWear") {
+    if (!selectedBranch) return ui.notifications.error("The defender branch is missing.");
+    await openAreaArmorWear(messageUuid, record, selectedBranch);
+    return;
+  } else if (action === "branchIntervene") {
+    if (!game.user.isGM || !selectedBranch) return ui.notifications.error("Only a GM may intervene in this defender branch.");
+    await openBranchIntervention(messageUuid, record, selectedBranch);
+    return;
+  } else if (action === "commitSharedWear") {
+    const value = button.closest<HTMLElement>(".wi-combat-controls")?.querySelector<HTMLInputElement>("[data-wi-weapon-wear]")?.value ?? "0";
+    command = { type: "combat.commitBattleWear", commandId: createCommandId(), workflowMessageUuid: messageUuid, expectedRevision: record.revision,
+      ...(record.sharedCosts ? { expectedSharedCostRevision: record.sharedCosts.revision } : {}), role: "attacker", weaponWear: Number(value) };
   } else if (action === "recordCost") {
     command = { type: "combat.recordCost", ...base, note: "" };
   } else if (action === "commitAttackerWear") {
@@ -534,12 +635,54 @@ async function act(messageUuid: string, record: CombatWorkflowRecord, button: HT
   if (!result.ok) ui.notifications.error(result.error ?? "The combat action failed.");
 }
 
-export async function respondToWorkflowFromSelection(messageUuid: string, responseAction: string): Promise<void> {
+async function openBranchIntervention(
+  messageUuid: string,
+  record: CombatWorkflowRecord,
+  branch: NonNullable<CombatWorkflowRecord["defenders"]>[number],
+): Promise<void> {
+  const DialogV2 = (foundry.applications.api as unknown as { DialogV2: { wait(options: Record<string, unknown>): Promise<unknown> } }).DialogV2;
+  const actor = await fromUuid(branch.participant.actorUuid).catch(() => null);
+  const profile = actor?.documentName === "Actor" ? await api().combat.profileForActor(actor.uuid).catch(() => undefined) : undefined;
+  const options = ["<option value=\"dodge\">Dodge</option>", ...(profile?.equippedWeapons ?? [])
+    .filter((entry) => entry.configurationStatus === "configured" && entry.attackMode === "melee")
+    .map((entry) => `<option value="weapon:${foundry.utils.escapeHTML(entry.itemId)}">${foundry.utils.escapeHTML(entry.name)}</option>`)].join("");
+  const choice = await DialogV2.wait({
+    classes: ["witch-iron", "wi-dialog", "wi-branch-intervention-dialog"],
+    window: { title: "GM Branch Intervention", resizable: true }, position: { width: 500, height: "auto" }, rejectClose: false,
+    content: `<section class="wi-branch-intervention" data-wi-surface="workflow-combat-branch-intervention"><header class="wi-branch-intervention__identity"><span class="wi-eyebrow">Defender branch</span><span class="wi-branch-intervention__participant"><span class="wi-field-label">Token</span><strong>${foundry.utils.escapeHTML(branch.participant.tokenName)}</strong></span>${branch.participant.tokenName !== branch.participant.actorName ? `<span class="wi-branch-intervention__participant"><span class="wi-field-label">Actor</span><small>${foundry.utils.escapeHTML(branch.participant.actorName)}</small></span>` : ""}</header><label>GM-resolved response<select name="response">${options}</select></label><p>GM Resolve rolls through the defender's authoritative Check. Cancel Branch is available only before consequences commit.</p></section>`,
+    buttons: [
+      { action: "resolve", label: "GM Resolve", default: true, callback: (_event: Event, button: HTMLButtonElement) => button.closest("form")?.querySelector<HTMLSelectElement>('select[name="response"]')?.value ?? "dodge" },
+      { action: "cancelBranch", label: "Cancel Branch", callback: () => "__cancel__" },
+      { action: "close", label: "Close" },
+    ],
+  });
+  if (choice === "__cancel__") {
+    const result = await api().commands.execute({ type: "combat.branch.cancel", commandId: createCommandId(), workflowMessageUuid: messageUuid,
+      expectedRevision: record.revision, defenderId: branch.defenderId, expectedDefenderRevision: branch.revision,
+      note: "GM branch intervention" });
+    if (!result.ok) ui.notifications.error(result.error ?? "The branch could not be cancelled.");
+    return;
+  }
+  if (typeof choice !== "string") return;
+  const controls = document.createElement("div");
+  controls.className = "wi-combat-controls";
+  const select = document.createElement("select");
+  select.dataset.wiResponseAction = "";
+  select.add(new Option(choice, choice, true, true));
+  const synthetic = document.createElement("button");
+  synthetic.dataset.wiCombatAction = "respond";
+  synthetic.dataset.defenderId = branch.defenderId;
+  synthetic.dataset.defenderRevision = String(branch.revision);
+  controls.append(select, synthetic);
+  await act(messageUuid, structuredClone(record), synthetic);
+}
+
+export async function respondToWorkflowFromSelection(messageUuid: string, responseAction: string, defenderId?: string, defenderRevision?: number): Promise<void> {
   const message = await fromUuid(messageUuid).catch(() => null);
   const record = message?.documentName === "ChatMessage"
     ? (message as FoundryChatMessageDocument).flags.witchIron?.combatWorkflow
     : undefined;
-  if (!record || record.status !== "awaitingResponse") {
+  if (!record || (record.status !== "awaitingResponse" && record.status !== "awaitingResponses")) {
     return ui.notifications.error("That combat exchange is no longer awaiting a response.");
   }
   const controls = document.createElement("div");
@@ -549,6 +692,10 @@ export async function respondToWorkflowFromSelection(messageUuid: string, respon
   select.add(new Option(responseAction, responseAction, true, true));
   const button = document.createElement("button");
   button.dataset.wiCombatAction = "respond";
+  if (defenderId) {
+    button.dataset.defenderId = defenderId;
+    if (Number.isSafeInteger(defenderRevision)) button.dataset.defenderRevision = String(defenderRevision);
+  }
   controls.append(select, button);
   await act(messageUuid, structuredClone(record), button);
 }
@@ -565,6 +712,34 @@ async function confirmCombatCancellation(): Promise<boolean> {
     modal: true,
     rejectClose: false,
   });
+}
+
+async function openAreaCoverReview(messageUuid: string, record: CombatWorkflowRecord, branch: NonNullable<CombatWorkflowRecord["defenders"]>[number]): Promise<void> {
+  const DialogV2 = (foundry.applications.api as unknown as { DialogV2: { wait(options: Record<string, unknown>): Promise<unknown> } }).DialogV2;
+  const value = await DialogV2.wait({
+    classes: ["witch-iron", "wi-dialog", "wi-area-cover-dialog"], position: { width: 480, height: "auto" },
+    window: { title: `Torso Cover · ${branch.participant.tokenName}`, resizable: true }, rejectClose: false,
+    content: `<section class="wi-area-cover-review"><header><span class="wi-eyebrow">Area branch</span><strong>${foundry.utils.escapeHTML(branch.participant.tokenName)}</strong>${branch.participant.tokenName !== branch.participant.actorName ? `<small>${foundry.utils.escapeHTML(branch.participant.actorName)}</small>` : ""}</header><label class="wi-inline-check"><input type="checkbox" name="covered"> Torso is covered</label><label>Cover source <input name="source" maxlength="80" placeholder="Optional label"></label><p>Area forces Torso. Cover blocks this branch's Injury and skips its Battle Wear.</p></section>`,
+    buttons: [{ action: "confirm", label: "Confirm Cover", default: true, callback: (_event: Event, button: HTMLButtonElement) => ({ covered: Boolean(button.closest("form")?.querySelector<HTMLInputElement>('input[name="covered"]')?.checked), source: button.closest("form")?.querySelector<HTMLInputElement>('input[name="source"]')?.value.trim() ?? "" }) }, { action: "cancel", label: "Cancel" }],
+  }) as { covered: boolean; source: string } | undefined;
+  if (!value) return;
+  const locations = { head: false, torso: value.covered, leftArm: false, rightArm: false, leftLeg: false, rightLeg: false };
+  const result = await api().commands.execute({ type: "combat.cover.confirm", commandId: createCommandId(), workflowMessageUuid: messageUuid, expectedRevision: record.revision, defenderId: branch.defenderId, expectedDefenderRevision: branch.revision, actingDefenderActorUuid: branch.participant.actorUuid, locations, ...(value.source ? { sourceLabel: value.source } : {}) });
+  if (!result.ok) ui.notifications.error(result.error ?? "Cover review failed.");
+}
+
+async function openAreaArmorWear(messageUuid: string, record: CombatWorkflowRecord, branch: NonNullable<CombatWorkflowRecord["defenders"]>[number]): Promise<void> {
+  const profile = await api().combat.profileForActor(branch.participant.actorUuid);
+  const armor = profile.armor.filter((item) => item.equipped && item.coveredLocations.includes("torso") && Math.max(0, item.armorValue - item.wearByLocation.torso) > 0);
+  const rows = armor.length ? armor.map((item) => { const max = Math.max(0, item.armorValue - item.wearByLocation.torso); return `<label>${foundry.utils.escapeHTML(item.name)} <input name="wear:${foundry.utils.escapeHTML(item.itemId)}" type="number" min="0" max="${max}" step="1" value="0"><small>${max} durability available</small></label>`; }).join("") : "<p>No Torso armor has durability available.</p>";
+  const DialogV2 = (foundry.applications.api as unknown as { DialogV2: { wait(options: Record<string, unknown>): Promise<unknown> } }).DialogV2;
+  const values = await DialogV2.wait({ classes: ["witch-iron", "wi-dialog", "wi-area-armor-wear-dialog"], position: { width: 520, height: "auto" }, window: { title: `Armor Wear · ${branch.participant.tokenName}`, resizable: true }, rejectClose: false,
+    content: `<section><header><span class="wi-eyebrow">Branch protection</span><strong>Soak + 1d6 per Armor Wear</strong></header><div class="wi-form-grid">${rows}</div></section>`,
+    buttons: [{ action: "commit", label: "Commit & Resolve", default: true, callback: (_event: Event, button: HTMLButtonElement) => [...(button.closest("form")?.querySelectorAll<HTMLInputElement>('input[name^="wear:"]') ?? [])].map((input) => ({ armorItemId: input.name.slice(5), amount: Number(input.value) })).filter((entry) => entry.amount > 0) }, { action: "cancel", label: "Cancel" }],
+  }) as { armorItemId: string; amount: number }[] | undefined;
+  if (!values) return;
+  const result = await api().commands.execute({ type: "combat.commitBattleWear", commandId: createCommandId(), workflowMessageUuid: messageUuid, expectedRevision: record.revision, defenderId: branch.defenderId, expectedDefenderRevision: branch.revision, role: "defender", armorWearAllocations: values });
+  if (!result.ok) ui.notifications.error(result.error ?? "Armor Battle Wear failed.");
 }
 
 async function setupResponseControls(root: HTMLElement, record: CombatWorkflowRecord, messageUuid: string): Promise<void> {
@@ -627,7 +802,7 @@ async function syncRenderedResponseControls(messageUuids: readonly string[]): Pr
 function commandType(button: HTMLButtonElement): WitchIronCommand["type"] | undefined {
   const action = button.dataset.wiCombatAction ?? "";
   if (action === "openLocation") return button.dataset.mode === "coverInitial" || button.dataset.mode === "coverReview" ? "combat.cover.confirm" : button.dataset.mode === "initial" ? "combat.chooseLocation" : "combat.adjustLocation";
-  return ({ respond: "combat.respond", editCheck: "combat.editCheck", rerollCheck: "combat.editCheck", recordCost: "combat.recordCost", commitAttackerWear: "combat.commitBattleWear",
+  return ({ openResponses: "combat.respond", respond: "combat.respond", branchCost: "combat.recordCost", branchCover: "combat.cover.confirm", branchArmorWear: "combat.commitBattleWear", commitSharedWear: "combat.commitBattleWear", editCheck: "combat.editCheck", rerollCheck: "combat.editCheck", recordCost: "combat.recordCost", commitAttackerWear: "combat.commitBattleWear",
     commitDefenderWear: "combat.commitBattleWear", approveProposal: "combat.instinct.approve", disableInstinct: "combat.instinct.disable",
     resolve: "combat.resolve", cancel: "combat.cancel" } as Record<string, WitchIronCommand["type"]>)[action];
 }
@@ -787,6 +962,11 @@ async function eligibleForRoleButton(button: HTMLButtonElement, record: CombatWo
   if (action === "commitAttackerWear" && record.battleWear?.attacker) return false;
   if (action === "commitDefenderWear" && record.battleWear?.defender) return false;
   if (game.user.isGM) return true;
+  const branch = button.dataset.defenderId ? record.defenders?.find((entry) => entry.defenderId === button.dataset.defenderId) : undefined;
+  if (branch) {
+    const actor = await fromUuid(branch.participant.actorUuid);
+    return actor?.documentName === "Actor" && actor.isOwner;
+  }
   const role = action === "commitAttackerWear" ? record.actingAttacker : action === "commitDefenderWear" ? record.actingDefender
     : action === "editCheck" || action === "rerollCheck" ? button.dataset.role as CombatParticipantRole | undefined : undefined;
   if (!role) return true;

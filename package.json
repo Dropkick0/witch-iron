@@ -1,6 +1,6 @@
 {
   "name": "witch-iron",
-  "version": "1.6.2",
+  "version": "1.7.0",
   "private": true,
   "type": "module",
   "workspaces": [
@@ -14,6 +14,7 @@
     "test": "npm run test --workspaces --if-present",
     "smoke": "npm run smoke -w @witch-iron/foundry-system",
     "audit:ui-interactions": "node scripts/audit-ui-interactions.mjs",
+    "audit:visual-candidate": "node scripts/visual-candidate-audit.mjs",
     "cert:live": "node scripts/live-foundry-cert.mjs",
     "cert:visual": "node scripts/visual-candidate-audit.mjs"
   },

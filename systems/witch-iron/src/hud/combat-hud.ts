@@ -242,9 +242,15 @@ export async function pendingHudResponses(
   user: FoundryUser,
   resolveActor: (uuid: string) => Promise<FoundryActorDocument | null>,
 ): Promise<number> {
-  const awaiting = workflows.filter((record) => record.status === "awaitingResponse");
-  if (user.isGM) return awaiting.length;
-  const actors = await Promise.all(awaiting.map((record) => resolveActor(record.opposition.actorUuid)));
+  const actorUuids = workflows.flatMap((record) => {
+    if (record.status === "awaitingResponse") return [record.opposition.actorUuid];
+    if (record.status !== "awaitingResponses") return [];
+    return (record.defenders ?? [])
+      .filter((branch) => branch.responseState === "pending" || branch.responseState === "deferred")
+      .map((branch) => branch.participant.actorUuid);
+  });
+  if (user.isGM) return actorUuids.length;
+  const actors = await Promise.all(actorUuids.map((uuid) => resolveActor(uuid)));
   return actors.filter((actor) => actor?.documentName === "Actor"
     && (actor.isOwner || actor.testUserPermission?.(user, "OWNER") === true)).length;
 }
@@ -256,6 +262,8 @@ export interface HudResponseRow {
   readonly defenderActorName?: string;
   readonly actionLabel: string;
   readonly stateLabel: string;
+  readonly defenderId?: string;
+  readonly defenderRevision?: number;
   readonly canRespond: boolean;
   readonly options: readonly { value: string; label: string }[];
 }
@@ -268,28 +276,36 @@ export async function buildHudResponseRows(
 ): Promise<readonly HudResponseRow[]> {
   const rows: HudResponseRow[] = [];
   for (const { messageUuid, record } of workflows) {
-    if (record.status !== "awaitingResponse") continue;
-    const actor = await resolveActor(record.opposition.actorUuid);
-    if (!actor || actor.documentName !== "Actor") continue;
-    const owns = actor.isOwner || actor.testUserPermission?.(user, "OWNER") === true;
-    if (!user.isGM && !owns) continue;
-    const activeOwner = users.find((candidate) =>
-      candidate.active && !candidate.isGM && actor.testUserPermission?.(candidate, "OWNER") === true);
-    const canRespond = owns && !(user.isGM && activeOwner);
-    const weapons = buildActorCombatProfile(actor).weapons
-      .filter((weapon) => weapon.equipped && weapon.configurationStatus === "configured" && !weapon.destroyed)
-      .map((weapon) => ({ value: `weapon:${weapon.itemId}`, label: `${weapon.name} · Weapon Response` }));
-    rows.push(Object.freeze({
-      messageUuid,
-      attackerName: record.initiator.actorName,
-      defenderName: record.opposition.tokenName ?? record.opposition.actorName,
-      ...(record.opposition.tokenName && record.opposition.tokenName !== record.opposition.actorName
-        ? { defenderActorName: record.opposition.actorName } : {}),
-      actionLabel: record.attack ? `${label(record.attack.maneuver)} ${label(record.attack.mode)}` : "Attack",
-      stateLabel: canRespond ? "Pending" : activeOwner ? `Awaiting ${activeOwner.name}` : "Unavailable",
-      canRespond,
-      options: Object.freeze([{ value: "dodge", label: "Dodge" }, ...weapons]),
-    }));
+    const participants = record.status === "awaitingResponse"
+      ? [{ participant: record.opposition, responseState: "pending" as const }]
+      : record.status === "awaitingResponses"
+        ? (record.defenders ?? []).filter((branch) => branch.responseState === "pending" || branch.responseState === "deferred")
+        : [];
+    for (const entry of participants) {
+      const participant = entry.participant;
+      const actor = await resolveActor(participant.actorUuid);
+      if (!actor || actor.documentName !== "Actor") continue;
+      const owns = actor.isOwner || actor.testUserPermission?.(user, "OWNER") === true;
+      if (!user.isGM && !owns) continue;
+      const activeOwner = users.find((candidate) =>
+        candidate.active && !candidate.isGM && actor.testUserPermission?.(candidate, "OWNER") === true);
+      const canRespond = owns && !(user.isGM && activeOwner);
+      const weapons = buildActorCombatProfile(actor).weapons
+        .filter((weapon) => weapon.equipped && weapon.configurationStatus === "configured" && !weapon.destroyed)
+        .map((weapon) => ({ value: `weapon:${weapon.itemId}`, label: `${weapon.name} · Weapon Response` }));
+      rows.push(Object.freeze({
+        messageUuid,
+        ...("defenderId" in entry ? { defenderId: entry.defenderId, defenderRevision: entry.revision } : {}),
+        attackerName: record.initiator.tokenName ?? record.initiator.actorName,
+        defenderName: participant.tokenName ?? participant.actorName,
+        ...(participant.tokenName && participant.tokenName !== participant.actorName
+          ? { defenderActorName: participant.actorName } : {}),
+        actionLabel: record.attack ? `${label(record.attack.maneuver)} ${label(record.attack.mode)}` : "Attack",
+        stateLabel: canRespond ? entry.responseState === "deferred" ? "Deferred" : "Pending" : activeOwner ? `Awaiting ${activeOwner.name}` : "Unavailable",
+        canRespond,
+        options: Object.freeze([{ value: "dodge", label: "Dodge" }, ...weapons]),
+      }));
+    }
   }
   return Object.freeze(rows);
 }
@@ -386,7 +402,7 @@ export class CombatHud extends ApplicationBase {
         const messageUuid = row?.dataset.responseMessage;
         const responseAction = row?.querySelector<HTMLSelectElement>("select[data-response-action]")?.value;
         if (!messageUuid || !responseAction) return;
-        await respondToWorkflowFromSelection(messageUuid, responseAction);
+        await respondToWorkflowFromSelection(messageUuid, responseAction, row.dataset.defenderId, Number(row.dataset.defenderRevision));
       },
       focusResponsePrompt() {
         focusOpenResponsePrompt();

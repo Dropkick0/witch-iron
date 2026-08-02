@@ -1,5 +1,5 @@
 import { ABILITY_IDS, HIT_LOCATIONS, type ArmorData, type HitLocation, type WeaponData } from "@witch-iron/contracts";
-import { armorDurability, procedureForInjuryId, weaponDurability } from "@witch-iron/rules";
+import { armorDurability, procedureForInjuryId, resolveWeaponQualities, weaponDurability } from "@witch-iron/rules";
 import { DISEASES } from "@witch-iron/rules";
 import { createCommandId } from "../ids.ts";
 import { startAttackWithWeapon } from "../weapon-use.ts";
@@ -135,6 +135,7 @@ export class WeaponSheet extends WitchIronItemSheet {
         : "Carried",
       ammunitionLabel: use.shotCapacity > 0 ? `${use.loadedShots}/${use.shotCapacity} loaded` : "No ammunition",
       qualityChips: (system.traitIds ?? []).map((id) => ({ id, label: id.replace(/[-:]/gu, " ").replace(/\b\w/gu, (letter) => letter.toUpperCase()) })),
+      areaWeapon: resolveWeaponQualities(system.traitIds ?? []).area > 0,
       traitIdsText: (system.traitIds ?? []).join(", "),
       attackModes: ["melee", "ranged"].map((id) => ({ id, label: label(id), selected: (system.attackMode ?? "melee") === id })),
       checkStats: [...ABILITY_IDS, "score"].map((id) => ({ id, label: label(id), selected: (system.checkStatId ?? "muscle") === id })),

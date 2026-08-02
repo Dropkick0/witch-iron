@@ -46,13 +46,13 @@ export * from "./medical.ts";
 export * from "./rules.ts";
 export * from "./resolution.ts";
 
-export const WITCH_IRON_API_VERSION = "1.6.2" as const;
+export const WITCH_IRON_API_VERSION = "1.7.0" as const;
 export const EQUIPMENT_SCHEMA_VERSION = 5 as const;
 export const INJURY_SCHEMA_VERSION = 2 as const;
 export const ACTOR_EFFECT_SCHEMA_VERSION = 2 as const;
 export const ACTOR_ANATOMY_SCHEMA_VERSION = 1 as const;
 export const WORLD_SCHEMA_VERSION = 14 as const;
-export const COMBAT_WORKFLOW_SCHEMA_VERSION = 3 as const;
+export const COMBAT_WORKFLOW_SCHEMA_VERSION = 4 as const;
 export const COMBAT_INSTINCT_SCHEMA_VERSION = 1 as const;
 export const CHECK_SETUP_SCHEMA_VERSION = 3 as const;
 export const MOB_SCHEMA_VERSION = 1 as const;
@@ -512,6 +512,8 @@ export interface WeaponData extends InventoryItemDataV1 {
   checkStatId: ActorCheckStatId;
   /** Ability bonus used by the listed Damage expression; independent of the attack Check. */
   damageBonusStatId: "muscle" | "quickness" | "none";
+  /** Whether an Area attack includes the initiating Token when its footprint is inside the radius. */
+  areaIncludesSelf?: boolean;
   /** Stable catalog key when this Item was created from authoritative content. */
   catalogId: string;
   /** Ambiguous legacy Weapons cannot enter combat until explicitly reviewed. */
@@ -748,7 +750,74 @@ export type CombatWorkflowStatus =
   | "readyToResolve"
   | "resolved"
   | "blockedByCover"
-  | "cancelled";
+  | "cancelled"
+  | "awaitingResponses"
+  | "awaitingAttackResources"
+  | "awaitingBranchCover"
+  | "awaitingSharedWeaponWear"
+  | "active"
+  | "error"
+  | "needsRecovery";
+
+export type CombatTargetPolicySnapshotV1 =
+  | { id: "single"; mode: "singleToken"; minimumTargets: 1; maximumTargets: 1; allowedTargetKinds: readonly ["individual"]; source: "default" }
+  | { id: "weaponQuality.area"; mode: "areaPoint"; minimumTargets: 1; maximumTargets: 256; allowedTargetKinds: readonly ["individual"]; source: "weaponQuality"; sourceQualityId: "area"; rating: number; radiusPerRatingFeet: 5; radiusFeet: number; forcedGeneralLocation: "torso"; damageOnLostQuarrel: true };
+
+export type AreaCenterIntentV1 =
+  | { kind: "tokenCenter"; sceneUuid: string; tokenUuid: string }
+  | { kind: "scenePoint"; sceneUuid: string; x: number; y: number };
+export type AreaCenterSnapshotV1 = AreaCenterIntentV1 & { x: number; y: number };
+
+export interface CombatExchangeReceiptV4 {
+  commandId: string;
+  commandHash: string;
+  status: "prepared" | "completed" | "compensated";
+  resultRevision: number;
+  timestamp: number;
+}
+
+export interface CombatSharedCostStateV4 {
+  revision: number;
+  resources: {
+    status: "pending" | "committed" | "compensated" | "notRequired";
+    ammunition?: { weaponItemUuid: string; before: number; after: number };
+    singleUse?: { weaponItemUuid: string; deleted: boolean };
+    checkCostReceiptIds: readonly string[];
+    receiptIds: readonly string[];
+  };
+  weaponBattleWear: {
+    status: "pending" | "committed" | "compensated" | "notRequired";
+    weaponItemUuid?: string;
+    amount: number;
+    damageBonus: number;
+    itemRevision?: number;
+    receiptIds: readonly string[];
+  };
+}
+
+export type CombatDefenderResponseStateV4 = "pending" | "deferred" | "committed" | "gmResolved";
+export type CombatDefenderStatusV4 = "awaitingResponse" | "awaitingCost" | "awaitingCoverReview" | "awaitingArmorWear" | "readyToResolve" | "resolved" | "blockedByCover" | "cancelled" | "error";
+export interface CombatDefenderBranchV4 {
+  defenderId: string;
+  revision: number;
+  participant: { actorUuid: string; actorName: string; tokenUuid: string; tokenName: string; hidden: boolean };
+  responseState: CombatDefenderResponseStateV4;
+  status: CombatDefenderStatusV4;
+  oppositionCheck?: CheckResult;
+  response?: { maneuver: CombatResponseManeuver; maneuvers?: CombatResponseManeuver[]; hitModifier: number; canCounterInjure: boolean; movementInstruction?: string };
+  quarrel?: QuarrelResult & { signedNetHits: number; areaDamageReduction?: number };
+  cost?: { required: boolean; note?: string; recordedByUserId?: string };
+  cover?: CombatCoverSnapshot;
+  location?: { initial?: HitLocation; path?: HitLocation[]; final?: HitLocation; hitsSpent?: number; hitsRemaining?: number };
+  defenderBattleWear?: DefenderBattleWearCommitment;
+  resolution?: CombatResolutionRecord;
+  proposals?: readonly CombatInstinctProposal[];
+  events: readonly WitchIronEvent[];
+  receipts: readonly CombatExchangeReceiptV4[];
+  error?: CombatResolutionError;
+  /** Internal schema-3-compatible branch state; excluded from public projections. */
+  legacyWorkflow?: CombatWorkflowRecord;
+}
 
 export interface CombatParticipant {
   role: CombatParticipantRole;
@@ -869,10 +938,22 @@ export interface CombatWorkflowRecord {
   createdByUserId: string;
   createdAt: string;
   updatedAt: string;
+  /** Schema-4 exchange policy. Absent only while reading historical schemas 1-3. */
+  targetPolicy?: CombatTargetPolicySnapshotV1;
+  areaCenter?: AreaCenterSnapshotV1;
+  sharedCosts?: CombatSharedCostStateV4;
+  targetOrder?: readonly string[];
+  currentDefenderId?: string;
+  defenders?: CombatDefenderBranchV4[];
+  /** Schema-4 exchange-level immutable audit stream. */
+  events?: readonly WitchIronEvent[];
+  /** Schema-4 exchange-level idempotency receipts. */
+  receipts?: readonly CombatExchangeReceiptV4[];
+  recovery?: { code: string; message: string; failedCommandId: string; safeSnapshotIds: readonly string[]; failedCompensations?: readonly string[] };
   initiator: CombatParticipant;
   opposition: CombatParticipant;
   mobParticipants?: Partial<Record<CombatParticipantRole, { bodies: number; scale: MobScale }>>;
-  attack?: { mode: CombatAttackMode; maneuver: CombatAttackManeuver; maneuvers?: CombatAttackManeuver[]; hitModifier: number; calledShot?: CombatCalledShot; area?: boolean; areaRadiusFeet?: number };
+  attack?: { mode: CombatAttackMode; maneuver: CombatAttackManeuver; maneuvers?: CombatAttackManeuver[]; hitModifier: number; calledShot?: CombatCalledShot; area?: boolean; areaRadiusFeet?: number; areaDamageReduction?: number; exchangeSharedCosts?: "skip" | "commit"; damageSnapshot?: { actorBaseDamage: number; weaponEffectiveDamage: number; weaponQualityDamage: number; baseDamage: number }; weaponSnapshot?: { itemId: string; itemUuid: string; name: string; system: WeaponData } };
   response?: {
     maneuver: CombatResponseManeuver;
     maneuvers?: CombatResponseManeuver[];
@@ -1271,8 +1352,11 @@ export interface CombatStartCommand {
   type: "combat.start";
   commandId: string;
   initiatorActorUuid: string;
-  oppositionActorUuid: string;
+  oppositionActorUuid?: string;
   oppositionTokenUuid?: string;
+  initiatorTokenUuid?: string;
+  target?: { actorUuid: string; tokenUuid: string };
+  areaCenter?: AreaCenterIntentV1;
   initiatorStatId: ActorCheckStatId;
   initiatorWeaponItemId?: string;
   attackMode?: CombatAttackMode;
@@ -1287,6 +1371,10 @@ interface CombatWorkflowCommandBase {
   commandId: string;
   workflowMessageUuid: string;
   expectedRevision: number;
+  defenderId?: string;
+  expectedDefenderRevision?: number;
+  /** Required for schema-4 shared-cost mutations; omitted by historical single-target commands. */
+  expectedSharedCostRevision?: number;
 }
 
 export interface CombatRespondCommand extends CombatWorkflowCommandBase {
@@ -1375,6 +1463,30 @@ export interface CombatResolveCommand extends CombatWorkflowCommandBase {
 export interface CombatCancelCommand extends CombatWorkflowCommandBase {
   type: "combat.cancel";
   reason?: string;
+}
+
+export interface CombatResponseDeferCommand extends CombatWorkflowCommandBase {
+  type: "combat.response.defer";
+  defenderId: string;
+  expectedDefenderRevision: number;
+}
+export interface CombatResponseGmResolveCommand extends CombatWorkflowCommandBase {
+  type: "combat.response.gmResolve";
+  defenderId: string;
+  expectedDefenderRevision: number;
+  oppositionStatId: ActorCheckStatId;
+  oppositionWeaponItemId?: string;
+  responseManeuver?: CombatResponseManeuver;
+  responseManeuvers?: CombatResponseManeuver[];
+  rollRequest?: CheckRollRequest;
+  checkSetup?: CheckSetupSelection;
+  note?: string;
+}
+export interface CombatBranchCancelCommand extends CombatWorkflowCommandBase {
+  type: "combat.branch.cancel";
+  defenderId: string;
+  expectedDefenderRevision: number;
+  note?: string;
 }
 
 export interface MobConfigureCommand {
@@ -1538,6 +1650,9 @@ export type WitchIronCommand =
   | CombatCommitBattleWearCommand
   | CombatResolveCommand
   | CombatCancelCommand
+  | CombatResponseDeferCommand
+  | CombatResponseGmResolveCommand
+  | CombatBranchCancelCommand
   | MobConfigureCommand
   | MobBodiesCorrectCommand
   | MobDamageResolveCommand
@@ -1640,6 +1755,7 @@ export interface WitchIronSystemApi {
     sizeModifier(size: CreatureSize): number;
     profileForActor(actorUuid: string, selectedWeaponItemId?: string): Promise<ActorCombatProfile>;
     workflowForMessage(messageUuid: string): Promise<CombatWorkflowRecord | undefined>;
+    exchangeForMessage(messageUuid: string): Promise<Readonly<Record<string, unknown>> | undefined>;
     legalActionsForWorkflow(messageUuid: string): Promise<readonly WitchIronCommand["type"][]>;
     legalResponseWeaponIdsForWorkflow(messageUuid: string): Promise<readonly string[]>;
     resolveDamagePreview(request: CombatDamageRequest): CombatDamageResult;

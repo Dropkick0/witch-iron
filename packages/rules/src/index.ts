@@ -57,6 +57,7 @@ export {
   type SupportedWeaponQualityId,
   type WeaponQualityEffects,
 } from "./weapon-qualities.ts";
+export * from "./combat-target-policies.ts";
 export {
   DECLARATIVE_RULE_REGISTRY,
   evaluateDeclarativeRules,

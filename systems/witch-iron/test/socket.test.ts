@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { deduplicateReceivedRequest, executeCombatThroughSocket, executeRepresentedSocketCommand, registerSystemSocket, selectDeterministicActiveGm, type SocketRequest } from "../src/socket.ts";
+import { deduplicateReceivedRequest, executeCombatThroughSocket, executeRepresentedSocketCommand, registerSystemSocket, selectDeterministicActiveGm, socketSafeResult, type SocketRequest } from "../src/socket.ts";
 
 test("one deterministic active GM is selected", () => {
   const users: any[] = [
@@ -213,4 +213,15 @@ test("socket registration safely waits when Foundry has not created game.socket 
     socket: undefined,
   } });
   assert.doesNotThrow(() => registerSystemSocket());
+});
+
+test("socket results reduce persistence operators to clone-safe JSON transport data", () => {
+  class PersistenceOperator {
+    constructor(readonly value: unknown) {}
+    toJSON() { return this.value; }
+  }
+  const source: any = { ok: true, commandType: "combat.respond", data: { workflow: new PersistenceOperator({ schemaVersion: 4, revision: 2 }) }, events: [] };
+  const projected: any = socketSafeResult(source);
+  assert.deepEqual(projected.data.workflow, { schemaVersion: 4, revision: 2 });
+  assert.equal(Object.getPrototypeOf(projected.data.workflow), Object.prototype);
 });

@@ -2,6 +2,8 @@ import { EQUIPMENT_SCHEMA_VERSION, type CatalogEntryV1 } from "@witch-iron/contr
 import { defaultWeaponUseState } from "@witch-iron/rules";
 import { ARMOR_QUALITY_DEFINITIONS, CANONICAL_TRAPPINGS_CATALOG, WEAPON_QUALITY_DEFINITIONS } from "@witch-iron/rules";
 
+const AREA_SELF_CATALOG_IDS = new Set(["weapon.bomb", "weapon.fire-flask"]);
+
 export function catalogItemSource(entry: CatalogEntryV1, quantity = entry.purchaseQuantity): Record<string, unknown> {
   if (entry.type === "service") throw new Error("Services are inspect-only until the 1.3.0 commerce boundary.");
   if (!Number.isSafeInteger(quantity) || quantity < 1) throw new Error("Quantity must be a positive safe integer.");
@@ -26,6 +28,7 @@ export function catalogItemSource(entry: CatalogEntryV1, quantity = entry.purcha
         range: rangeFeet(entry.range), attackMode: entry.range === "none" ? "melee" : "ranged",
         checkStatId: entry.range === "none" ? "muscle" : "quickness",
         damageBonusStatId: damage.bonus === "QB" ? "quickness" : damage.bonus === "MB" ? "muscle" : "none",
+        areaIncludesSelf: AREA_SELF_CATALOG_IDS.has(entry.id),
         mechanicsSource: "catalog", traitIds, encumbrance: entry.encumbrance,
         description: entry.description, weaponUse: defaultWeaponUseState(entry.qualities, ammoCatalogId),
       },

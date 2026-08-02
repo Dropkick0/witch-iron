@@ -159,6 +159,8 @@ test("Weapon migration uses exact catalog IDs and explicit stable mechanics with
   const npc = migrateLegacyWeaponData({ schemaVersion: 1, traitIds: ["mode:melee"] }, true);
   assert.equal(npc.checkStatId, "score");
   assert.equal(npc.configurationStatus, "configured");
+  assert.equal(migrateLegacyWeaponData({ schemaVersion: 1, catalogId: "weapon.bomb", traitIds: ["area:2"] }, false).areaIncludesSelf, true);
+  assert.equal(migrateLegacyWeaponData({ schemaVersion: 1, catalogId: "weapon.blunderbuss", traitIds: ["area:1"] }, false).areaIncludesSelf, false);
 });
 
 test("1.2 inventory migration matches only high-confidence catalog mechanics and is idempotent", async () => {

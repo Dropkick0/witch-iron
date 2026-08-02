@@ -1,5 +1,6 @@
 import type { ActorCheckStatId, CheckContext } from "@witch-iron/contracts";
 import { normalizeMobState } from "./mob-state.ts";
+import { resolveWeaponQualities } from "@witch-iron/rules";
 import { openCheckBuilder } from "./check-builder-dialog.ts";
 import { createCommandId } from "./ids.ts";
 
@@ -23,8 +24,9 @@ export async function startAttackWithWeapon(actor: FoundryActorDocument, weaponI
   if (weapon.system.configurationStatus !== "configured") return ui.notifications.error(`${weapon.name} needs its Attack Type and Attack Check confirmed before use.`);
   const attackMode = weapon.system.attackMode;
   const statId = weapon.system.checkStatId as ActorCheckStatId;
+  const qualities = resolveWeaponQualities(weapon.system.traitIds ?? []);
   const targets = [...game.user.targets].filter((token) => Boolean(token.actor));
-  if (targets.length !== 1) return ui.notifications.error("Target exactly one token with an Actor before attacking.");
+  if (targets.length !== 1) return ui.notifications.error(qualities.area > 0 ? "Target exactly one Token as the Area center." : "Target exactly one token with an Actor before attacking.");
   const targetToken = targets[0]!;
   const opposition = targetToken.actor as FoundryActorDocument;
   if (opposition.uuid === actor.uuid) return ui.notifications.error("An Actor cannot attack itself.");
@@ -56,12 +58,22 @@ export async function startAttackWithWeapon(actor: FoundryActorDocument, weaponI
     weaponItemId,
   };
   openCheckBuilder(context, `${weapon.name} Attack`, undefined, async (_assembledContext, checkSetup) => {
+    const targetTokenUuid = (targetToken as any).document?.uuid ?? (targetToken as any).uuid;
+    const initiatorToken = (canvas.tokens?.controlled ?? []).find((token: any) => token.actor?.uuid === actor.uuid);
+    const areaExchange = qualities.area > 0 && !oppositionMob.enabled;
+    if (areaExchange && !initiatorToken) return ui.notifications.error("Control this Actor's Token before starting an Area attack.");
+    const areaCenter = areaExchange
+      ? await (await import("./chat/area-targeting.ts")).confirmAreaTargeting({ radiusFeet: qualities.area * 5, centerTokenUuid: targetTokenUuid, centerTokenName: String((targetToken as any).name), initiatorTokenUuid: (initiatorToken as any).document?.uuid ?? (initiatorToken as any).uuid, includeSelf: weapon.system.areaIncludesSelf === true })
+      : undefined;
+    if (areaExchange && !areaCenter) return;
     await report(await api().commands.execute({
       type: "combat.start",
       commandId: createCommandId(),
       initiatorActorUuid: actor.uuid,
-      oppositionActorUuid: opposition.uuid,
-      oppositionTokenUuid: (targetToken as any).document?.uuid ?? (targetToken as any).uuid,
+      ...(areaExchange ? {
+        initiatorTokenUuid: (initiatorToken as any).document?.uuid ?? (initiatorToken as any).uuid,
+        areaCenter: areaCenter!,
+      } : { oppositionActorUuid: opposition.uuid, oppositionTokenUuid: targetTokenUuid }),
       initiatorStatId: statId,
       attackMode,
       attackManeuvers: (checkSetup.selectedManeuverIds ?? []) as any,

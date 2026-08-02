@@ -241,7 +241,7 @@ function requireItem(actor: FoundryActorDocument, itemId: string, types?: string
   return item;
 }
 function sanitizeConfigurationPatch(data: Readonly<Record<string, unknown>>, gm: boolean): Record<string, unknown> {
-  const allowed = new Set(["baseDamage", "damageBonusStatId", "armorValue", "coveredLocations", "traitIds", "encumbrancePerPurchaseUnit", "description", "mechanicalValueMode", "weaponUse"]);
+  const allowed = new Set(["baseDamage", "damageBonusStatId", "areaIncludesSelf", "armorValue", "coveredLocations", "traitIds", "encumbrancePerPurchaseUnit", "description", "mechanicalValueMode", "weaponUse"]);
   if (!gm && Object.keys(data).some((key) => !allowed.has(key))) throw new Error("Unsupported owner configuration field.");
   return Object.fromEntries(Object.entries(data).filter(([key]) => allowed.has(key)));
 }

@@ -58,6 +58,10 @@ test("generated Compendium sources cover every canonical Trapping, Service, and 
   assert.ok(packs.qualities.length >= 40);
   assert.equal(new Set([...packs.trappings, ...packs.services].map((source: any) => source.system.catalogId)).size, 166);
   assert.equal(Object.isFrozen(packs.trappings), true);
+  const weapon = (id: string) => packs.trappings.find((source: any) => source.system.catalogId === id) as any;
+  assert.equal(weapon("weapon.bomb").system.areaIncludesSelf, true);
+  assert.equal(weapon("weapon.fire-flask").system.areaIncludesSelf, true);
+  assert.equal(weapon("weapon.blunderbuss").system.areaIncludesSelf, false);
 });
 
 test("move, Instant Access, split, and merge conserve state through revisions", async () => {

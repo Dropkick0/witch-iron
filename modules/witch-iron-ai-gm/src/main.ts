@@ -69,6 +69,10 @@ function connect(api: WitchIronSystemApi): void {
       },
     }),
     views: Object.freeze({
+      async combatExchange(messageUuid: string) {
+        const exchange = await api.combat.exchangeForMessage(messageUuid);
+        return exchange ? readOnlyCopy(exchange) : undefined;
+      },
       async coverForWorkflow(messageUuid: string) {
         return readOnlyCopy(await api.combat.coverViewForWorkflow(messageUuid));
       },

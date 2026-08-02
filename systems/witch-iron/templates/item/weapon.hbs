@@ -69,6 +69,11 @@
         <label>Damage Bonus <select name="system.damageBonusStatId" {{#unless editable}}disabled{{/unless}}>{{#each damageBonusStats}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}</select></label>
         <label>Mechanics Status <select name="system.configurationStatus" {{#unless editable}}disabled{{/unless}}>{{#each configurationStatuses}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}</select></label>
         <label class="wide">Qualities <input name="system.traitIdsText" type="text" value="{{traitIdsText}}" placeholder="accurate:1, brutal:2, defend:1" {{#unless editable}}disabled{{/unless}}></label>
+        {{#if areaWeapon}}<fieldset class="wi-area-self-setting wide" data-wi-surface="item-weapon-area-setting">
+          <legend>Area targeting</legend>
+          <label class="wi-checkbox"><input name="system.areaIncludesSelf" type="checkbox" {{checked system.areaIncludesSelf}} {{#unless editable}}disabled{{/unless}}> Area includes wielder</label>
+          <details class="wi-compact-help"><summary>Who is affected?</summary><p>When enabled, the attacking Token is eligible. When disabled, only that exact Token is excluded; a separate Token representing the same Actor remains eligible.</p></details>
+        </fieldset>{{/if}}
         <label class="wide">Description <textarea name="system.description" rows="5" {{#unless editable}}disabled{{/unless}}>{{system.description}}</textarea></label>
         <label class="wi-checkbox"><input name="system.equipped" type="checkbox" {{checked system.equipped}} {{#unless editable}}disabled{{/unless}}> Equipped</label>
       </div>

@@ -85,6 +85,31 @@ test("Responses tab counts every pending workflow the current user can legally a
   assert.equal(await pendingHudResponses(workflows, { isGM: true } as any, resolve), 2);
 });
 
+test("schema-4 Responses tab counts and projects every pending or deferred Token branch", async () => {
+  const shared = actor("Actor.shared-defender");
+  shared.name = "Gate Watch";
+  shared.testUserPermission = (user: any) => user.id === "player";
+  const record = {
+    status: "awaitingResponses",
+    initiator: { actorName: "Bombardier", tokenName: "East Battery" },
+    opposition: { actorUuid: shared.uuid, actorName: shared.name },
+    attack: { maneuver: "standard", mode: "ranged" },
+    defenders: [
+      { defenderId: "north", revision: 2, responseState: "pending", participant: { actorUuid: shared.uuid, actorName: shared.name, tokenName: "North Gate Warden" } },
+      { defenderId: "south", revision: 4, responseState: "deferred", participant: { actorUuid: shared.uuid, actorName: shared.name, tokenName: "South Gate Warden" } },
+      { defenderId: "done", revision: 5, responseState: "committed", participant: { actorUuid: shared.uuid, actorName: shared.name, tokenName: "West Gate Warden" } },
+    ],
+  } as any;
+  const resolve = async (uuid: string) => uuid === shared.uuid ? shared : null;
+  assert.equal(await pendingHudResponses([record], { id: "player", isGM: false } as any, resolve), 2);
+  assert.equal(await pendingHudResponses([record], { id: "gm", isGM: true } as any, resolve), 2);
+  const rows: any = await buildHudResponseRows([{ messageUuid: "ChatMessage.area", record }], { id: "player", isGM: false } as any, resolve, []);
+  assert.deepEqual(rows.map((entry: any) => [entry.defenderId, entry.defenderRevision, entry.defenderName, entry.defenderActorName, entry.stateLabel]), [
+    ["north", 2, "North Gate Warden", "Gate Watch", "Pending"],
+    ["south", 4, "South Gate Warden", "Gate Watch", "Deferred"],
+  ]);
+});
+
 test("Responses drawer preserves distinct Token labels and secondary Actor identity across reload", async () => {
   const northDefender = actor("Actor.north-defender");
   northDefender.name = "Gate Watch";

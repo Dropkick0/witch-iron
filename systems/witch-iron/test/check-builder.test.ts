@@ -49,6 +49,24 @@ test("preview discovers only applicable required Conditions, equipped Items, and
   assert.ok(preview.options.every((option) => option.selection === "required"));
 });
 
+test("Ability Bonus never becomes a Check +Hits bonus", () => {
+  const value = actor();
+  value.system.conditions = [];
+  const preview = previewCheck(value, context());
+  assert.equal(value.system.abilities.muscle.value, 60);
+  assert.equal(value.system.abilities.muscle.bonus, 6);
+  assert.equal(preview.baseTarget, 60);
+  assert.equal(preview.hitsDelta, 0);
+  assert.equal(preview.evaluation.successHitsDelta, 0);
+  const setup = assembleCheck(value, context(), {
+    sourceRevision: preview.sourceRevision,
+    selectedModifierIds: preview.defaultModifierIds,
+    selectedManeuverId: "standard",
+  }, { isGM: false });
+  assert.equal(setup.hitsDelta, 0);
+  assert.equal(setup.evaluation.successHitsDelta, 0);
+});
+
 test("NPC Checks always use NPC Score while preserving the selected conceptual Ability", () => {
   const value = actor();
   value.type = "npc";

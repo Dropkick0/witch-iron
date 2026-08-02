@@ -104,6 +104,7 @@ function weaponProfile(item: FoundryItemDocument): WeaponProfile {
     attackMode: system.attackMode ?? "melee",
     checkStatId: system.checkStatId ?? "muscle",
     damageBonusStatId: system.damageBonusStatId ?? "muscle",
+    areaIncludesSelf: system.areaIncludesSelf === true,
     catalogId: system.catalogId ?? "",
     configurationStatus: system.configurationStatus ?? "needsConfiguration",
     mechanicsSource: system.mechanicsSource ?? "provisional",

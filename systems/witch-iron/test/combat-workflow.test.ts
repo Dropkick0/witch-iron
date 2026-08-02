@@ -8,13 +8,18 @@ import { HIT_LOCATIONS, type HitLocation } from "@witch-iron/contracts";
 import { defaultCombatInstinctProfile } from "../src/combat-instincts.ts";
 import { defaultMobState } from "../src/mob-state.ts";
 
+const TEST_OPERATOR_VALUE = Symbol("DataFieldOperatorValue");
 class TestForcedReplacement<T> {
-  constructor(readonly value: T) {}
+  constructor(value: T) { this[TEST_OPERATOR_VALUE] = value; }
+  readonly [TEST_OPERATOR_VALUE]: T;
 }
 
 Object.assign(globalThis, {
   foundry: {
-    data: { operators: { ForcedReplacement: { create: <T>(value: T) => new TestForcedReplacement(value) } } },
+    data: { operators: { ForcedReplacement: {
+      create: <T>(value: T) => new Proxy(new TestForcedReplacement(value), {}),
+      get: <T>(value: T | TestForcedReplacement<T>) => value instanceof TestForcedReplacement ? value[TEST_OPERATOR_VALUE] : value,
+    } } },
     utils: { escapeHTML: (value: string) => value.replaceAll("<", "&lt;").replaceAll(">", "&gt;") },
   },
   ChatMessage: { getSpeaker: () => ({}) },
@@ -26,7 +31,7 @@ function fixture() {
   let nextId = 0;
   const events: WitchIronEvent[] = [];
   const messages = new Map<string, any>();
-  const failures = { weapon: false, armor: false, condition: false, injury: false, message: false, workflowMessage: false, compensation: false };
+  const failures = { weapon: false, armor: false, condition: false, injury: false, message: false, workflowMessage: false, compensation: false, preserveReplacementProxy: false };
 
   const actor = (id: string, name: string, type: "descendant" | "npc", owner: string) => {
     const itemMap = new Map<string, any>();
@@ -97,11 +102,15 @@ function fixture() {
       const message: any = { documentName: "ChatMessage", uuid, content: data.content, flags: structuredClone((data as any).flags),
         async update(changes: Record<string, any>) {
           const workflowChange = changes["flags.witchIron.combatWorkflow"];
-          const workflowValue = workflowChange instanceof TestForcedReplacement ? workflowChange.value : workflowChange;
+          const workflowValue = workflowChange instanceof TestForcedReplacement ? workflowChange[TEST_OPERATOR_VALUE] : workflowChange;
           if ((failures.message && workflowValue?.status === "resolved") || failures.workflowMessage) {
             failures.message = false; failures.workflowMessage = false; throw new Error("message update failed");
           }
-          if (workflowChange instanceof TestForcedReplacement) message.flags.witchIron.combatWorkflow = structuredClone(workflowValue);
+          if (workflowChange instanceof TestForcedReplacement) {
+            message.flags.witchIron.combatWorkflow = failures.preserveReplacementProxy
+              ? workflowChange
+              : structuredClone(workflowValue);
+          }
           else if (workflowChange) message.flags.witchIron.combatWorkflow = { ...message.flags.witchIron.combatWorkflow, ...structuredClone(workflowValue) };
           if (changes.content) message.content = changes.content;
         } };
@@ -127,6 +136,133 @@ async function respond(f: ReturnType<typeof fixture>, started: Awaited<ReturnTyp
 }
 
 const NO_COVER = Object.freeze({ head: false, torso: false, leftArm: false, rightArm: false, leftLeg: false, rightLeg: false });
+
+test("schema-4 Area start rolls once, creates one message, preserves same-Actor Token branches, and enforces the response barrier", async () => {
+  const f = fixture();
+  f.failures.preserveReplacementProxy = true;
+  const weapon = f.initiator.items.get("sword");
+  f.initiator.system.abilities.quickness = { value: 60, bonus: 5 };
+  weapon.system.attackMode = "ranged";
+  weapon.system.range = 60;
+  weapon.system.checkStatId = "quickness";
+  weapon.system.traitIds = ["area:2", "single-use"];
+  weapon.system.areaIncludesSelf = false;
+  weapon.system.weaponUse = { shotCapacity: 1, loadedShots: 1 };
+  const attackerToken = { uuid: "Scene.test.Token.attacker", name: "Area Artillerist", actor: f.initiator };
+  const tokenA = { uuid: "Scene.test.Token.north", name: "North Warden", actor: f.opposition };
+  const tokenB = { uuid: "Scene.test.Token.south", name: "South Warden", actor: f.opposition };
+  f.env.resolveToken = async (uuid) => uuid === attackerToken.uuid ? attackerToken : uuid === tokenA.uuid ? tokenA : uuid === tokenB.uuid ? tokenB : null;
+  f.env.resolveAreaTargets = async () => ({
+    center: { kind: "scenePoint", sceneUuid: "Scene.test", x: 100, y: 100 },
+    candidates: [
+      { tokenUuid: attackerToken.uuid, tokenName: attackerToken.name, actorUuid: f.initiator.uuid, actorName: f.initiator.name, hidden: false, actorKind: "individual", minimumDistanceFeet: 1 },
+      { tokenUuid: tokenB.uuid, tokenName: tokenB.name, actorUuid: f.opposition.uuid, actorName: f.opposition.name, hidden: false, actorKind: "individual", minimumDistanceFeet: 10 },
+      { tokenUuid: tokenA.uuid, tokenName: tokenA.name, actorUuid: f.opposition.uuid, actorName: f.opposition.name, hidden: false, actorKind: "individual", minimumDistanceFeet: 5 },
+    ],
+  });
+  const excludesSelf = await f.execute({
+    type: "combat.start", commandId: "area-no-self", initiatorActorUuid: f.initiator.uuid,
+    initiatorTokenUuid: attackerToken.uuid, initiatorStatId: "quickness", initiatorWeaponItemId: "sword",
+    attackMode: "ranged", areaCenter: { kind: "scenePoint", sceneUuid: "Scene.test", x: 100, y: 100 }, rollRequest: { roll: 31 },
+  });
+  assert.equal(excludesSelf.ok, true, excludesSelf.error);
+  assert.deepEqual((excludesSelf.data as { workflow: CombatWorkflowRecord }).workflow.defenders?.map((branch) => branch.participant.tokenName), ["North Warden", "South Warden"]);
+  f.messages.clear();
+  weapon.system.areaIncludesSelf = true;
+  const started = await f.execute({
+    type: "combat.start", commandId: "area-start", initiatorActorUuid: f.initiator.uuid,
+    initiatorTokenUuid: "Scene.test.Token.attacker", initiatorStatId: "quickness", initiatorWeaponItemId: "sword",
+    attackMode: "ranged", areaCenter: { kind: "scenePoint", sceneUuid: "Scene.test", x: 100, y: 100 }, rollRequest: { roll: 31 },
+  });
+  assert.equal(started.ok, true, started.error);
+  assert.equal(f.messages.size, 1);
+  const data = started.data as { workflowMessageUuid: string; workflow: CombatWorkflowRecord };
+  assert.equal(data.workflow.initiatorCheck.roll, 31);
+  assert.deepEqual(data.workflow.attack?.damageSnapshot, {
+    actorBaseDamage: 5,
+    weaponEffectiveDamage: 5,
+    weaponQualityDamage: 0,
+    baseDamage: 10,
+  });
+  assert.deepEqual(data.workflow.defenders?.map((branch) => branch.participant.tokenName), ["Area Artillerist", "North Warden", "South Warden"]);
+  assert.notEqual(data.workflow.defenders?.[0]?.defenderId, data.workflow.defenders?.[1]?.defenderId);
+
+  f.setUser("gm-user", true);
+  const self = await f.execute({ type: "combat.response.gmResolve", commandId: "area-response-self", workflowMessageUuid: data.workflowMessageUuid,
+    expectedRevision: data.workflow.revision, defenderId: data.workflow.defenders![0]!.defenderId,
+    expectedDefenderRevision: 0, oppositionStatId: "muscle", responseManeuver: "dodge", rollRequest: { roll: 1 } });
+  assert.equal(self.ok, true, self.error);
+  const afterSelf = self.data as CombatWorkflowRecord;
+  assert.equal(afterSelf.defenders![0]!.status, "awaitingCoverReview");
+
+  f.setUser("opposition-user");
+  const first = await f.execute({ type: "combat.respond", commandId: "area-response-north", workflowMessageUuid: data.workflowMessageUuid,
+    expectedRevision: afterSelf.revision, defenderId: afterSelf.defenders![1]!.defenderId,
+    expectedDefenderRevision: 0, oppositionStatId: "score", responseManeuver: "dodge", rollRequest: { roll: 52 } });
+  assert.equal(first.ok, true, first.error);
+  const afterFirst = first.data as CombatWorkflowRecord;
+  assert.equal(afterFirst.status, "awaitingResponses");
+  assert.equal(afterFirst.sharedCosts?.resources.status, "pending");
+  const earlyCover = await f.execute({ type: "combat.cover.confirm", commandId: "area-early-cover", workflowMessageUuid: data.workflowMessageUuid,
+    expectedRevision: afterFirst.revision, defenderId: afterFirst.defenders![1]!.defenderId,
+    expectedDefenderRevision: afterFirst.defenders![1]!.revision, actingDefenderActorUuid: f.opposition.uuid, locations: NO_COVER });
+  assert.equal(earlyCover.ok, false);
+  assert.match(earlyCover.error ?? "", /Every defender must commit a response/);
+
+  f.setUser("gm-user", true);
+  const second = await f.execute({ type: "combat.response.gmResolve", commandId: "area-response-south", workflowMessageUuid: data.workflowMessageUuid,
+    expectedRevision: afterFirst.revision, defenderId: afterFirst.defenders![2]!.defenderId,
+    expectedDefenderRevision: 0, oppositionStatId: "score", responseManeuver: "dodge", rollRequest: { roll: 42 } });
+  assert.equal(second.ok, true, second.error);
+  const afterSecond = second.data as CombatWorkflowRecord;
+  assert.equal(afterSecond.status, "awaitingBranchCover");
+  assert.equal(afterSecond.sharedCosts?.resources.status, "committed");
+  assert.deepEqual(afterSecond.sharedCosts?.resources.ammunition, { weaponItemUuid: weapon.uuid, before: 1, after: 0 });
+  assert.equal(weapon.system.weaponUse.loadedShots, 0);
+  assert.equal(f.initiator.items.get("sword"), undefined, "Single Use is destroyed once at the shared resource barrier");
+  assert.equal(afterSecond.sharedCosts?.resources.singleUse?.deleted, true);
+  assert.equal(afterSecond.sharedCosts?.resources.checkCostReceiptIds.length, 1);
+  assert.equal(afterSecond.receipts?.find((entry) => entry.commandId === "area-response-south")?.status, "completed");
+  const duplicate = await f.execute({ type: "combat.response.gmResolve", commandId: "area-response-south", workflowMessageUuid: data.workflowMessageUuid,
+    expectedRevision: afterFirst.revision, defenderId: afterFirst.defenders![2]!.defenderId,
+    expectedDefenderRevision: 0, oppositionStatId: "score", responseManeuver: "dodge", rollRequest: { roll: 42 } });
+  assert.equal(duplicate.ok, true, duplicate.error);
+  assert.equal((duplicate.data as CombatWorkflowRecord).revision, afterSecond.revision);
+  assert.equal(weapon.system.weaponUse.loadedShots, 0, "an idempotent retry must not spend ammunition twice");
+  assert.equal(f.initiator.items.get("sword"), undefined, "an idempotent retry must not recreate or destroy Single Use twice");
+
+  let advanced = afterSecond;
+  for (const selected of advanced.defenders!.filter((entry) => entry.status !== "resolved")) {
+    const covered = await f.execute({ type: "combat.cover.confirm", commandId: `area-cover-${selected.defenderId}`,
+      workflowMessageUuid: data.workflowMessageUuid, expectedRevision: advanced.revision,
+      defenderId: selected.defenderId, expectedDefenderRevision: advanced.defenders!.find((entry) => entry.defenderId === selected.defenderId)!.revision,
+      actingDefenderActorUuid: selected.participant.actorUuid, locations: NO_COVER });
+    assert.equal(covered.ok, true, covered.error);
+    advanced = covered.data as CombatWorkflowRecord;
+  }
+  f.setUser("initiator-user");
+  const sharedWear = await f.execute({ type: "combat.commitBattleWear", commandId: "area-shared-wear",
+    workflowMessageUuid: data.workflowMessageUuid, expectedRevision: advanced.revision,
+    expectedSharedCostRevision: advanced.sharedCosts!.revision, role: "attacker", weaponWear: 1 });
+  assert.equal(sharedWear.ok, true, sharedWear.error);
+  let resolving = sharedWear.data as CombatWorkflowRecord;
+  assert.equal(resolving.sharedCosts?.weaponBattleWear.amount, 1);
+  assert.equal(resolving.defenders?.every((entry) => entry.status === "awaitingArmorWear"), true,
+    "the compatibility bridge must project every advanced branch from its current top-level state");
+  assert.equal(f.initiator.items.get("sword"), undefined, "shared Wear validates from the immutable snapshot without recreating Single Use");
+  f.setUser("gm-user", true);
+  while (resolving.status !== "resolved") {
+    const selected = resolving.defenders!.find((entry) => entry.defenderId === resolving.currentDefenderId);
+    assert.equal(selected?.status, "awaitingArmorWear");
+    const resolved = await f.execute({ type: "combat.commitBattleWear", commandId: `area-armor-${selected!.defenderId}`,
+      workflowMessageUuid: data.workflowMessageUuid, expectedRevision: resolving.revision,
+      defenderId: selected!.defenderId, expectedDefenderRevision: selected!.revision,
+      role: "defender", armorWearAllocations: [] });
+    assert.equal(resolved.ok, true, resolved.error);
+    resolving = resolved.data as CombatWorkflowRecord;
+  }
+  assert.equal(resolving.defenders?.every((entry) => entry.status === "resolved"), true);
+});
 
 async function confirmCover(
   f: ReturnType<typeof fixture>,
@@ -975,7 +1111,7 @@ test("every successful workflow transition emits a deeply immutable structured e
     "combat.locationAdjusted", "combat.battleWearCommitted", "combat.battleWearCommitted",
   ]);
   for (const event of f.events) {
-    assert.equal(event.contractVersion, "1.6.2");
+    assert.equal(event.contractVersion, "1.7.0");
     assert.equal(Object.isFrozen(event), true);
     assert.equal(Object.isFrozen(event.payload), true);
     assert.ok(event.workflowId); assert.ok(event.workflowMessageUuid); assert.ok(event.revision);

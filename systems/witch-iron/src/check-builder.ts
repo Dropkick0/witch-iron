@@ -28,7 +28,7 @@ export function legacySnapshotEvaluation(setup: CheckSetupSnapshot): Readonly<Ru
   const traceId = `trace:legacy:${stableRuleDigest(digest)}`;
   return freeze({
     schemaVersion: 1, evaluationId: `evaluation:legacy:${stableRuleDigest(digest)}`,
-    registryVersion: "1.6.2", contextId: `context:legacy:${stableRuleDigest(digest)}`,
+    registryVersion: "1.7.0", contextId: `context:legacy:${stableRuleDigest(digest)}`,
     contextDigest: digest, evaluationKind: "check",
     phasesEvaluated: ["contextValidation", "checkTarget", "checkSuccessHits", "finalize"],
     valid: true, final: true, targetDelta: 0, successHitsDelta: 0, protectionAv: 0,

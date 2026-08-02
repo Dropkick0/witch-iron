@@ -184,8 +184,13 @@ async function receive(payload: SocketPayload): Promise<void> {
   );
   game.socket.emit(
     CHANNEL,
-    { kind: "combatCommandResponse", requestId: payload.requestId, userId: payload.userId, result } satisfies SocketResponse,
+    { kind: "combatCommandResponse", requestId: payload.requestId, userId: payload.userId, result: socketSafeResult(result) } satisfies SocketResponse,
   );
+}
+
+/** Reduce persistence operators and document-backed values to plain socket data. */
+export function socketSafeResult(result: CommandResult): CommandResult {
+  return JSON.parse(JSON.stringify(result)) as CommandResult;
 }
 
 export function deduplicateReceivedRequest(

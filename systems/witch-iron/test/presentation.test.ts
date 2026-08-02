@@ -96,6 +96,13 @@ test("Actor sheets use the rail, active workspace, and contextual inspector comp
   assert.doesNotMatch(automation, /["`][^"`]*\bMortality\b/);
 });
 
+test("Descendant Ability Bonus is never presented as Check +Hits", async () => {
+  const overview = await readFile(new URL("../templates/actor/descendant.hbs", import.meta.url), "utf8");
+  assert.match(overview, /AB \+\{\{bonus\}\}/);
+  assert.match(overview, /used by derived values, not Check \+Hits/);
+  assert.doesNotMatch(overview, /\+\{\{bonus\}\} Hits/);
+});
+
 test("Condition selector retains a readable practical width", async () => {
   const css = await readUiCss();
   assert.match(css, /\.wi-condition-entry select:first-child[\s\S]*?min-width:\s*10rem/);
@@ -114,6 +121,18 @@ test("ready Weapon actions own combat initiation and the identity header stays d
   assert.match(weapon, /name="system\.attackMode"/);
   assert.match(weapon, /name="system\.checkStatId"/);
   assert.match(weapon, /normalMode[\s\S]*advancedMode[\s\S]*debugMode/);
+  assert.match(weapon, /#if areaWeapon[\s\S]*data-wi-surface="item-weapon-area-setting"[\s\S]*Area includes wielder[\s\S]*only that exact Token is excluded/);
+});
+
+test("schema-4 branch intervention and terminal cards retain readable semantic rows", async () => {
+  const card = await readFile(new URL("../src/chat/combat-card.ts", import.meta.url), "utf8");
+  const actions = await readFile(new URL("../src/chat/combat-actions.ts", import.meta.url), "utf8");
+  const css = await readFile(new URL("../styles/components/rollout.css", import.meta.url), "utf8");
+  assert.match(actions, /wi-branch-intervention__participant[\s\S]*wi-field-label">Token[\s\S]*wi-field-label">Actor/);
+  assert.match(card, /wi-exchange-branch__metrics[\s\S]*<small>Response<\/small>[\s\S]*<small>Result<\/small>[\s\S]*<small>State<\/small>[\s\S]*<small>Damage<\/small>/);
+  assert.match(card, /class="wi-exchange-terminal__totals" role="list" aria-label="Exchange branch totals"[\s\S]*Resolved[\s\S]*Covered[\s\S]*Cancelled[\s\S]*Errors/);
+  assert.match(css, /\.wi-exchange-branch__metrics\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
+  assert.match(css, /@media \(max-width: 560px\)[\s\S]*\.wi-exchange-branch__metrics,[\s\S]*grid-template-columns:\s*minmax\(0,\s*1fr\)/);
 });
 
 test("combat anatomy and HUD templates use accessible native controls and one root", async () => {
@@ -138,6 +157,9 @@ test("combat anatomy and HUD templates use accessible native controls and one ro
   assert.match(actions, /Use Persistent Cards/);
   assert.match(actions, /is-selected/);
   assert.match(actions, /Selected defender/);
+  assert.match(actions, /data-defender-id/);
+  assert.match(actions, /invalidateStaleResponsePrompt\(message\.uuid, record\)/);
+  assert.match(actions, /responsePromptApplication\?\.close/);
   assert.doesNotMatch(actions, /dataset\.wiResponseManeuver|dataset\.wiResponseStat|dataset\.wiResponseWeapon/);
   assert.match(actions, /record\.status === \"readyToResolve\"[\s\S]*resolveAutomatically/);
   assert.match(actions, /if \(existingCard\) existingCard\.outerHTML = renderCombatWorkflowCard\(record\)/);

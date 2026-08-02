@@ -57,6 +57,18 @@ import {
   type BattleWearDecisionOption,
   type LocationDecisionOption,
 } from "@witch-iron/rules";
+import { combatTargetPolicyRegistry, resolveCombatTargetPolicy } from "@witch-iron/rules";
+import {
+  applyAreaBranchResponse,
+  createDefenderBranches,
+  deferAreaBranch,
+  discoverAreaTargets,
+  initialSharedCosts,
+  normalizeHistoricalExchange,
+  recalculateAreaBranch,
+  responseBarrierSatisfied,
+  type AreaTokenCandidateV1,
+} from "./combat-exchange-v4.ts";
 import { buildRuleEvaluationContext } from "./rules-context.ts";
 import { assertEffectRevision, contributionsFromInjury, manualConditionContribution, persistReconciledEffectState, readActorEffectState, reconcileActorEffectState } from "./effect-state.ts";
 import { buildActorCombatProfile } from "./combat-profile.ts";
@@ -88,6 +100,7 @@ export interface CombatWorkflowEnvironment {
   user(): CombatUser;
   resolveActor(uuid: string): Promise<FoundryActorDocument | null>;
   resolveToken?(uuid: string): Promise<{ uuid: string; name: string; actor?: FoundryActorDocument | null } | null>;
+  resolveAreaTargets?(request: { center: import("@witch-iron/contracts").AreaCenterIntentV1; initiatorTokenUuid: string; radiusFeet: number; maximumRangeFeet?: number }): Promise<{ center: import("@witch-iron/contracts").AreaCenterSnapshotV1; candidates: readonly AreaTokenCandidateV1[] }>;
   resolveMessage(uuid: string): Promise<CombatMessageDocument | null>;
   createMessage(data: Record<string, unknown>): Promise<CombatMessageDocument>;
   emit(event: WitchIronEvent): void;
@@ -105,7 +118,7 @@ export async function executeCombatCommand(
 ): Promise<CommandResult> {
   try {
     return command.type === "combat.start"
-      ? await start(command, environment)
+      ? command.areaCenter ? await startAreaExchange(command, environment) : await start(command, environment)
       : await transition(command, environment);
   } catch (error) {
     return { ok: false, commandType: command.type, error: messageFor(error), events: [] };
@@ -237,6 +250,22 @@ export async function legalActionsForWorkflow(
   const representedUserId = userId ?? environment.user().id;
   const user = environment.user();
   const gm = user.isGM && representedUserId === user.id;
+  if ((record.defenders?.length ?? 0) > 1) {
+    const actions = new Set<WitchIronCommand["type"]>();
+    for (const branch of record.defenders!) {
+      const actor = await requiredActor(environment, branch.participant.actorUuid);
+      const owner = gm || owns(actor, representedUserId, environment.user());
+      if (owner && (branch.responseState === "pending" || branch.responseState === "deferred")) actions.add("combat.respond").add("combat.response.defer");
+      if (gm && (branch.responseState === "pending" || branch.responseState === "deferred")) actions.add("combat.response.gmResolve");
+      if (gm && !terminalBranchStatus(branch.status)) actions.add("combat.branch.cancel");
+      if (owner && branch.status === "awaitingCost") actions.add("combat.recordCost");
+      if (owner && branch.status === "awaitingCoverReview") actions.add("combat.cover.confirm");
+      if (owner && branch.status === "awaitingArmorWear") actions.add("combat.commitBattleWear");
+      if (gm && branch.status === "readyToResolve") actions.add("combat.resolve");
+    }
+    if (gm) actions.add("combat.cancel");
+    return Object.freeze([...actions]);
+  }
   const initiator = await requiredActor(environment, record.initiator.actorUuid);
   const opposition = await requiredActor(environment, record.opposition.actorUuid);
   const ownsInitiator = gm || owns(initiator, representedUserId, environment.user());
@@ -342,8 +371,67 @@ export async function previewDamageForWorkflow(
   return authoritativeDamagePreview(record, final, environment, weaponWear, armorWearAllocations, path);
 }
 
+async function startAreaExchange(command: Extract<CombatCommand, { type: "combat.start" }>, env: CombatWorkflowEnvironment): Promise<CommandResult> {
+  assertCommandId(command.commandId);
+  if (!command.areaCenter || !command.initiatorTokenUuid) throw new Error("An Area attack requires an initiator Token and one center.");
+  if (!env.resolveAreaTargets) throw new Error("Area geometry authority is unavailable.");
+  const initiatorActor = await requiredActor(env, command.initiatorActorUuid);
+  authorizeActor(initiatorActor, env.user(), "start this attack");
+  if (!command.initiatorWeaponItemId) throw new Error("An Area attack must identify its equipped Weapon action.");
+  const weapon = embedded(initiatorActor, command.initiatorWeaponItemId, "weapon");
+  requireEquipped(weapon); requireConfiguredWeapon(weapon); requireLoadedForAttack(weapon);
+  const policy = resolveCombatTargetPolicy(weapon.system.traitIds ?? []);
+  if (policy.id !== "weaponQuality.area") throw new Error("This Weapon does not authorize an Area exchange.");
+  if (command.target || command.oppositionActorUuid || command.oppositionTokenUuid) throw new Error("An Area attack accepts only an Area center.");
+  if (command.calledShot || command.attackManeuvers?.includes("calledShot")) throw new Error("Area attacks cannot make a Called Shot.");
+  const rating = resolveWeaponQualities(weapon.system.traitIds ?? []).area;
+  const radiusFeet = rating * 5;
+  const maximumRangeFeet = Number(weapon.system.range ?? 0);
+  const discovered = await env.resolveAreaTargets({ center: command.areaCenter, initiatorTokenUuid: command.initiatorTokenUuid, radiusFeet, ...(maximumRangeFeet > 0 ? { maximumRangeFeet } : {}) });
+  const discoveredTargets = discoverAreaTargets({ center: discovered.center, radiusFeet, candidates: discovered.candidates, viewerIsGM: env.user().isGM });
+  const targets = weapon.system.areaIncludesSelf === true
+    ? discoveredTargets
+    : discoveredTargets.filter((entry) => entry.tokenUuid !== command.initiatorTokenUuid);
+  const first = targets.find((entry) => entry.actorUuid !== initiatorActor.uuid);
+  if (!first) throw new Error("An Area exchange requires at least one eligible opposition Token.");
+  const { areaCenter: _areaCenter, target: _target, ...singleCompatible } = command;
+  const result = await start({ ...singleCompatible, oppositionActorUuid: first.actorUuid, oppositionTokenUuid: first.tokenUuid }, env);
+  if (!result.ok) return result;
+  const messageUuid = (result.data as { workflowMessageUuid: string }).workflowMessageUuid;
+  const message = await env.resolveMessage(messageUuid);
+  const base = requireRecord(message);
+  if (!base.attack?.area) throw new Error("The server-resolved Weapon did not authorize Area targeting.");
+  const branches = createDefenderBranches(base.workflowId, targets);
+  for (const branch of branches) {
+    const legacy = structuredClone(base);
+    const actor = await requiredActor(env, branch.participant.actorUuid);
+    legacy.opposition = {
+      role: "opposition", actorUuid: actor.uuid, actorName: actor.name, tokenUuid: branch.participant.tokenUuid,
+      tokenName: branch.participant.tokenName, statId: statForActor(actor),
+    };
+    legacy.status = "awaitingResponse";
+    delete legacy.oppositionCheck; delete legacy.response; delete legacy.quarrel; delete legacy.actingAttacker;
+    delete legacy.actingDefender; delete legacy.availableHits; delete legacy.cover; delete legacy.location;
+    branch.legacyWorkflow = legacy;
+  }
+  const areaPolicy = combatTargetPolicyRegistry().find((entry) => entry.id === "weaponQuality.area")!;
+  base.status = "awaitingResponses";
+  base.targetPolicy = { ...areaPolicy, rating, radiusFeet } as import("@witch-iron/contracts").CombatTargetPolicySnapshotV1;
+  base.areaCenter = structuredClone(discovered.center);
+  base.sharedCosts = initialSharedCosts(base.initiator.weaponItemUuid);
+  base.targetOrder = branches.map((branch) => branch.defenderId);
+  base.defenders = branches;
+  base.events = [...result.events];
+  base.receipts = [{ commandId: command.commandId, commandHash: stableRuleDigest(command), status: "completed", resultRevision: base.revision + 1, timestamp: env.now() }];
+  delete base.currentDefenderId;
+  base.revision += 1; base.updatedAt = iso(env.now());
+  await persistMessage(message!, base);
+  return { ok: true, commandType: command.type, data: { workflowMessageUuid: messageUuid, workflow: snapshot(base) }, events: result.events };
+}
+
 async function start(command: Extract<CombatCommand, { type: "combat.start" }>, env: CombatWorkflowEnvironment): Promise<CommandResult> {
   assertCommandId(command.commandId);
+  if (!command.oppositionActorUuid) throw new Error("A single-target attack requires an opposition Actor.");
   if (command.initiatorActorUuid === command.oppositionActorUuid) throw new Error("An Actor cannot attack itself.");
   const initiatorActor = await requiredActor(env, command.initiatorActorUuid);
   const oppositionActor = await requiredActor(env, command.oppositionActorUuid);
@@ -359,9 +447,11 @@ async function start(command: Extract<CombatCommand, { type: "combat.start" }>, 
   let attackQualityHits = 0;
   let attackArea = false;
   let attackAreaRadiusFeet: number | undefined;
+  let attackWeapon: FoundryItemDocument | undefined;
   if (newAttackSelection) {
     if (!command.initiatorWeaponItemId) throw new Error("A new combat attack must identify its equipped Weapon action.");
     const weapon = embedded(initiatorActor, command.initiatorWeaponItemId, "weapon"); requireEquipped(weapon);
+    attackWeapon = weapon;
     requireConfiguredWeapon(weapon);
     requireLoadedForAttack(weapon);
     attackMode = requireAttackMode(weapon.system.attackMode);
@@ -372,6 +462,17 @@ async function start(command: Extract<CombatCommand, { type: "combat.start" }>, 
     attackAreaRadiusFeet = attackArea ? qualities.area * 5 : undefined;
   }
   const initiator = participant(initiatorActor, "initiator", attackStatId, command.initiatorWeaponItemId);
+  const initiatorProfile = buildActorCombatProfile(initiatorActor, command.initiatorWeaponItemId);
+  const selectedWeapon = initiatorProfile.selectedWeapon;
+  const snapshotQualities = attackWeapon ? resolveWeaponQualities(attackWeapon.system.traitIds ?? []) : resolveWeaponQualities([]);
+  const weaponEffectiveDamage = selectedWeapon?.effectiveDamage ?? initiatorProfile.legacyWeaponDamageFallback;
+  const weaponQualityDamage = attackWeapon?.system.mechanicalValueMode === "canonicalListed" ? 0 : snapshotQualities.damageBonus;
+  const damageSnapshot = {
+    actorBaseDamage: initiatorProfile.baseDamage,
+    weaponEffectiveDamage,
+    weaponQualityDamage,
+    baseDamage: Math.max(0, initiatorProfile.baseDamage + weaponEffectiveDamage + weaponQualityDamage),
+  };
   const opposition: CombatParticipant = {
     role: "opposition", actorUuid: oppositionActor.uuid, actorName: oppositionActor.name, statId: statForActor(oppositionActor),
     ...(oppositionToken ? { tokenUuid: oppositionToken.uuid, tokenName: oppositionToken.name } : {}),
@@ -417,7 +518,8 @@ async function start(command: Extract<CombatCommand, { type: "combat.start" }>, 
       ...(initiatorMob.enabled ? { initiator: { bodies: initiatorMob.bodies, scale: mobScale(initiatorMob.bodies) } } : {}),
       ...(oppositionMob.enabled ? { opposition: { bodies: oppositionMob.bodies, scale: mobScale(oppositionMob.bodies) } } : {}),
     } } : {}),
-    attack: { mode: attackMode, maneuver: attackManeuver, maneuvers: attackManeuvers, hitModifier: attackHitModifier + attackQualityHits,
+    attack: { mode: attackMode, maneuver: attackManeuver, maneuvers: attackManeuvers, hitModifier: attackHitModifier + attackQualityHits, damageSnapshot,
+      ...(attackWeapon ? { weaponSnapshot: { itemId: attackWeapon.id, itemUuid: attackWeapon.uuid, name: attackWeapon.name, system: structuredClone(attackWeapon.system as WeaponData) } } : {}),
       ...(calledShot ? { calledShot } : {}), ...(attackArea ? { area: true, areaRadiusFeet: attackAreaRadiusFeet! } : {}) },
     initiatorCheck,
     ...(checkSetup ? { checkSetups: { initiator: checkSetup } } : {}),
@@ -446,6 +548,7 @@ async function transition(command: Exclude<CombatCommand, { type: "combat.start"
   assertCommandId(command.commandId);
   const message = await env.resolveMessage(command.workflowMessageUuid);
   const current = requireRecord(message);
+  if ((current.defenders?.length ?? 0) > 1) return transitionAreaExchange(command, message!, current, env);
   const instinctReceipt = current.instinctReceipts?.find((receipt) => receipt.commandId === command.commandId);
   if (instinctReceipt && command.type.startsWith("combat.instinct.")) {
     return { ok: true, commandType: command.type, data: snapshot(current), events: [] };
@@ -829,6 +932,372 @@ async function transition(command: Exclude<CombatCommand, { type: "combat.start"
   return success(command.type, snapshot(record), createdEvent);
 }
 
+async function transitionAreaExchange(
+  command: Exclude<CombatCommand, { type: "combat.start" }>,
+  message: CombatMessageDocument,
+  current: CombatWorkflowRecord,
+  env: CombatWorkflowEnvironment,
+): Promise<CommandResult> {
+  const record = structuredClone(current);
+  const prior = [...(record.receipts ?? []), ...record.defenders!.flatMap((branch) => branch.receipts)].find((receipt) => receipt.commandId === command.commandId);
+  const commandHash = stableRuleDigest(command);
+  if (prior) {
+    if (prior.commandHash !== commandHash) throw new Error("The command ID was already used with different input.");
+    return { ok: true, commandType: command.type, data: snapshot(record), events: [] };
+  }
+  if (command.expectedRevision !== current.revision) throw new Error(`Stale combat exchange revision: expected ${command.expectedRevision}; current ${current.revision}.`);
+  const branch = command.defenderId ? record.defenders!.find((entry) => entry.defenderId === command.defenderId) : undefined;
+  const now = env.now();
+  const receipt = (): import("@witch-iron/contracts").CombatExchangeReceiptV4 => ({ commandId: command.commandId, commandHash, status: "completed", resultRevision: record.revision + 1, timestamp: now });
+  const eventFor = (type: string, selected: import("@witch-iron/contracts").CombatDefenderBranchV4): WitchIronEvent => ({
+    id: env.createId(), type, timestamp: now, contractVersion: WITCH_IRON_API_VERSION,
+    workflowId: record.workflowId, workflowMessageUuid: message.uuid, revision: record.revision + 1,
+    actingUserId: env.user().id, payload: { defenderId: selected.defenderId, actorUuid: selected.participant.actorUuid, tokenUuid: selected.participant.tokenUuid },
+  });
+
+  if (command.type === "combat.response.defer") {
+    if (!branch) throw new Error("Defender branch not found.");
+    requireBranchRevision(command, branch);
+    await authorizeBranch(branch, env, "defer this response");
+    const event = eventFor("combat.responseDeferred", branch);
+    replaceBranch(record, deferAreaBranch(branch, receipt(), event));
+    env.emit(event);
+  } else if (command.type === "combat.branch.cancel") {
+    if (!env.user().isGM) throw new Error("Only a GM may cancel a defender branch.");
+    if (!branch) throw new Error("Defender branch not found.");
+    requireBranchRevision(command, branch);
+    if (terminalBranchStatus(branch.status)) throw new Error("This defender branch is already terminal.");
+    const event = eventFor("combat.branchCancelled", branch);
+    replaceBranch(record, { ...branch, revision: branch.revision + 1, status: "cancelled", events: [...branch.events, event], receipts: [...branch.receipts, receipt()] });
+    env.emit(event);
+  } else if (command.type === "combat.respond" || command.type === "combat.response.gmResolve") {
+    if (!branch) throw new Error("A multi-target response must identify its defender branch.");
+    requireBranchRevision(command, branch);
+    if (command.type === "combat.response.gmResolve" && !env.user().isGM) throw new Error("Only a GM may resolve another defender's branch.");
+    if (command.type === "combat.respond") await authorizeBranch(branch, env, "respond to this attack");
+    const legacy = requiredLegacy(branch);
+    const responseCommand = {
+      ...command, type: "combat.respond" as const, expectedRevision: legacy.revision,
+      oppositionStatId: command.oppositionStatId,
+    };
+    const legacyResult = await runLegacyTransition(responseCommand, legacy, message.uuid, env);
+    if (!legacyResult.result.ok) return legacyResult.result;
+    const nextLegacy = legacyResult.record;
+    if (!nextLegacy.oppositionCheck || !nextLegacy.response) throw new Error("The defender response did not produce an opposed Check.");
+    const event = eventFor(command.type === "combat.response.gmResolve" ? "combat.responseGmResolved" : "combat.responseRecorded", branch);
+    const next = applyAreaBranchResponse(branch, record.initiatorCheck, nextLegacy.oppositionCheck, nextLegacy.response, receipt(), event, command.type === "combat.response.gmResolve");
+    next.legacyWorkflow = forceAreaLegacyState(nextLegacy, next);
+    replaceBranch(record, next); env.emit(event);
+  } else if (command.type === "combat.editCheck" && command.role === "initiator") {
+    if (command.defenderId) throw new Error("An initiator Check correction is exchange-scoped, not defender-scoped.");
+    if (record.sharedCosts?.resources.status !== "pending") throw new Error("Committed exchange costs require the Resolution inverse authority before correcting the initiator Check.");
+    const initiator = await requiredActor(env, record.initiator.actorUuid);
+    authorizeActor(initiator, env.user(), "correct the initiator Check");
+    const source = record.defenders![0];
+    if (!source) throw new Error("This exchange has no defender branches.");
+    const edited = await runLegacyTransition({ ...command, expectedRevision: requiredLegacy(source).revision }, requiredLegacy(source), message.uuid, env);
+    if (!edited.result.ok) return edited.result;
+    record.initiatorCheck = structuredClone(edited.record.initiatorCheck);
+    if (edited.record.checkEdits) record.checkEdits = structuredClone(edited.record.checkEdits); else delete record.checkEdits;
+    if (edited.record.checkSetups) record.checkSetups = structuredClone(edited.record.checkSetups); else delete record.checkSetups;
+    if (edited.record.resolutionRecords) record.resolutionRecords = structuredClone(edited.record.resolutionRecords); else delete record.resolutionRecords;
+    if (edited.record.checkResolutionIds) record.checkResolutionIds = structuredClone(edited.record.checkResolutionIds); else delete record.checkResolutionIds;
+    record.defenders = record.defenders!.map((selected) => {
+      const legacy = requiredLegacy(selected);
+      legacy.initiatorCheck = structuredClone(record.initiatorCheck);
+      if (record.checkEdits) legacy.checkEdits = structuredClone(record.checkEdits); else delete legacy.checkEdits;
+      if (record.checkSetups) legacy.checkSetups = structuredClone(record.checkSetups); else delete legacy.checkSetups;
+      if (!selected.oppositionCheck || !selected.response) return { ...selected, revision: selected.revision + 1, legacyWorkflow: legacy, receipts: [...selected.receipts, receipt()] };
+      const recalculated = recalculateAreaBranch(selected, record.initiatorCheck, selected.oppositionCheck);
+      recalculated.legacyWorkflow = forceAreaLegacyState(legacy, recalculated);
+      recalculated.receipts = [...recalculated.receipts, receipt()];
+      return recalculated;
+    });
+  } else if (command.type === "combat.editCheck" && command.role === "opposition") {
+    if (!branch) throw new Error("A defender Check correction must identify one defender branch.");
+    requireBranchRevision(command, branch);
+    if (record.sharedCosts?.resources.status !== "pending") throw new Error("Committed exchange costs require the Resolution inverse authority before correcting a defender Check.");
+    await authorizeBranch(branch, env, "correct this defender Check");
+    const legacy = requiredLegacy(branch);
+    const edited = await runLegacyTransition({ ...command, expectedRevision: legacy.revision }, legacy, message.uuid, env);
+    if (!edited.result.ok) return edited.result;
+    if (!edited.record.oppositionCheck || !branch.response) throw new Error("The corrected defender Check is incomplete.");
+    const recalculated = recalculateAreaBranch(branch, record.initiatorCheck, edited.record.oppositionCheck);
+    recalculated.legacyWorkflow = forceAreaLegacyState(edited.record, recalculated);
+    recalculated.receipts = [...recalculated.receipts, receipt()];
+    replaceBranch(record, recalculated);
+  } else if (command.type === "combat.cancel") {
+    const irreversible = record.defenders!.some((entry) => entry.resolution || entry.status === "resolved" || entry.status === "blockedByCover");
+    if (irreversible) throw new Error("This exchange has committed consequences; use the Resolution correction authority.");
+    const initiator = await requiredActor(env, record.initiator.actorUuid);
+    if (!env.user().isGM && !owns(initiator, env.user().id, env.user())) throw new Error("Only the initiator or GM may cancel this exchange.");
+    record.status = "cancelled";
+    record.cancellation = {
+      cancelledAt: iso(now),
+      cancelledByUserId: env.user().id,
+      ...(command.reason ? { reason: boundedText(command.reason, "Cancellation reason", 500, false) } : {}),
+    };
+    record.defenders = record.defenders!.map((entry) => terminalBranchStatus(entry.status)
+      ? entry
+      : { ...entry, revision: entry.revision + 1, status: "cancelled" as const, receipts: [...entry.receipts, receipt()] });
+  } else if (command.type === "combat.commitBattleWear" && command.role === "attacker") {
+    if (!responseBarrierSatisfied(record.defenders!)) throw new Error("Every defender must commit a response before shared Weapon Battle Wear.");
+    if (command.expectedSharedCostRevision !== record.sharedCosts?.revision) throw new Error(`Stale shared-cost revision: expected ${command.expectedSharedCostRevision}; current ${record.sharedCosts?.revision}.`);
+    if (record.sharedCosts?.weaponBattleWear.status === "committed") throw new Error("Shared Weapon Battle Wear is already committed.");
+    const actor = await requiredActor(env, record.initiator.actorUuid);
+    authorizeActor(actor, env.user(), "commit attacker Battle Wear");
+    assertNonNegativeInteger(command.weaponWear, "Weapon Battle Wear");
+    const weaponId = record.initiator.weaponItemId;
+    if (command.weaponWear > 0 && !weaponId) throw new Error("Unarmed attacks cannot spend Weapon Battle Wear.");
+    if (weaponId) {
+      const liveWeapon = actor.items.get(weaponId);
+      const consumedSnapshot = record.sharedCosts?.resources.singleUse?.deleted && record.attack?.weaponSnapshot?.itemId === weaponId
+        ? record.attack.weaponSnapshot : undefined;
+      if (liveWeapon?.type !== "weapon" && !consumedSnapshot) throw new Error("The attacking Weapon is unavailable and no consumed exchange snapshot exists.");
+      const weaponName = liveWeapon?.type === "weapon" ? liveWeapon.name : consumedSnapshot!.name;
+      const weaponSystem = liveWeapon?.type === "weapon" ? liveWeapon.system as WeaponData : consumedSnapshot!.system;
+      if (!weaponSystem.equipped) throw new Error(`${weaponName} is not equipped.`);
+      const remaining = Math.max(0, Number(weaponSystem.baseDamage) - Number(weaponSystem.wear));
+      if (command.weaponWear > remaining) throw new Error("Weapon Battle Wear exceeds remaining durability.");
+      if (command.weaponWear > 0 && !resolveWeaponQualities(weaponSystem.traitIds ?? []).battleWearAllowed) {
+        throw new Error(`${weaponName} cannot be damaged for Battle Wear.`);
+      }
+      if (command.weaponWear > 0 && liveWeapon?.type === "weapon") {
+        await liveWeapon.update({ "system.wear": applyWeaponWear(weaponSystem, command.weaponWear).wear });
+      }
+    }
+    const advancing = record.defenders!.filter((entry) => !terminalBranchStatus(entry.status));
+    for (const selected of advancing) {
+      const legacy = requiredLegacy(selected);
+      if (legacy.status !== "awaitingBattleWear") throw new Error(`${selected.participant.tokenName} has not completed Cover review.`);
+      legacy.battleWear ??= {};
+      legacy.battleWear.attacker = { role: "attacker", weaponWear: command.weaponWear, committedByUserId: env.user().id };
+      legacy.attack = { ...legacy.attack!, exchangeSharedCosts: "skip" };
+      if (legacy.battleWear.defender) legacy.status = "readyToResolve";
+      selected.legacyWorkflow = legacy;
+      selected.revision += 1;
+      selected.status = "awaitingArmorWear";
+      selected.receipts = [...selected.receipts, receipt()];
+    }
+    record.sharedCosts = {
+      ...record.sharedCosts!,
+      revision: record.sharedCosts!.revision + 1,
+      weaponBattleWear: {
+        ...record.sharedCosts!.weaponBattleWear,
+        status: "committed",
+        amount: command.weaponWear,
+        damageBonus: command.weaponWear,
+        receiptIds: [...record.sharedCosts!.weaponBattleWear.receiptIds, `weapon-wear:${command.commandId}`],
+      },
+    };
+  } else {
+    if (!responseBarrierSatisfied(record.defenders!)) throw new Error("Every defender must commit a response before this exchange can advance.");
+    if (!branch) throw new Error("This branch command must identify a defender branch.");
+    requireBranchRevision(command, branch);
+    if (record.sharedCosts?.weaponBattleWear.status === "committed" && record.currentDefenderId && record.currentDefenderId !== branch.defenderId) {
+      throw new Error("Defender branches resolve sequentially in the persisted target order.");
+    }
+    const legacy = requiredLegacy(branch);
+    if (record.sharedCosts?.weaponBattleWear.status !== "committed" && command.type === "combat.commitBattleWear") throw new Error("Shared Weapon Battle Wear must be committed before branch Armor Wear.");
+    let legacyResult = await runLegacyTransition({ ...command, expectedRevision: legacy.revision } as any, legacy, message.uuid, env);
+    if (!legacyResult.result.ok) {
+      if (!legacyResult.record.error) return legacyResult.result;
+      const failure = legacyResult.record.error;
+      const failureReceipt: import("@witch-iron/contracts").CombatExchangeReceiptV4 = {
+        commandId: command.commandId, commandHash, status: failure.compensationSucceeded ? "compensated" : "prepared",
+        resultRevision: record.revision + 1, timestamp: now,
+      };
+      const failureEvent = eventFor(failure.compensationSucceeded ? "combat.branchCompensated" : "combat.branchNeedsRecovery", branch);
+      const failedBranch = syncBranchFromLegacy(branch, legacyResult.record, failureReceipt, failureEvent);
+      if (!failure.compensationSucceeded) failedBranch.status = "error";
+      replaceBranch(record, failedBranch);
+      record.events = [...(record.events ?? []), failureEvent];
+      record.receipts = [...(record.receipts ?? []), failureReceipt];
+      if (!failure.compensationSucceeded) {
+        record.status = "needsRecovery";
+        record.recovery = {
+          code: failure.code, message: failure.message, failedCommandId: command.commandId,
+          safeSnapshotIds: [record.workflowId, branch.defenderId],
+          ...(Array.isArray(failure.recovery?.failedCompensations) ? { failedCompensations: failure.recovery.failedCompensations.map(String) } : {}),
+        };
+      }
+      record.revision += 1; record.updatedAt = iso(now);
+      await persistMessage(message, record);
+      env.emit(failureEvent);
+      return { ...legacyResult.result, data: snapshot({ ...failure, exchangeRevision: record.revision, defenderRevision: failedBranch.revision }) };
+    }
+    if (legacyResult.record.status === "readyToResolve") {
+      legacyResult = await runLegacyTransition({ type: "combat.resolve", commandId: `${command.commandId}:resolve`, workflowMessageUuid: message.uuid, expectedRevision: legacyResult.record.revision } as any, legacyResult.record, message.uuid, env);
+      if (!legacyResult.result.ok) return legacyResult.result;
+    }
+    replaceBranch(record, syncBranchFromLegacy(branch, legacyResult.record, receipt(), eventFor("combat.branchAdvanced", branch)));
+    if (legacyResult.record.status === "resolved" && legacyResult.record.attack?.exchangeSharedCosts === "commit" && record.sharedCosts) {
+      const resources = record.sharedCosts.resources;
+      record.sharedCosts = {
+        ...record.sharedCosts,
+        revision: record.sharedCosts.revision + 1,
+        resources: {
+          ...resources,
+          ...(resources.singleUse ? { singleUse: { ...resources.singleUse, deleted: true } } : {}),
+          receiptIds: [...resources.receiptIds, `shared-applied:${command.commandId}`],
+        },
+      };
+    }
+  }
+
+  if (responseBarrierSatisfied(record.defenders!) && record.status === "awaitingResponses") {
+    record.status = "awaitingBranchCover";
+    record.sharedCosts = await commitSharedResourceSnapshot(record, message, env, command.commandId, commandHash);
+  }
+  const active = record.defenders!.filter((entry) => !terminalBranchStatus(entry.status));
+  if (!active.length) {
+    record.status = "resolved";
+    if (record.sharedCosts?.weaponBattleWear.status === "pending") {
+      record.sharedCosts = { ...record.sharedCosts, revision: record.sharedCosts.revision + 1,
+        weaponBattleWear: { ...record.sharedCosts.weaponBattleWear, status: "notRequired", amount: 0, damageBonus: 0 } };
+    }
+  }
+  else if (record.status !== "awaitingResponses") {
+    record.currentDefenderId = active[0]!.defenderId;
+    record.status = active.some((entry) => entry.status === "awaitingCoverReview") ? "awaitingBranchCover"
+      : record.sharedCosts?.weaponBattleWear.status !== "committed" ? "awaitingSharedWeaponWear" : "active";
+  }
+  const exchangeEvent: WitchIronEvent = {
+    id: env.createId(), type: "combat.exchangeAdvanced", timestamp: now, contractVersion: WITCH_IRON_API_VERSION,
+    workflowId: record.workflowId, workflowMessageUuid: message.uuid, revision: record.revision + 1,
+    actingUserId: env.user().id, payload: { commandType: command.type, ...(branch ? { defenderId: branch.defenderId } : {}) },
+  };
+  record.events = [...(record.events ?? []), exchangeEvent];
+  record.receipts = [...(record.receipts ?? []), receipt()];
+  record.revision += 1; record.updatedAt = iso(now);
+  await persistMessage(message, record);
+  env.emit(exchangeEvent);
+  return { ok: true, commandType: command.type, data: snapshot(record), events: [] };
+}
+
+async function runLegacyTransition(
+  command: Exclude<CombatCommand, { type: "combat.start" }>, legacy: CombatWorkflowRecord,
+  workflowMessageUuid: string, env: CombatWorkflowEnvironment,
+): Promise<{ result: CommandResult; record: CombatWorkflowRecord }> {
+  let stored = structuredClone(legacy);
+  const temp: CombatMessageDocument = {
+    documentName: "ChatMessage", uuid: workflowMessageUuid, flags: { witchIron: { combatWorkflow: stored } },
+    async update(changes) {
+      const transport = changes["flags.witchIron.combatWorkflow"] as any;
+      const next = foundry.data.operators?.ForcedReplacement?.get?.(transport) ?? transport;
+      if (next && typeof next === "object") stored = structuredClone(next as CombatWorkflowRecord);
+      this.flags.witchIron!.combatWorkflow = stored;
+      return this;
+    },
+  };
+  const result = await transition(command, { ...env, resolveMessage: async (uuid) => uuid === workflowMessageUuid ? temp : env.resolveMessage(uuid) });
+  return { result, record: stored };
+}
+
+function forceAreaLegacyState(legacy: CombatWorkflowRecord, branch: import("@witch-iron/contracts").CombatDefenderBranchV4): CombatWorkflowRecord {
+  const next = structuredClone(legacy);
+  const signed = branch.quarrel?.signedNetHits ?? 0;
+  next.actingAttacker = "initiator"; next.actingDefender = "opposition"; next.availableHits = Math.max(0, signed);
+  next.attack = { ...next.attack!, areaDamageReduction: Math.max(0, -signed), exchangeSharedCosts: "skip" };
+  next.location = { initial: "torso", path: ["torso"], final: "torso", hitsSpent: 0, hitsRemaining: Math.max(0, signed) };
+  next.status = signed === 0 ? "awaitingCost" : "awaitingCoverReview";
+  delete next.avoidance;
+  return next;
+}
+
+function syncBranchFromLegacy(
+  branch: import("@witch-iron/contracts").CombatDefenderBranchV4, legacy: CombatWorkflowRecord,
+  receipt: import("@witch-iron/contracts").CombatExchangeReceiptV4, event: WitchIronEvent,
+): import("@witch-iron/contracts").CombatDefenderBranchV4 {
+  // A schema-4 compatibility snapshot can contain the one-branch projection
+  // created when it crossed the legacy transition boundary. The legacy
+  // transition advances the authoritative top-level fields; that nested
+  // projection is intentionally not authoritative and can therefore be stale.
+  // Rebuild the projection from the advanced top-level state every time.
+  const advanced = structuredClone(legacy);
+  delete advanced.defenders;
+  delete advanced.targetOrder;
+  delete advanced.currentDefenderId;
+  const normalized = normalizeHistoricalExchange(advanced).defenders![0]!;
+  return { ...normalized, defenderId: branch.defenderId, revision: branch.revision + 1, participant: branch.participant,
+    responseState: branch.responseState, legacyWorkflow: structuredClone(legacy), events: [...branch.events, event], receipts: [...branch.receipts, receipt] };
+}
+function replaceBranch(record: CombatWorkflowRecord, branch: import("@witch-iron/contracts").CombatDefenderBranchV4): void {
+  record.defenders = record.defenders!.map((entry) => entry.defenderId === branch.defenderId ? branch : entry);
+}
+function requiredLegacy(branch: import("@witch-iron/contracts").CombatDefenderBranchV4): CombatWorkflowRecord {
+  if (!branch.legacyWorkflow) throw new Error("This defender branch has no recoverable workflow state.");
+  return structuredClone(branch.legacyWorkflow);
+}
+function requireBranchRevision(command: { expectedDefenderRevision?: number }, branch: import("@witch-iron/contracts").CombatDefenderBranchV4): void {
+  if (command.expectedDefenderRevision !== branch.revision) throw new Error(`Stale defender branch revision: expected ${command.expectedDefenderRevision}; current ${branch.revision}.`);
+}
+async function authorizeBranch(branch: import("@witch-iron/contracts").CombatDefenderBranchV4, env: CombatWorkflowEnvironment, action: string): Promise<void> {
+  authorizeActor(await requiredActor(env, branch.participant.actorUuid), env.user(), action);
+}
+function terminalBranchStatus(status: import("@witch-iron/contracts").CombatDefenderStatusV4): boolean { return ["resolved", "blockedByCover", "cancelled", "error"].includes(status); }
+
+async function commitSharedResourceSnapshot(
+  record: CombatWorkflowRecord, message: CombatMessageDocument, env: CombatWorkflowEnvironment, commandId: string, commandHash: string,
+): Promise<import("@witch-iron/contracts").CombatSharedCostStateV4> {
+  const current = record.sharedCosts ?? initialSharedCosts(record.initiator.weaponItemUuid);
+  if (current.resources.status === "committed") return current;
+  const actor = await requiredActor(env, record.initiator.actorUuid);
+  const weapon = record.initiator.weaponItemId ? embedded(actor, record.initiator.weaponItemId, "weapon") : undefined;
+  const use = weapon?.system.weaponUse;
+  const qualities = weapon ? resolveWeaponQualities(weapon.system.traitIds ?? []) : undefined;
+  const before = Number(use?.loadedShots ?? 0);
+  const consumesAmmunition = Number(use?.shotCapacity ?? 0) > 0;
+  if (consumesAmmunition && before < 1) throw new Error(`${weapon!.name} is not loaded.`);
+  const preparedReceipt: import("@witch-iron/contracts").CombatExchangeReceiptV4 = {
+    commandId, commandHash, status: "prepared", resultRevision: record.revision + 1, timestamp: env.now(),
+  };
+  record.status = "awaitingAttackResources";
+  record.receipts = [...(record.receipts ?? []).filter((entry) => entry.commandId !== commandId), preparedReceipt];
+  await persistMessage(message, record);
+  const itemSource = weapon ? { _id: weapon.id, name: weapon.name, type: weapon.type, system: structuredClone(weapon.system) } : undefined;
+  let ammunitionChanged = false;
+  let singleUseDeleted = false;
+  try {
+    if (consumesAmmunition && weapon) {
+      await weapon.update({ "system.weaponUse.loadedShots": before - 1 });
+      ammunitionChanged = true;
+    }
+    if (qualities?.singleUse && weapon) {
+      if (!actor.deleteEmbeddedDocuments) throw new Error("Actor does not support Single Use Item deletion.");
+      await actor.deleteEmbeddedDocuments("Item", [weapon.id]);
+      singleUseDeleted = true;
+    }
+    const committed: import("@witch-iron/contracts").CombatSharedCostStateV4 = {
+      ...current,
+      revision: current.revision + 1,
+      resources: {
+        status: "committed",
+        ...(consumesAmmunition && weapon ? { ammunition: { weaponItemUuid: weapon.uuid, before, after: before - 1 } } : {}),
+        ...(qualities?.singleUse && weapon ? { singleUse: { weaponItemUuid: weapon.uuid, deleted: true } } : {}),
+        checkCostReceiptIds: [...(record.checkResolutionIds?.initiator ? [record.checkResolutionIds.initiator] : [])],
+        receiptIds: [...current.resources.receiptIds, `shared:${commandId}`],
+      },
+    };
+    record.receipts = [...(record.receipts ?? []).filter((entry) => entry.commandId !== commandId), { ...preparedReceipt, status: "completed" }];
+    record.sharedCosts = committed;
+    await persistMessage(message, record);
+    return committed;
+  } catch (error) {
+    const failures: string[] = [];
+    if (singleUseDeleted && itemSource) try { await actor.createEmbeddedDocuments("Item", [itemSource], { keepId: true }); } catch (value) { failures.push(messageFor(value)); }
+    if (ammunitionChanged && weapon && !singleUseDeleted) try { await weapon.update({ "system.weaponUse.loadedShots": before }); } catch (value) { failures.push(messageFor(value)); }
+    const compensated = failures.length === 0;
+    record.status = compensated ? "awaitingAttackResources" : "needsRecovery";
+    if (!compensated) record.recovery = { code: "COMBAT_SHARED_COST_FAILED", message: messageFor(error), failedCommandId: commandId,
+      safeSnapshotIds: [record.workflowId, record.initiator.weaponItemUuid ?? record.initiator.actorUuid], failedCompensations: failures };
+    record.receipts = [...(record.receipts ?? []).filter((entry) => entry.commandId !== commandId), { ...preparedReceipt, status: "compensated" }];
+    record.sharedCosts = { ...current, revision: current.revision + 1, resources: { ...current.resources, status: "compensated", receiptIds: [...current.resources.receiptIds, `shared:${commandId}:compensated`] } };
+    await persistMessage(message, record);
+    throw error;
+  }
+}
+
 async function resolveWorkflow(
   command: Extract<CombatCommand, { type: "combat.resolve" }>,
   message: CombatMessageDocument,
@@ -847,9 +1316,19 @@ async function resolveWorkflow(
   const attackerParticipant = participantFor(record, attackerRole);
   const finalLocation = record.location?.final;
   if (!mobDefender && (!finalLocation || !record.location?.path)) throw new Error("Combat location data is incomplete.");
-  const attackerProfile = buildActorCombatProfile(attacker, attackerParticipant.weaponItemId);
+  const liveWeapon = attackerParticipant.weaponItemId ? attacker.items.get(attackerParticipant.weaponItemId) : undefined;
+  // A Single Use Area weapon is consumed once at the shared-cost barrier. Its
+  // immutable exchange snapshot remains authoritative for later branches, so
+  // do not ask the live profile builder to select an Item that was correctly
+  // removed from the Actor.
+  const attackerProfile = buildActorCombatProfile(attacker, liveWeapon?.type === "weapon" ? attackerParticipant.weaponItemId : undefined);
   const defenderProfile = buildActorCombatProfile(defender);
-  const weapon = attackerParticipant.weaponItemId ? embedded(attacker, attackerParticipant.weaponItemId, "weapon") : undefined;
+  const weapon = liveWeapon?.type === "weapon" ? liveWeapon : record.attack?.weaponSnapshot
+    ? ({ documentName: "Item", id: record.attack.weaponSnapshot.itemId, uuid: record.attack.weaponSnapshot.itemUuid,
+      name: record.attack.weaponSnapshot.name, type: "weapon", parent: attacker,
+      system: structuredClone(record.attack.weaponSnapshot.system), async update() { throw new Error("A consumed Weapon snapshot is read-only."); } } as unknown as FoundryItemDocument)
+    : undefined;
+  if (attackerParticipant.weaponItemId && !weapon) throw new Error("The attacking Weapon is unavailable and no exchange snapshot exists.");
   if (weapon) requireEquipped(weapon);
   const weaponWear = record.battleWear?.attacker?.weaponWear ?? 0;
   const allocations = record.battleWear?.defender?.armorWearAllocations ?? [];
@@ -867,9 +1346,9 @@ async function resolveWorkflow(
   const totalArmorWear = allocations.reduce((sum, value) => sum + value.amount, 0);
   if (rolls.length !== totalArmorWear) throw new Error("Armor roll count must equal committed Armor Battle Wear.");
   for (const roll of rolls) if (!Number.isInteger(roll) || roll < 1 || roll > 6) throw new Error("Armor Battle Wear rolls must be integers from 1 through 6.");
-  const weaponEffectiveDamage = weapon
+  const weaponEffectiveDamage = record.attack?.damageSnapshot?.weaponEffectiveDamage ?? (weapon
     ? attackerProfile.selectedWeapon?.effectiveDamage ?? 0
-    : attackerProfile.legacyWeaponDamageFallback;
+    : attackerProfile.legacyWeaponDamageFallback);
   const attackerQualities = weapon ? resolveWeaponQualities(weapon.system.traitIds ?? []) : resolveWeaponQualities([]);
   const weaponQualityDamage = weapon?.system.mechanicalValueMode === "canonicalListed" ? 0 : attackerQualities.damageBonus;
   const actorBaseSoak = mobDefender ? generalMonsterSoak(defender) : defenderProfile.baseSoakByLocation[finalLocation!];
@@ -886,7 +1365,7 @@ async function resolveWorkflow(
   const scaledSoak = record.attack?.mode === "ranged" ? armorTraits.scaled : 0;
   const armorEffectiveSoak = Math.max(0, baseArmorEffectiveSoak - effectiveRend) * (attackerQualities.superficial ? 2 : 1) + shieldArmor + scaledSoak;
   const damage = resolveCombatDamage({
-    attackerDamage: attackerProfile.baseDamage + weaponEffectiveDamage + weaponQualityDamage,
+    attackerDamage: Math.max(0, (record.attack?.damageSnapshot?.actorBaseDamage ?? attackerProfile.baseDamage) + weaponEffectiveDamage + weaponQualityDamage - (record.attack?.areaDamageReduction ?? 0)),
     defenderSoak: actorBaseSoak + armorEffectiveSoak,
     netHits: record.availableHits ?? 0,
     initialLocation: mobDefender ? "torso" : record.location!.initial!,
@@ -942,7 +1421,7 @@ async function resolveWorkflow(
     mob: mobStateBefore ? structuredClone(mobStateBefore) : undefined,
   };
   try {
-    if (weapon) await weapon.update({ "system.wear": applyWeaponWear(weapon.system as WeaponData, weaponWear).wear });
+    if (weapon && record.attack?.exchangeSharedCosts !== "skip") await weapon.update({ "system.wear": applyWeaponWear(weapon.system as WeaponData, weaponWear).wear });
     for (let index = 0; index < allocations.length; index += 1) {
       const allocation = allocations[index]!;
       const item = armorItems[index]!;
@@ -987,11 +1466,11 @@ async function resolveWorkflow(
       await persistReconciledEffectState(attacker, reconcileActorEffectState(attacker, attackerState, true));
     }
     const committedWeaponUse = weapon?.system.weaponUse;
-    if (weapon && committedWeaponUse?.shotCapacity > 0) {
+    if (weapon && record.attack?.exchangeSharedCosts !== "skip" && committedWeaponUse?.shotCapacity > 0) {
       if (Number(committedWeaponUse.loadedShots) < 1) throw new Error(`${weapon.name} is not loaded.`);
       await weapon.update({ "system.weaponUse.loadedShots": Number(committedWeaponUse.loadedShots) - 1 });
     }
-    if (weapon && attackerQualities.singleUse) {
+    if (weapon && record.attack?.exchangeSharedCosts !== "skip" && attackerQualities.singleUse) {
       if (!attacker.deleteEmbeddedDocuments) throw new Error("Actor does not support Single Use Item deletion.");
       await attacker.deleteEmbeddedDocuments("Item", [weapon.id]);
       snapshots.singleUseDeleted = true;
@@ -1007,8 +1486,8 @@ async function resolveWorkflow(
       attackerActorUuid: attacker.uuid, defenderActorUuid: defender.uuid,
       ...(!mobDefender ? { initialLocation: record.location!.initial!, locationPath: [...record.location!.path!], finalLocation: finalLocation! } : {}),
       hitsSpent: record.location?.hitsSpent ?? 0, hitsRemaining: damage.remainingHits,
-      actorBaseDamage: attackerProfile.baseDamage, weaponEffectiveDamage, weaponQualityDamage, weaponRend: attackerQualities.rend, weaponShieldArmor: shieldArmor, weaponWearSpent: weaponWear,
-      attackerDamage: attackerProfile.baseDamage + weaponEffectiveDamage + weaponQualityDamage + weaponWear,
+      actorBaseDamage: record.attack?.damageSnapshot?.actorBaseDamage ?? attackerProfile.baseDamage, weaponEffectiveDamage, weaponQualityDamage, weaponRend: attackerQualities.rend, weaponShieldArmor: shieldArmor, weaponWearSpent: weaponWear,
+      attackerDamage: Math.max(0, (record.attack?.damageSnapshot?.actorBaseDamage ?? attackerProfile.baseDamage) + weaponEffectiveDamage + weaponQualityDamage - (record.attack?.areaDamageReduction ?? 0)) + weaponWear,
       actorBaseSoak, armorEffectiveSoak,
       armorAtFinalLocation: mobDefender ? [] : defenderProfile.armor
         .filter((item) => item.equipped && item.coveredLocations.includes(finalLocation!))
@@ -1016,7 +1495,7 @@ async function resolveWorkflow(
       armorWearAllocations: allocations.map((value) => ({ ...value })), armorWearRolls: [...rolls],
       armorWearSoak: damage.armorWearSoak,
       defenderSoak: actorBaseSoak + armorEffectiveSoak + damage.armorWearSoak,
-      rawDamage: attackerProfile.baseDamage + weaponEffectiveDamage + weaponQualityDamage + weaponWear + damage.remainingHits - actorBaseSoak - armorEffectiveSoak - damage.armorWearSoak,
+      rawDamage: Math.max(0, (record.attack?.damageSnapshot?.actorBaseDamage ?? attackerProfile.baseDamage) + weaponEffectiveDamage + weaponQualityDamage - (record.attack?.areaDamageReduction ?? 0)) + weaponWear + damage.remainingHits - actorBaseSoak - armorEffectiveSoak - damage.armorWearSoak,
       finalDamage: damage.finalDamage, severity: damage.severity,
       ...(mobDamage ? { mobDamage } : {}),
       ...(injury ? { injury, injuryItemUuid: snapshots.injuryItemUuid! } : {}),
@@ -1285,7 +1764,7 @@ async function authoritativeDamagePreview(
   const armorWear = allocations.reduce((sum, value) => sum + value.amount, 0);
   const locationPath = locationPathOverride ? [...locationPathOverride] : [location];
   const qualityDamage = weapon?.system.mechanicalValueMode === "canonicalListed" ? 0 : attackQualities.damageBonus;
-  const request = { attackerDamage: attackerProfile.baseDamage + weaponEffectiveDamage + qualityDamage,
+  const request = { attackerDamage: Math.max(0, attackerProfile.baseDamage + weaponEffectiveDamage + qualityDamage - (record.attack?.areaDamageReduction ?? 0)),
     defenderSoak: actorBaseSoak + armorEffectiveSoak, netHits: record.availableHits ?? 0,
     initialLocation: locationPath[0]!, locationPath: locationPath.slice(1), weaponWearSpent: weaponWear, armorWearSpent: armorWear };
   const maximumResult = resolveCombatDamage({ ...request, armorRolls: Array.from({ length: armorWear }, () => 1) });
@@ -1709,7 +2188,10 @@ function terminalCombatResolution(
   return validateResolutionRecord({
     schemaVersion: 1, resolutionId, revision: 0, domain: "combat", status: "completed",
     commandId, commandType, actingUserId: env.user().id, createdAt: now, updatedAt: now,
-    actorUuids: [attacker.actorUuid, defender.actorUuid],
+    // An Area footprint can legitimately include the initiator's own Token.
+    // Resolution indexes are sets of affected documents, so a self-hit records
+    // that Actor once while the workflow keeps both combat roles intact.
+    actorUuids: [...new Set([attacker.actorUuid, defender.actorUuid])],
     itemUuids: domainResolution?.injuryItemUuid ? [domainResolution.injuryItemUuid] : [],
     workflowId: record.workflowId, workflowMessageUuid,
     sourceRevisions: [{
@@ -1752,15 +2234,19 @@ async function persistMessage(message: CombatMessageDocument, record: CombatWork
 }
 
 function requireRecord(message: CombatMessageDocument | null): CombatWorkflowRecord {
-  const record = message?.flags.witchIron?.combatWorkflow;
-  if (!message || !record) throw new Error("Combat workflow ChatMessage not found.");
+  const stored = message?.flags.witchIron?.combatWorkflow;
+  if (!message || !stored) throw new Error("Combat workflow ChatMessage not found.");
+  // Foundry may leave a ForcedReplacement proxy on the live Document until its
+  // update is reconciled. Proxies cannot be passed to structuredClone, so cross
+  // the persistence boundary with the operator's plain underlying value.
+  const record = foundry.data.operators?.ForcedReplacement?.get?.(stored) ?? stored;
   return normalizePersistedRecord(record);
 }
 
 function normalizePersistedRecord(record: CombatWorkflowRecord): CombatWorkflowRecord {
   const version = Number((record as { schemaVersion: number }).schemaVersion);
-  if (version === 1 || version === 2) {
-    const normalized = { ...structuredClone(record), schemaVersion: COMBAT_WORKFLOW_SCHEMA_VERSION };
+  if (version === 1 || version === 2 || version === 3) {
+    const normalized = normalizeHistoricalExchange(record);
     if (normalized.checkSetups) {
       for (const role of ["initiator", "opposition"] as const) {
         const setup = normalized.checkSetups[role];
@@ -1770,7 +2256,7 @@ function normalizePersistedRecord(record: CombatWorkflowRecord): CombatWorkflowR
     return normalized;
   }
   if (version !== COMBAT_WORKFLOW_SCHEMA_VERSION) throw new Error("Unsupported combat workflow schema version.");
-  return record;
+  return record.defenders?.length ? record : normalizeHistoricalExchange(record);
 }
 
 function requireStatus(record: CombatWorkflowRecord, expected: CombatWorkflowRecord["status"]): void {

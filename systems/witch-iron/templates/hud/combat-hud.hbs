@@ -17,13 +17,13 @@
         <div class="wi-dock-row-list">{{#each readyActions}}<span><strong>{{name}}</strong><small>{{state}}</small></span>{{else}}<span>No equipped combat gear.</span>{{/each}}</div>
       </div>
       <div data-drawer-panel="responses">
-        <section class="wi-dock-responses" aria-label="Pending combat responses">
+        <section class="wi-dock-responses" data-wi-surface="drawer-combat-responses" aria-label="Pending combat responses">
           <header><div><span class="wi-eyebrow">Exchange</span><strong>{{responseSummary}}</strong></div><span>{{pendingResponses}} defender{{#unless (eq pendingResponses 1)}}s{{/unless}}</span></header>
           <div class="wi-dock-response-list">
             {{#if responsePromptOpen}}
               <p class="wi-empty-state" data-state="pending"><i class="fa-solid fa-window-restore" aria-hidden="true"></i> Response controls are open in the owner popup. <button type="button" data-action="focusResponsePrompt">Focus response</button></p>
             {{else}}{{#each responseRows}}
-              <article class="wi-dock-response-row{{#unless canRespond}} is-unavailable{{/unless}}" data-wi-row data-density="compact" data-response-message="{{messageUuid}}">
+              <article class="wi-dock-response-row{{#unless canRespond}} is-unavailable{{/unless}}" data-wi-row data-density="compact" data-response-message="{{messageUuid}}"{{#if defenderId}} data-defender-id="{{defenderId}}" data-defender-revision="{{defenderRevision}}"{{/if}}>
                 <span class="wi-response-request__target"><strong>{{defenderName}}</strong>{{#if defenderActorName}}<small>{{defenderActorName}}</small>{{/if}}</span>
                 <span class="wi-response-request__state">{{stateLabel}}</span>
                 {{#if canRespond}}

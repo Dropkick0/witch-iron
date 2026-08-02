@@ -2,7 +2,7 @@
   "id": "witch-iron-ai-gm",
   "title": "Witch Iron: AI GM",
   "description": "Optional AI game-master tools for the Witch Iron Foundry system.",
-  "version": "1.6.2",
+  "version": "1.7.0",
   "compatibility": {
     "minimum": "14",
     "verified": "14.365"
@@ -19,7 +19,7 @@
         "id": "witch-iron",
         "type": "system",
         "compatibility": {
-          "minimum": "1.6.2"
+          "minimum": "1.7.0"
         }
       }
     ]

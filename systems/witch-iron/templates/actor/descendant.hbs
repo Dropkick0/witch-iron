@@ -17,7 +17,7 @@
       <div class="wi-ability-row">
         <button type="button" data-action="rollStat" data-stat-id="{{id}}" data-label="{{label}}">{{label}}</button>
         <label><span class="sr-only">{{label}} score</span><input name="system.abilities.{{id}}.value" type="number" min="0" max="100" value="{{value}}" {{#unless ../editable}}disabled{{/unless}}></label>
-        <output title="{{label}} Ability Bonus">+{{bonus}} Hits</output>
+        <output title="{{label}} Ability Bonus — used by derived values, not Check +Hits">AB +{{bonus}}</output>
       </div>
     {{/each}}
   </div>

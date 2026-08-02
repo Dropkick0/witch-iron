@@ -63,6 +63,7 @@ import { executeCommerceCommand } from "./commerce-commands.ts";
 import { COMMERCE_SETTING } from "./commerce-state.ts";
 import { executeMedicalCommand } from "./medical-commands.ts";
 import { MEDICAL_SETTING, normalizeMedicalState } from "./medical-state.ts";
+import { normalizeMobState } from "./mob-state.ts";
 import { readWitchIronMessageFlags } from "./message-flags.ts";
 import {
   cachedCheckPreview,
@@ -86,6 +87,7 @@ import {
 export interface CommandEnvironment {
   resolveActor(uuid: string): Promise<FoundryActorDocument | null>;
   resolveToken?(uuid: string): Promise<{ uuid: string; name: string; actor?: FoundryActorDocument | null } | null>;
+  resolveAreaTargets?(request: Parameters<NonNullable<import("./combat-workflow.ts").CombatWorkflowEnvironment["resolveAreaTargets"]>>[0]): ReturnType<NonNullable<import("./combat-workflow.ts").CombatWorkflowEnvironment["resolveAreaTargets"]>>;
   postCheck: typeof postCheckCard;
   postQuarrel: typeof postQuarrelCard;
   emit(createdEvent: WitchIronEvent): void;
@@ -125,6 +127,7 @@ export function createCommandExecutor(
       const document = await fromUuid(uuid);
       return (document as any)?.documentName === "Token" ? document as any : null;
     },
+    resolveAreaTargets: resolveFoundryAreaTargets,
     postCheck: postCheckCard,
     postQuarrel: postQuarrelCard,
     emit: (createdEvent) => Hooks.callAll("witchIron.event", createdEvent),
@@ -194,6 +197,7 @@ export function createCommandExecutor(
           user: environment.user!,
           resolveActor: environment.resolveActor,
           ...(environment.resolveToken ? { resolveToken: environment.resolveToken } : {}),
+          ...(environment.resolveAreaTargets ? { resolveAreaTargets: environment.resolveAreaTargets } : {}),
           resolveMessage: environment.resolveMessage!,
           createMessage: environment.createMessage!,
           emit: environment.emit,
@@ -886,6 +890,49 @@ export function createCommandExecutor(
       };
     }
   };
+}
+
+async function resolveFoundryAreaTargets(
+  request: Parameters<NonNullable<import("./combat-workflow.ts").CombatWorkflowEnvironment["resolveAreaTargets"]>>[0],
+): Promise<{ center: import("@witch-iron/contracts").AreaCenterSnapshotV1; candidates: readonly import("./combat-exchange-v4.ts").AreaTokenCandidateV1[] }> {
+  const scene = await fromUuid(request.center.sceneUuid) as any;
+  if (!scene || scene.documentName !== "Scene") throw new Error("The Area center Scene no longer exists.");
+  const initiator = await fromUuid(request.initiatorTokenUuid) as any;
+  if (!initiator || initiator.documentName !== "Token" || initiator.parent?.uuid !== scene.uuid) throw new Error("The initiator Token is not on the Area Scene.");
+  const gridSize = Number(scene.grid?.size ?? (globalThis as any).canvas?.grid?.size ?? 0);
+  const gridDistance = Number(scene.grid?.distance ?? (globalThis as any).canvas?.grid?.distance ?? 0);
+  if (!(gridSize > 0) || !(gridDistance > 0)) throw new Error("The Scene grid cannot authoritatively measure this Area.");
+  const tokenPoint = (token: any) => ({ x: Number(token.x) + Number(token.width ?? 1) * gridSize / 2, y: Number(token.y) + Number(token.height ?? 1) * gridSize / 2 });
+  const centerTokenUuid = request.center.kind === "tokenCenter" ? request.center.tokenUuid : undefined;
+  const scenePoint = request.center.kind === "scenePoint" ? { x: request.center.x, y: request.center.y } : undefined;
+  const centerPoint = centerTokenUuid
+    ? (() => { const token = scene.tokens?.get?.(centerTokenUuid) ?? [...(scene.tokens ?? [])].find((entry: any) => entry.uuid === centerTokenUuid); if (!token) throw new Error("The Area center Token no longer exists."); return tokenPoint(token); })()
+    : { x: Number(scenePoint!.x), y: Number(scenePoint!.y) };
+  if (!Number.isFinite(centerPoint.x) || !Number.isFinite(centerPoint.y) || centerPoint.x < 0 || centerPoint.y < 0 || centerPoint.x > Number(scene.width) || centerPoint.y > Number(scene.height)) throw new Error("The Area center is outside the Scene bounds.");
+  const distanceFeet = (a: { x: number; y: number }, b: { x: number; y: number }): number => {
+    const activeGrid = (globalThis as any).canvas?.scene?.uuid === scene.uuid ? (globalThis as any).canvas?.grid : undefined;
+    const measured = activeGrid?.measurePath?.([a, b])?.distance;
+    return Number.isFinite(measured) ? Number(measured) : Math.hypot(a.x - b.x, a.y - b.y) / gridSize * gridDistance;
+  };
+  const initiatorDistance = distanceFeet(tokenPoint(initiator), centerPoint);
+  if (request.maximumRangeFeet !== undefined && initiatorDistance > request.maximumRangeFeet) throw new Error("The Area center is outside the Weapon's authoritative range.");
+  const candidates = [...(scene.tokens ?? [])].flatMap((token: any) => {
+    const actor = token.actor as FoundryActorDocument | undefined;
+    if (!actor || (actor.type !== "descendant" && actor.type !== "npc")) return [];
+    const left = Number(token.x); const top = Number(token.y);
+    const right = left + Number(token.width ?? 1) * gridSize; const bottom = top + Number(token.height ?? 1) * gridSize;
+    const nearest = { x: Math.max(left, Math.min(centerPoint.x, right)), y: Math.max(top, Math.min(centerPoint.y, bottom)) };
+    return [{ tokenUuid: String(token.uuid), tokenName: String(token.name), actorUuid: actor.uuid, actorName: actor.name,
+      hidden: Boolean(token.hidden), actorKind: normalizeMobState(actor.system.mob, actor.uuid).enabled ? "mob" as const : "individual" as const,
+      minimumDistanceFeet: distanceFeet(centerPoint, nearest) }];
+  });
+  const initiatorElevation = Number(initiator.elevation ?? 0);
+  const ambiguousElevation = [...(scene.tokens ?? [])].some((token: any) => {
+    const candidate = candidates.find((entry) => entry.tokenUuid === String(token.uuid));
+    return candidate && candidate.minimumDistanceFeet <= request.radiusFeet && Number(token.elevation ?? 0) !== initiatorElevation;
+  });
+  if (ambiguousElevation) throw new Error("This Area cannot resolve Tokens at different elevations automatically; ask the GM.");
+  return { center: { ...request.center, x: centerPoint.x, y: centerPoint.y }, candidates };
 }
 
 function sameIds(left: readonly string[], right: readonly string[]): boolean {

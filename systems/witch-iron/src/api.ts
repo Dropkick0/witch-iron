@@ -12,6 +12,7 @@ import {
 import { createCommandExecutor } from "./commands.ts";
 import { buildActorCombatProfile } from "./combat-profile.ts";
 import { coverViewForWorkflow, legalActionsForWorkflow, legalPreviewsForWorkflow, legalResponseWeaponIdsForWorkflow, previewDamageForWorkflow, workflowForMessage } from "./combat-workflow.ts";
+import { publicExchangeView } from "./combat-exchange-v4.ts";
 import { deterministicActiveGm, executeCombatThroughSocket, previewRulesThroughSocket } from "./socket.ts";
 import { previewCheck } from "./check-builder.ts";
 import { buildActorAnatomyProfile, legalAnatomyActionsForActor } from "./anatomy-profile.ts";
@@ -167,6 +168,28 @@ export function createSystemApi(): WitchIronSystemApi {
         return buildActorCombatProfile(document, selectedWeaponItemId);
       },
       workflowForMessage: (messageUuid: string) => workflowForMessage(lookupEnvironment, messageUuid),
+      async exchangeForMessage(messageUuid: string) {
+        const record = await workflowForMessage(lookupEnvironment, messageUuid);
+        if (!record) return undefined;
+        const actorOwnership = new Map<string, boolean>();
+        const tokenVisibility = new Map<string, boolean>();
+        await Promise.all((record.defenders ?? []).flatMap((branch) => [
+          (async () => {
+            const actor = await fromUuid(branch.participant.actorUuid);
+            actorOwnership.set(branch.participant.actorUuid, Boolean(actor?.documentName === "Actor" && actor.testUserPermission?.(game.user, "OWNER")));
+          })(),
+          (async () => {
+            const token = await fromUuid(branch.participant.tokenUuid) as any;
+            tokenVisibility.set(branch.participant.tokenUuid, Boolean(game.user.isGM || (token && !token.hidden)));
+          })(),
+        ]));
+        return publicExchangeView(record, {
+          userId: game.user.id,
+          isGM: game.user.isGM,
+          ownsActor: (actorUuid) => actorOwnership.get(actorUuid) === true,
+          canObserveToken: (tokenUuid) => tokenVisibility.get(tokenUuid) === true,
+        });
+      },
       legalActionsForWorkflow: (messageUuid: string) => legalActionsForWorkflow(lookupEnvironment, messageUuid),
       legalResponseWeaponIdsForWorkflow: (messageUuid: string) => legalResponseWeaponIdsForWorkflow(lookupEnvironment, messageUuid),
       coverViewForWorkflow: (messageUuid: string) => coverViewForWorkflow(lookupEnvironment, messageUuid),

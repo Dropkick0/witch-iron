@@ -137,11 +137,13 @@ export async function migrateActorFrom060(actor: FoundryActorDocument): Promise<
     }
   }
   for (const item of actor.items) {
-    if (item.type === "weapon" && Number(item.system.schemaVersion ?? 1) < EQUIPMENT_SCHEMA_VERSION) {
-      const source = ((item as unknown as { _source?: { system?: Record<string, unknown> } })._source?.system ?? item.system) as Record<string, unknown>;
+    const rawItemSystem = ((item as unknown as { _source?: { system?: Record<string, unknown> } })._source?.system ?? item.system) as Record<string, unknown>;
+    if (item.type === "weapon" && (Number(item.system.schemaVersion ?? 1) < EQUIPMENT_SCHEMA_VERSION || typeof rawItemSystem.areaIncludesSelf !== "boolean")) {
+      const source = rawItemSystem;
       const migrated = {
         ...(Number(source.schemaVersion ?? 1) < 3 ? migrateLegacyWeaponData(source, actor.system.stats?.score !== undefined) : source),
         schemaVersion: EQUIPMENT_SCHEMA_VERSION,
+        areaIncludesSelf: typeof source.areaIncludesSelf === "boolean" ? source.areaIncludesSelf : defaultAreaIncludesSelf(source.catalogId),
         commandReceipts: Array.isArray(source.commandReceipts) ? structuredClone(source.commandReceipts) : [],
       };
       await item.update(systemUpdate(migrated)); Object.assign(item.system, migrated);
@@ -332,6 +334,7 @@ export function migrateLegacyWeaponData(source: Record<string, unknown>, npc: bo
     commandReceipts: Array.isArray(source.commandReceipts) ? structuredClone(source.commandReceipts) : [],
     attackMode: catalog.attackMode, checkStatId: npc ? "score" : catalog.checkStatId,
     damageBonusStatId: "muscle",
+    areaIncludesSelf: typeof source.areaIncludesSelf === "boolean" ? source.areaIncludesSelf : defaultAreaIncludesSelf(catalogId),
     traitIds: [...catalog.traitIds],
   };
 
@@ -355,8 +358,14 @@ export function migrateLegacyWeaponData(source: Record<string, unknown>, npc: bo
     attackMode: explicitMode ?? "melee",
     checkStatId: npc ? "score" : explicitCheck ?? "muscle",
     damageBonusStatId: source.damageBonusStatId === "quickness" || source.damageBonusStatId === "none" ? source.damageBonusStatId : "muscle",
+    areaIncludesSelf: typeof source.areaIncludesSelf === "boolean" ? source.areaIncludesSelf : defaultAreaIncludesSelf(catalogId),
     traitIds: traits.filter((value) => !value.startsWith("mode:") && !value.startsWith("check:")),
   };
+}
+
+function defaultAreaIncludesSelf(catalogId: unknown): boolean {
+  return catalogId === "weapon.bomb" || catalogId === "weapon.fire-flask"
+    || catalogId === "witch-iron.weapon.bomb" || catalogId === "witch-iron.weapon.fire-flask";
 }
 
 export function migrateLegacyInjuryData(source: Partial<InjuryData> & Record<string, unknown>): InjuryData {

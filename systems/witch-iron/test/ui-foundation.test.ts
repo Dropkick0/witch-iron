@@ -213,10 +213,18 @@ test("grouped response prompts preserve every request as an ordered queue", asyn
 
 test("visual candidate audit enforces complete, correctly sized, non-duplicate triads and neutral proofs", async () => {
   const audit = await readFile(new URL("../../../scripts/visual-candidate-audit.mjs", import.meta.url), "utf8");
-  assert.match(audit, /screenshots\.length === 135/);
-  assert.match(audit, /surfaces\.length === 45/);
-  assert.match(audit, /triads\.length === 45/);
+  assert.match(audit, /expectedScreenshots = exchangeCandidate \? 42 : 135/);
+  assert.match(audit, /expectedTriads = exchangeCandidate \? 14 : 45/);
   assert.match(audit, /CANONICAL_SURFACE_IDS/);
+  assert.match(audit, /EXCHANGE_SURFACE_IDS/);
+  assert.match(audit, /item-weapon-area-setting/);
+  assert.match(audit, /review crop surface identity mismatch/);
+  assert.match(audit, /review SHA-256 mismatch/);
+  assert.match(audit, /review dimensions mismatch/);
+  const liveCapture = await readFile(new URL("../../../scripts/capture-1.7-visual-candidate.mjs", import.meta.url), "utf8");
+  assert.match(liveCapture, /workflowMessageUuid:\s*workflowUuid/);
+  assert.match(audit, /disabled Area proof must retain a separate Token representing the same Actor/);
+  assert.match(audit, /EXCHANGE_THEMES/);
   assert.match(audit, /missing canonical surface/);
   assert.match(audit, /browserZoom === "100%"/);
   assert.match(audit, /devicePixelRatio === 1/);
@@ -231,6 +239,15 @@ test("visual candidate audit enforces complete, correctly sized, non-duplicate t
   ]) {
     assert.match(audit, new RegExp(surfaceId));
   }
+  for (const surfaceId of [
+    "workflow-area-targeting",
+    "workflow-combat-response",
+    "chat-combat-exchange",
+    "drawer-combat-responses",
+    "workflow-combat-branch-intervention",
+    "chat-combat-exchange-terminal",
+    "item-weapon-area-setting",
+  ]) assert.match(audit, new RegExp(surfaceId));
 });
 
 test("every canonical visual surface is bound to a real template or renderer", async () => {

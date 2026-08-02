@@ -2,6 +2,7 @@ import type { CombatParticipant, CombatParticipantRole, CombatWorkflowRecord } f
 import { renderRuleTraces } from "./rule-traces.ts";
 
 export function renderCombatWorkflowCard(record: CombatWorkflowRecord): string {
+  if ((record.defenders?.length ?? 0) > 1) return renderCombatExchangeCard(record);
   const resolution = record.resolution;
   const participant = (value: CombatParticipant) => `<span data-actor-uuid="${escape(value.actorUuid)}">${escape(value.actorName)}</span>${value.weaponName ? ` — ${escape(value.weaponName)}` : " — Unarmed"}`;
   const location = record.location;
@@ -42,6 +43,55 @@ export function renderCombatWorkflowCard(record: CombatWorkflowRecord): string {
       ${record.cancellation ? `<dt>Cancelled</dt><dd>${record.cancellation.reason ? escape(record.cancellation.reason) : "No reason recorded"}</dd>` : ""}
       ${record.error ? `<dt>Resolution Error</dt><dd>${escape(record.error.message)}; compensation ${record.error.compensationSucceeded ? "succeeded" : "requires recovery"}</dd>` : ""}
     </dl></details>
+  </article>`;
+}
+
+function renderCombatExchangeCard(record: CombatWorkflowRecord): string {
+  const branches = record.defenders ?? [];
+  const containsHiddenBranch = branches.some((branch) => branch.participant.hidden);
+  const counts = { resolved: 0, covered: 0, cancelled: 0, error: 0 };
+  for (const branch of branches) {
+    if (branch.status === "resolved") counts.resolved += 1;
+    else if (branch.status === "blockedByCover") counts.covered += 1;
+    else if (branch.status === "cancelled") counts.cancelled += 1;
+    else if (branch.status === "error") counts.error += 1;
+  }
+  const visibleBranches = branches.filter((branch) => !branch.participant.hidden);
+  const rows = visibleBranches.map((branch) => {
+    const primary = branch.participant.tokenName;
+    const secondary = primary !== branch.participant.actorName ? `<small>${escape(branch.participant.actorName)}</small>` : "";
+    const result = branch.quarrel ? `${signed(branch.quarrel.signedNetHits)} Net Hits${branch.quarrel.areaDamageReduction ? ` · Damage −${branch.quarrel.areaDamageReduction}` : ""}` : "Awaiting opposed Check";
+    const injury = branch.resolution?.injury;
+    const action = branch.status === "awaitingCost" ? `<button type="button" class="wi-secondary-action" data-wi-combat-action="branchCost" data-defender-id="${escape(branch.defenderId)}" data-defender-revision="${branch.revision}">Record Cost</button>`
+      : branch.status === "awaitingCoverReview" ? `<button type="button" class="wi-secondary-action" data-wi-combat-action="branchCover" data-defender-id="${escape(branch.defenderId)}" data-defender-revision="${branch.revision}">Review Cover</button>`
+        : branch.status === "awaitingArmorWear" && (!record.currentDefenderId || record.currentDefenderId === branch.defenderId) ? `<button type="button" class="wi-secondary-action" data-wi-combat-action="branchArmorWear" data-defender-id="${escape(branch.defenderId)}" data-defender-revision="${branch.revision}">Armor Wear</button>` : "";
+    const terminal = ["resolved", "blockedByCover", "cancelled", "error"].includes(branch.status);
+    return `<article class="wi-exchange-branch" data-defender-id="${escape(branch.defenderId)}" data-state="${branch.status}">
+      <span class="wi-exchange-branch__identity"><strong>${escape(primary)}</strong>${secondary}</span>
+      <span class="wi-exchange-branch__metrics">
+        <span class="wi-exchange-branch__response"><small>Response</small><strong>${label(branch.responseState)}</strong></span>
+        <span class="wi-exchange-branch__result"><small>Result</small><strong>${escape(result)}</strong></span>
+        <span class="wi-exchange-branch__status"><small>State</small><strong>${label(branch.status)}</strong></span>
+        ${branch.resolution ? `<span class="wi-exchange-branch__damage"><small>Damage</small><strong class="wi-number">${branch.resolution.finalDamage}</strong></span>` : ""}
+      </span>
+      ${injury && branch.resolution?.injuryItemUuid ? `<button type="button" class="wi-injury-link" data-wi-injury-uuid="${escape(branch.resolution.injuryItemUuid)}">${escape(injury.name)}</button>` : ""}
+      ${action}
+      ${!terminal ? `<button type="button" class="wi-quiet-action" data-wi-gm-only data-wi-combat-action="branchIntervene" data-defender-id="${escape(branch.defenderId)}" data-defender-revision="${branch.revision}">GM</button>` : ""}
+    </article>`;
+  }).join("");
+  const hiddenState = branches.some((branch) => branch.participant.hidden && !["resolved", "blockedByCover", "cancelled", "error"].includes(branch.status))
+    ? `<article class="wi-exchange-branch is-redacted" data-state="awaiting-gm"><span class="wi-exchange-branch__identity"><strong>Awaiting GM</strong></span><span class="wi-exchange-branch__status">Private branch</span></article>`
+    : "";
+  const policy = record.targetPolicy?.id === "weaponQuality.area" ? `Area ${record.targetPolicy.rating} · ${record.targetPolicy.radiusFeet} ft · Torso` : "Single target";
+  const pending = branches.filter((branch) => branch.responseState === "pending" || branch.responseState === "deferred").length;
+  return `<article class="witch-iron chat-card wi-chat-card combat-workflow-card wi-combat-exchange-card" tabindex="-1" data-wi-surface="${record.status === "resolved" ? "chat-combat-exchange-terminal" : "chat-combat-exchange"}" data-wi-component="wi-chat-card" data-workflow-id="${escape(record.workflowId)}" data-revision="${record.revision}">
+    <h2 class="wi-black-bar wi-combat-phase">${phaseBar(record)}</h2>
+    <header class="wi-exchange-summary"><div><span class="wi-eyebrow">${escape(policy)}</span><strong>${escape(record.initiator.tokenName ?? record.initiator.actorName)}</strong>${record.initiator.tokenName && record.initiator.tokenName !== record.initiator.actorName ? `<small>${escape(record.initiator.actorName)}</small>` : ""}</div><div><b class="wi-number">${record.initiatorCheck.roll}</b> / ${record.initiatorCheck.modifiedTarget}% · <b class="wi-number">${signed(record.initiatorCheck.hits)}</b> Hits</div></header>
+    <section class="wi-exchange-branches" aria-label="Affected defenders">${rows}${hiddenState}</section>
+    ${pending ? `<div class="wi-combat-controls"><button type="button" class="wi-primary-action" data-wi-combat-action="openResponses" data-workflow-message-uuid="" data-expected-revision="${record.revision}"><i class="fa-solid fa-shield-halved" aria-hidden="true"></i> ${containsHiddenBranch ? "Responses required" : `Responses (${pending})`}</button></div>` : ""}
+    ${record.status === "awaitingSharedWeaponWear" ? `<div class="wi-combat-controls wi-shared-wear-control"><div class="wi-wear-equation"><span>Damage</span><strong class="wi-number">${record.attack?.damageSnapshot?.baseDamage ?? "Base"}</strong><span>+</span><output class="wi-number" data-wi-weapon-wear-value>0</output><span>Battle Wear</span></div><label class="wi-wear-slider"><input type="range" min="0" step="1" value="0" data-wi-weapon-wear aria-label="Shared Weapon Battle Wear"></label><button type="button" class="wi-primary-action" data-wi-combat-action="commitSharedWear">Commit Shared Wear</button></div>` : ""}
+    ${record.status === "resolved" ? `<section class="wi-exchange-terminal"><strong>Exchange resolved</strong>${containsHiddenBranch ? "" : `<div class="wi-exchange-terminal__totals" role="list" aria-label="Exchange branch totals"><span role="listitem"><span>Resolved</span><strong class="wi-number">${counts.resolved}</strong></span><span role="listitem"><span>Covered</span><strong class="wi-number">${counts.covered}</strong></span><span role="listitem"><span>Cancelled</span><strong class="wi-number">${counts.cancelled}</strong></span><span role="listitem"><span>Errors</span><strong class="wi-number">${counts.error}</strong></span></div>`}</section>` : ""}
+    <details class="wi-combat-disclosure" data-wi-level="debug"><summary>Exchange Record</summary><dl class="wi-combat-summary"><dt>Workflow</dt><dd>${escape(record.workflowId)}</dd><dt>Revision</dt><dd>${record.revision}</dd>${containsHiddenBranch ? "" : `<dt>Target order</dt><dd>${record.targetOrder?.map(escape).join(", ")}</dd>`}<dt>Shared resources</dt><dd>${label(record.sharedCosts?.resources.status ?? "pending")}</dd><dt>Shared Weapon Wear</dt><dd>${record.sharedCosts?.weaponBattleWear.amount ?? 0}</dd></dl></details>
   </article>`;
 }
 
@@ -194,6 +244,13 @@ function phaseBar(record: CombatWorkflowRecord): string {
   if (record.status === "blockedByCover") return "COVER BLOCKED THE INJURY";
   if (record.avoidance) return "ATTACK AVOIDED";
   return ({
+    awaitingResponses: "DEFENDERS RESPOND",
+    awaitingAttackResources: "COMMITTING ATTACK RESOURCES",
+    awaitingBranchCover: "DEFENDERS REVIEW COVER",
+    awaitingSharedWeaponWear: "ATTACKER COMMITS WEAPON WEAR",
+    active: "RESOLVING EXCHANGE",
+    error: "EXCHANGE ERROR",
+    needsRecovery: "RECOVERY REQUIRED",
     awaitingResponse: "DEFENDER RESPONDS",
     awaitingCost: "VICTORY AT A COST",
     awaitingCoverAndInitialLocation: "DEFENDER DECLARES COVER AND CHOOSES LOCATION",

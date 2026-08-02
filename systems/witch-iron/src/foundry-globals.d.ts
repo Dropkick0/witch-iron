@@ -57,6 +57,7 @@ declare const foundry: {
     operators?: {
       ForcedReplacement?: {
         create<T>(value: T): unknown;
+        get<T>(value: T): T;
       };
     };
     fields: {
