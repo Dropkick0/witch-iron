@@ -416,6 +416,15 @@ test("drawer tabs delegate from the stable Application shell across part replace
   assert.match(source, /root\.dataset\.activeDrawer = activeHudDrawer/);
 });
 
+test("every world drawer has a visible panel contract", () => {
+  const template = readFileSync(new URL("../templates/hud/combat-hud.hbs", import.meta.url), "utf8");
+  const styles = readFileSync(new URL("../styles/components/prototypes.css", import.meta.url), "utf8");
+  for (const drawer of ["needs", "journey", "storm", "season"]) {
+    assert.match(template, new RegExp(`data-drawer-panel="${drawer}"`));
+    assert.match(styles, new RegExp(`data-active-drawer="${drawer}"\\] \\[data-drawer-panel="${drawer}"\\]`));
+  }
+});
+
 test("dock minimize and restore redraw immediately after persisting the client preference", async () => {
   const priorGet = (globalThis as any).game.settings.get;
   const priorSet = (globalThis as any).game.settings.set;

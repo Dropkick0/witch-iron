@@ -19,19 +19,21 @@ npm run smoke
 npm run audit:ui-interactions
 ```
 
-Witch Iron 1.7.0 targets Foundry VTT V14 build 365. Version 1.6 established the responsive three-region Actor workspace, persistent integrated dock around Foundry's real `1–0` hotbar, staged GM Hub, compact Monster Quick Inspect, Campaign Clock instrument, and swappable Witch Iron and Neutral Proof themes. Version 1.6.1 and 1.6.2 completed the interaction-reliability and responsive-window maintenance line. Version 1.7.0 introduces Combat Workflow schema 4: one shared attack Check can drive independently permissioned Token branches when an equipped Weapon has the canonical `Area (Rating)` quality. Ordinary attacks and Multi-Barrel Weapons remain single-target.
+Witch Iron 1.8.0 targets Foundry VTT V14 build 365. Version 1.6 established the responsive UI foundation and version 1.7 introduced Combat Workflow schema 4. Version 1.8 adds the authoritative World Time transaction service, structured Needs, Travel, hostile Terrain, Advanced Storms, Seasonal Actions, and Seasonal Events. Every World workflow uses validated commands, immutable resolution records, represented-user permissions, deterministic checkpoints, and reload-safe revisions; prose is never parsed into mechanics.
 
-The interaction audit launches real GM and Player2 Foundry clients with `playwright-core`, exercises pointer and keyboard input, validates geometry and accessibility, checks cleanup, and writes its evidence outside the repository. Runtime configuration is supplied through environment variables; credentials are never stored:
+The default interaction audit is deterministic and browser-independent. Live certification uses the already-connected GM and Player2 sidebar clients, preventing a second pair of automated clients from competing with the certification session. The full procedure is recorded in [`docs/sidebar-live-interaction-certification.md`](docs/sidebar-live-interaction-certification.md).
+
+The older isolated Chrome evidence collector remains available when a separately packaged automated evidence run is explicitly required. It must run without other certification clients using those identities. Runtime configuration is supplied through environment variables; credentials are never stored:
 
 ```powershell
 $env:FOUNDRY_URL = "http://127.0.0.1:30000"
 $env:FOUNDRY_GM = "Gamemaster"
 $env:FOUNDRY_PLAYER = "Player2"
 $env:WI_UI_AUDIT_DIR = "C:\path\outside\repository\Witch-Iron-1.7.0-Audit"
-npm run audit:ui-interactions
+npm run audit:ui-interactions:standalone
 ```
 
-Use `npm run cert:live` only for the separately authorized two-client live certification pass. `npm run cert:visual -- <candidate-directory>` audits an existing visual package; it does not replace the interaction audit.
+Use `npm run audit:ui-interactions` for the repository contract gate and the documented sidebar matrix for live certification. `npm run cert:visual -- <candidate-directory>` audits an existing visual package; it does not replace either boundary.
 
 The system includes Foundry V14 `ActorSheetV2` sheets for Descendants and NPCs plus `ItemSheetV2` sheets for embedded Weapons, Armor, and Injuries. Ability/Score rolls, Conditions, equipment state, Wear, and Injury creation use the versioned command API exposed to the optional AI GM. The smoke command loads the built system bundle against a minimal V14-compatible runtime harness; it does not replace an in-Foundry test.
 

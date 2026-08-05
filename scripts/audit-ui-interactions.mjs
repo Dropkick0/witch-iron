@@ -14,8 +14,8 @@ const config = {
   gmPassword: args.gmPassword ?? process.env.FOUNDRY_GM_PASSWORD ?? "",
   playerPassword: args.playerPassword ?? process.env.FOUNDRY_PLAYER_PASSWORD ?? "",
   browser: args.browser ?? process.env.CHROME_PATH ?? "C:/Program Files/Google/Chrome/Application/chrome.exe",
-  evidence: path.resolve(args.evidence ?? process.env.WI_UI_AUDIT_DIR ?? path.join(ROOT, "..", "Witch-Iron-1.7.0-Interaction-Audit")),
-  version: "1.7.0",
+  evidence: path.resolve(args.evidence ?? process.env.WI_UI_AUDIT_DIR ?? path.join(ROOT, "..", "Witch-Iron-1.8.0-Interaction-Audit")),
+  version: "1.8.0",
 };
 const runId = `wi-161-${Date.now()}-${randomUUID().slice(0, 8)}`;
 const commitSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: ROOT, encoding: "utf8" }).trim();
@@ -135,6 +135,32 @@ try {
       player.setTheme("witch-iron"),
     ]);
     return { geometry, overlay: overlayBox };
+  });
+
+  await report.scenario("world-workflow-clarity-and-responsive-controls", async () => {
+    const results = {};
+    const surfaceIds = { time: "advance-time-dialog", needs: "actor-needs", travel: "travel-planner", terrain: "terrain-challenge", storm: "storm-action", season: "season-dashboard" };
+    const selectedToken = await gm.page.evaluate(() => {
+      const representedPlayer = [...game.users].find((entry) => entry.name === "Player2");
+      const token = canvas.tokens.placeables.find((entry) => entry.actor?.type === "descendant"
+        && representedPlayer && entry.actor?.testUserPermission?.(representedPlayer, "OWNER") === true);
+      if (!token) return null;
+      token.control({ releaseOthers: true });
+      return { tokenUuid: token.document.uuid, tokenName: token.name, actorName: token.actor?.name ?? "" };
+    });
+    assert(selectedToken, "World workflow audit requires one owned Descendant Token on the active Scene.");
+    for (const mode of ["time", "needs", "travel", "terrain", "storm", "season"]) {
+      await gm.page.evaluate((surfaceMode) => Hooks.callAll("witchIron.openWorldSurface", surfaceMode), mode);
+      const surface = gm.page.locator(`[data-wi-surface="${surfaceIds[mode]}"]:visible`);
+      await surface.waitFor({ state: "visible" });
+      results[mode] = await auditWorldWorkflowSurface(surface, mode);
+      await closeApplication(gm.page, `witch-iron-world-${mode}`);
+    }
+    return { selectedToken, surfaces: results };
+  });
+
+  await report.scenario("world-outcome-transitions-and-reload-parity", async () => {
+    return auditWorldOutcomeTransitions(gm.page, player.page, runId);
   });
 
   await report.scenario("dock-hotbar-geometry-native-macro-and-fallbacks", async () => {
@@ -260,6 +286,202 @@ console.log(JSON.stringify({
   zipSha256: zipDigest.sha256,
 }, null, 2));
 if (!completed.ok || report.report.cleanup?.ok !== true || gm.consoleIssues.some(productConsoleIssue) || player.consoleIssues.some(productConsoleIssue)) process.exitCode = 1;
+
+async function auditWorldWorkflowSurface(surface, mode) {
+  const result = await surface.evaluate((root, surfaceMode) => {
+    const visible = (selector) => [...root.querySelectorAll(selector)].filter((element) => element.checkVisibility());
+    const text = root.innerText.replace(/\s+/g, " ").trim();
+    const normalizedText = text.toLocaleLowerCase();
+    const controls = visible("button,input,select,textarea").map((element) => {
+      const rect = element.getBoundingClientRect();
+      return {
+        tag: element.tagName,
+        name: element.getAttribute("name") ?? "",
+        action: element.dataset.action ?? "",
+        disabled: "disabled" in element && element.disabled,
+        left: rect.left,
+        right: rect.right,
+        top: rect.top,
+        bottom: rect.bottom,
+      };
+    });
+    const primaryActions = visible(".wi-primary-action");
+    const disabledPrimaries = primaryActions.filter((element) => element.disabled);
+    const guidance = visible(".wi-validation-hint").map((element) => element.textContent?.trim()).filter(Boolean);
+    const bounds = root.getBoundingClientRect();
+    return {
+      mode: surfaceMode,
+      text,
+      controls,
+      primaryActionCount: primaryActions.length,
+      disabledPrimaryCount: disabledPrimaries.length,
+      guidance,
+      rawImplementationTokens: ["awaitingInput", "awaitingResponse", "pendingProvider", "oneForGroup", "activeAdventure"].filter((token) => text.includes(token)),
+      rawUuidVisible: /(?:Actor|Token|Item|ChatMessage)\.[A-Za-z0-9]{8,}/.test(text),
+      hasTargets: normalizedText.includes("targets"),
+      hasPreview: normalizedText.includes("preview"),
+      hasNextStep: /what happens next|next:|next consequence|next\b/.test(normalizedText),
+      horizontalOverflow: root.scrollWidth > root.clientWidth + 1,
+      escapedControls: controls.filter((control) => control.left < bounds.left - 1 || control.right > bounds.right + 1).length,
+      editableDerivedInputs: visible('[name="bandId"],[name="lengthCount"],[name="navigationHits"],[name="encounterChecks"],[name="rationUnits"]')
+        .filter((element) => !element.closest("details")).map((element) => element.getAttribute("name")),
+      needRatings: visible(".wi-needs-grid meter").length,
+      needConsequences: visible(".wi-consequence-preview").length,
+    };
+  }, mode);
+  assert(result.rawImplementationTokens.length === 0, `${mode} exposes raw implementation tokens: ${result.rawImplementationTokens.join(", ")}.`);
+  assert(!result.rawUuidVisible, `${mode} exposes a raw document UUID.`);
+  assert(!result.horizontalOverflow, `${mode} has horizontal overflow.`);
+  assert(result.escapedControls === 0, `${mode} has ${result.escapedControls} controls outside its surface.`);
+  assert(result.editableDerivedInputs.length === 0, `${mode} exposes editable derived values: ${result.editableDerivedInputs.join(", ")}.`);
+  if (["time", "travel", "terrain", "storm", "season"].includes(mode)) {
+    assert(result.hasTargets, `${mode} is missing its Targets stage. Visible text: ${result.text.slice(0, 500)}`);
+    assert(result.hasPreview, `${mode} is missing its Preview stage. Visible text: ${result.text.slice(0, 500)}`);
+    assert(result.hasNextStep, `${mode} is missing next-action guidance.`);
+    assert(result.primaryActionCount === 1, `${mode} exposes ${result.primaryActionCount} primary actions instead of one.`);
+    assert(result.disabledPrimaryCount === 0 || result.guidance.length > 0, `${mode} disables its primary action without guidance.`);
+  }
+  if (mode === "needs") {
+    assert(result.needRatings >= 5, "Needs does not show all five ratings.");
+    assert(result.needConsequences >= 5, "Needs does not show the next consequence for all five Needs.");
+  }
+  return result;
+}
+
+async function auditWorldOutcomeTransitions(gmPage, playerPage, runIdValue) {
+  const prepared = await gmPage.evaluate(async (auditId) => {
+    const copy = (value) => structuredClone(value);
+    const campaignBefore = copy(game.settings.get("witch-iron", "campaignState"));
+    const representedPlayer = [...game.users].find((entry) => entry.name === "Player2");
+    const token = canvas.tokens.placeables.find((entry) => entry.actor?.type === "descendant"
+      && representedPlayer && entry.actor?.testUserPermission?.(representedPlayer, "OWNER") === true);
+    if (!token?.actor || !representedPlayer) throw new Error("World outcome audit requires a Player2-owned Descendant Token.");
+    const actor = token.actor;
+    const survivalBefore = copy(actor.system.survival);
+    const commandPrefix = `${auditId}-world-${crypto.randomUUID()}`;
+    const execute = async (command) => {
+      const result = await game.witchIron.api.commands.execute(command);
+      if (!result.ok) throw new Error(`${command.type}: ${result.error}`);
+      return result;
+    };
+    try {
+      const needsBefore = await game.witchIron.api.needs.get(actor.uuid);
+      await execute({ type: "needs.fulfill", schemaVersion: 1, commandId: `${commandPrefix}-needs`, expectedRevision: needsBefore.revision, actorUuid: actor.uuid, needId: "water", sourceMode: "gmAttested" });
+      let campaign = game.witchIron.api.campaign.getState();
+      await execute({
+        type: "travel.create", schemaVersion: 1, commandId: `${commandPrefix}-travel`, expectedRevision: campaign.revision,
+        modeId: "on-foot", bandId: "days", lengthCount: 1, destination: "Audit Ford",
+        tokenUuids: [token.document.uuid], representedOwnerUserIds: { [token.document.uuid]: representedPlayer.id }, seasonalEncounterDelta: 0,
+      });
+      campaign = game.witchIron.api.campaign.getState();
+      const travel = campaign.travelWorkflows.at(-1);
+      await execute({
+        type: "terrain.challenge.start", schemaVersion: 1, commandId: `${commandPrefix}-terrain`, expectedRevision: campaign.revision,
+        terrainId: "bygorr-forests", challengeId: "bygorr-forests.minor", sceneLabel: canvas.scene.name,
+        participantTokenUuids: [token.document.uuid], representedOwnerUserIds: { [token.document.uuid]: representedPlayer.id },
+        groupMode: "oneForGroup", checkerTokenUuid: token.document.uuid, methods: [], exposedTargetUuids: [],
+      });
+      campaign = game.witchIron.api.campaign.getState();
+      const terrain = campaign.terrainWorkflows.at(-1);
+      await execute({
+        type: "storm.create", schemaVersion: 1, commandId: `${commandPrefix}-storm`, expectedRevision: campaign.revision,
+        canonicalId: "blue-wind", sceneLabel: canvas.scene.name, participantTokenUuids: [token.document.uuid],
+        durationKind: "hunting", durationAmount: 3, reason: "World interaction audit fixture",
+      });
+      campaign = game.witchIron.api.campaign.getState();
+      const storm = campaign.activeStorms.at(-1);
+      const ledger = game.witchIron.api.seasons.getLedger();
+      if (!ledger) throw new Error("Season ledger is unavailable.");
+      await execute({
+        type: "season.action.declare", schemaVersion: 1, commandId: `${commandPrefix}-season`, expectedRevision: ledger.revision,
+        actorUuid: actor.uuid, representedOwnerUserId: representedPlayer.id, actionId: "contacts-errands", publicNote: "Audit declaration",
+      });
+      const season = game.witchIron.api.seasons.getLedger();
+      const seasonEntry = season?.actionEntries.at(-1);
+      return {
+        snapshot: { campaign: campaignBefore, actorUuid: actor.uuid, survival: survivalBefore },
+        ids: {
+          actorUuid: actor.uuid, tokenUuid: token.document.uuid,
+          travelWorkflowId: travel?.workflowId, terrainWorkflowId: terrain?.workflowId, stormId: storm?.stormId, seasonEntryId: seasonEntry?.entryId,
+        },
+        transitions: {
+          needs: { fromRevision: needsBefore.revision, toRevision: (await game.witchIron.api.needs.get(actor.uuid)).revision, outcome: "Water fulfilled" },
+          travel: { status: travel?.status, next: "Reserve supplies or depart" },
+          terrain: { status: terrain?.status, next: "Make the required Check" },
+          storm: { status: storm?.status, next: "Choose a Storm action" },
+          season: { status: seasonEntry?.status, next: "Complete or attest the declared provider" },
+          time: { revision: game.witchIron.api.worldTime.getState().revision, next: "Resolve the prepared checkpoint" },
+        },
+      };
+    } catch (error) {
+      await game.settings.set("witch-iron", "campaignState", campaignBefore);
+      await actor.update({ "system.survival": survivalBefore });
+      throw error;
+    }
+  }, runIdValue);
+
+  let fingerprintBeforeReload;
+  let gmFingerprint;
+  let playerFingerprint;
+  let auditError;
+  try {
+    fingerprintBeforeReload = await worldOutcomeFingerprint(gmPage, prepared.ids);
+    await Promise.all([gmPage.reload({ waitUntil: "domcontentloaded" }), playerPage.reload({ waitUntil: "domcontentloaded" })]);
+    await Promise.all([
+      gmPage.waitForFunction(() => game?.ready === true && game.witchIron?.api?.version === "1.8.0"),
+      playerPage.waitForFunction(() => game?.ready === true && game.witchIron?.api?.version === "1.8.0"),
+    ]);
+    [gmFingerprint, playerFingerprint] = await Promise.all([
+      worldOutcomeFingerprint(gmPage, prepared.ids), worldOutcomeFingerprint(playerPage, prepared.ids),
+    ]);
+    assert(JSON.stringify(gmFingerprint) === JSON.stringify(fingerprintBeforeReload), "GM World outcome fingerprint changed after reload.");
+    assert(JSON.stringify(playerFingerprint) === JSON.stringify(fingerprintBeforeReload), "Player2 World outcome fingerprint differs after reload.");
+  } catch (error) {
+    auditError = error;
+  } finally {
+    await gmPage.evaluate(async (snapshot) => {
+      await game.settings.set("witch-iron", "campaignState", snapshot.campaign);
+      const actor = await fromUuid(snapshot.actorUuid);
+      if (!actor || actor.documentName !== "Actor") throw new Error("World audit Actor disappeared before restoration.");
+      await actor.update({ "system.survival": snapshot.survival });
+    }, prepared.snapshot);
+    await Promise.all([gmPage.reload({ waitUntil: "domcontentloaded" }), playerPage.reload({ waitUntil: "domcontentloaded" })]);
+    await Promise.all([
+      gmPage.waitForFunction(() => game?.ready === true && game.witchIron?.api?.version === "1.8.0"),
+      playerPage.waitForFunction(() => game?.ready === true && game.witchIron?.api?.version === "1.8.0"),
+    ]);
+  }
+  const restored = await gmPage.evaluate(async (snapshot) => {
+    const actor = await fromUuid(snapshot.actorUuid);
+    return {
+      campaignEqual: JSON.stringify(game.settings.get("witch-iron", "campaignState")) === JSON.stringify(snapshot.campaign),
+      survivalEqual: JSON.stringify(actor?.system?.survival) === JSON.stringify(snapshot.survival),
+    };
+  }, prepared.snapshot);
+  assert(restored.campaignEqual && restored.survivalEqual, "World outcome audit did not restore its Campaign and Needs state exactly.");
+  if (auditError) throw auditError;
+  return { transitions: prepared.transitions, fingerprintBeforeReload, gmFingerprint, playerFingerprint, restored };
+}
+
+async function worldOutcomeFingerprint(page, ids) {
+  return page.evaluate(async (value) => {
+    const needs = await game.witchIron.api.needs.get(value.actorUuid);
+    const travel = await game.witchIron.api.travel.get(value.travelWorkflowId);
+    const terrain = await game.witchIron.api.terrain.get(value.terrainWorkflowId);
+    const storm = game.witchIron.api.storms.preview(value.stormId);
+    const season = game.witchIron.api.seasons.getLedger();
+    const entry = season?.actionEntries.find((candidate) => candidate.entryId === value.seasonEntryId);
+    const time = game.witchIron.api.worldTime.getState();
+    return {
+      needs: { actorUuid: needs.actorUuid, revision: needs.revision, water: needs.needs.water },
+      travel: travel && { workflowId: travel.workflowId, revision: travel.revision, status: travel.status, destination: travel.destination, participantTokenUuids: travel.participants.map((candidate) => candidate.tokenUuid) },
+      terrain: terrain && { workflowId: terrain.workflowId, revision: terrain.revision, status: terrain.status, challengeId: terrain.challengeId, participantTokenUuids: terrain.participantTokenUuids },
+      storm: storm && { stormId: storm.stormId, revision: storm.revision, status: storm.status, canonicalId: storm.canonicalId, participantTokenUuids: storm.participantTokenUuids },
+      season: entry && { entryId: entry.entryId, actionId: entry.actionId, status: entry.status, actorUuid: entry.actorUuid },
+      time: { revision: time.revision, transactionStatuses: time.transactions.map((candidate) => candidate.status) },
+    };
+  }, ids);
+}
 
 async function captureMatrix({ report: auditReport, gm: gmSession, player: playerSession, workflowUuid: uuid }) {
   const surfaces = [

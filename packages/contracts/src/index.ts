@@ -38,6 +38,7 @@ import type {
   ResolutionInverseExecuteCommand,
   ResolutionRecordV1,
 } from "./resolution.ts";
+import type { WitchIronWorldApiV1, WorldCommand, WorldTimeStateV1 } from "./world.ts";
 
 export * from "./gm-hub.ts";
 export * from "./inventory.ts";
@@ -45,20 +46,21 @@ export * from "./commerce.ts";
 export * from "./medical.ts";
 export * from "./rules.ts";
 export * from "./resolution.ts";
+export * from "./world.ts";
 
-export const WITCH_IRON_API_VERSION = "1.7.0" as const;
+export const WITCH_IRON_API_VERSION = "1.8.0" as const;
 export const EQUIPMENT_SCHEMA_VERSION = 5 as const;
 export const INJURY_SCHEMA_VERSION = 2 as const;
 export const ACTOR_EFFECT_SCHEMA_VERSION = 2 as const;
 export const ACTOR_ANATOMY_SCHEMA_VERSION = 1 as const;
-export const WORLD_SCHEMA_VERSION = 14 as const;
+export const WORLD_SCHEMA_VERSION = 15 as const;
 export const COMBAT_WORKFLOW_SCHEMA_VERSION = 4 as const;
 export const COMBAT_INSTINCT_SCHEMA_VERSION = 1 as const;
 export const CHECK_SETUP_SCHEMA_VERSION = 3 as const;
 export const MOB_SCHEMA_VERSION = 1 as const;
 export const MOB_FORMATION_SCHEMA_VERSION = 1 as const;
 export const MOB_ATTACK_SCHEMA_VERSION = 1 as const;
-export const CAMPAIGN_SCHEMA_VERSION = 1 as const;
+export const CAMPAIGN_SCHEMA_VERSION = 2 as const;
 export const LINE_SCHEMA_VERSION = 1 as const;
 
 export const LINEAGE_IDS = [
@@ -119,6 +121,12 @@ export interface CampaignStateV1 extends CampaignTimeSnapshot {
   schemaVersion: typeof CAMPAIGN_SCHEMA_VERSION; campaignId: string; revision: number;
   receipts: CampaignCommandReceiptV1[]; events: CampaignEventV1[];
   needsConfiguration?: boolean; legacyUnmapped?: Readonly<Record<string, unknown>>;
+  worldTime?: WorldTimeStateV1;
+  travelWorkflows?: import("./world.ts").TravelWorkflowV1[];
+  terrainWorkflows?: import("./world.ts").TerrainChallengeWorkflowV1[];
+  activeStorms?: import("./world.ts").ActiveStormV1[];
+  seasonLedger?: import("./world.ts").SeasonLedgerV1;
+  seasonHistory?: import("./world.ts").SeasonLedgerV1[];
 }
 export interface LineSetupAllocationV1 { allocationId: string; userId: string; lineageIds: readonly [LineageId, LineageId]; confirmedByUserId: string; timestamp: number; note?: string; }
 export interface LineageUnlockRecordV1 {
@@ -1695,7 +1703,8 @@ export type WitchIronCommand =
   | ResolutionInverseExecuteCommand
   | ResolutionAmendCommand
   | ResolutionCorrectCommand
-  | GmHubCommand;
+  | GmHubCommand
+  | WorldCommand;
 
 export interface WitchIronEvent {
   id: string;
@@ -1784,6 +1793,13 @@ export interface WitchIronSystemApi {
     getClock(): Readonly<CampaignTimeSnapshot>;
     getLegalActions(): readonly LegalActionDescriptorV1[];
   };
+  worldTime: WitchIronWorldApiV1["worldTime"];
+  worldRules: WitchIronWorldApiV1["rules"];
+  needs: WitchIronWorldApiV1["needs"];
+  travel: WitchIronWorldApiV1["travel"];
+  terrain: WitchIronWorldApiV1["terrain"];
+  storms: WitchIronWorldApiV1["storms"];
+  seasons: WitchIronWorldApiV1["seasons"];
   lines: {
     listVisible(): Promise<readonly Readonly<LineDashboardView>[]>;
     get(lineUuid: string): Promise<Readonly<LineStateV1>>;

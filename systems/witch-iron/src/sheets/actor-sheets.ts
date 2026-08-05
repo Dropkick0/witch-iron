@@ -15,7 +15,7 @@ import { openCheckBuilder } from "../check-builder-dialog.ts";
 import { createCommandId } from "../ids.ts";
 import { combatInstinctChoices, normalizeCombatInstinctProfile } from "../combat-instincts.ts";
 import { buildMobProjection, normalizeMobState } from "../mob-state.ts";
-import { DISEASES, LINEAGES, elderContactQuality } from "@witch-iron/rules";
+import { DISEASES, LINEAGES, NEED_STAGE_REGISTRY, elderContactQuality } from "@witch-iron/rules";
 import { openTrappingsCatalog } from "../trappings-catalog-app.ts";
 import { startAttackWithWeapon } from "../weapon-use.ts";
 import { openTrappingsShop } from "../commerce-app.ts";
@@ -94,6 +94,20 @@ async function report(result: Awaited<ReturnType<WitchIronSystemApi["commands"][
   const message = result.error ?? "The Witch Iron command failed.";
   if (isPermissionRejection(message)) ui.notifications.warn(message);
   else ui.notifications.error(message);
+}
+
+async function updateNeedFromSheet(this: WitchIronActorSheet, _event: PointerEvent, target: HTMLElement): Promise<void> {
+  const needId = String(target.dataset.needId ?? "");
+  const action = String(target.dataset.needAction ?? "advance");
+  const state = await api().needs.get(this.actor.uuid);
+  const type = action === "fulfill" ? "needs.fulfill" : action === "reset" ? "needs.reset" : "needs.advance";
+  await report(await api().commands.execute({
+    type, schemaVersion: 1, commandId: createCommandId(), expectedRevision: state.revision,
+    actorUuid: this.actor.uuid, needId,
+    ...(type === "needs.fulfill" ? { sourceMode: game.user.isGM ? "gmAttested" : "environment" } : {}),
+    ...(type === "needs.reset" ? { reason: "GM reset from Actor sheet" } : {}),
+  } as any));
+  await (this as unknown as { render(force?: boolean): Promise<unknown> }).render(true);
 }
 
 function isPermissionRejection(message: string): boolean {
@@ -1116,6 +1130,7 @@ abstract class WitchIronActorSheet extends ActorSheetBase {
     form: { closeOnSubmit: false, submitOnChange: true },
     actions: {
       rollStat,
+      updateNeed: updateNeedFromSheet,
       applyCondition: applyConditionFromSheet,
       reduceCondition: reduceConditionFromSheet,
       openItem,
@@ -1225,6 +1240,16 @@ abstract class WitchIronActorSheet extends ActorSheetBase {
         phaseLabel: medicalLabel(item.phase),
       })),
     };
+    let survival: import("@witch-iron/contracts").ActorSurvivalStateV1 | undefined;
+    try { survival = await api().needs.get(this.actor.uuid) as import("@witch-iron/contracts").ActorSurvivalStateV1; } catch { /* permission-safe */ }
+    const survivalNeeds = survival ? Object.values(survival.needs).map((entry) => ({
+      ...entry,
+      label: label(entry.needId),
+      stageLabel: NEED_STAGE_REGISTRY.find((stage) => stage.needId === entry.needId && stage.rank === entry.currentStage)?.label ?? "Fulfilled",
+      canAdvance: entry.currentStage < 3,
+      canFulfill: entry.currentStage > 0,
+      canReset: game.user.isGM && entry.currentStage > 0,
+    })) : [];
     return {
       ...context,
       actor: this.actor,
@@ -1269,6 +1294,8 @@ abstract class WitchIronActorSheet extends ActorSheetBase {
         configurationIssueCount,
       },
       medicine,
+      survival,
+      survivalNeeds,
       medicalGm: game.user.isGM,
       inspectorWeapon: equippedWeapon,
     };

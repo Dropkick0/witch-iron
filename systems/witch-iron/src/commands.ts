@@ -31,6 +31,7 @@ import {
   setWeaponWear,
   stableRuleDigest,
   unsupportedWeaponQualityIds,
+  DISEASES,
 } from "@witch-iron/rules";
 import { createCommandId, createDocumentId } from "./ids.ts";
 import { postCheckCard, postQuarrelCard } from "./chat/cards.ts";
@@ -56,13 +57,22 @@ import {
 } from "./effect-state.ts";
 import { executeMobCommand } from "./mob-commands.ts";
 import { CAMPAIGN_SETTING, executeCampaignCommand, normalizeCampaignState } from "./campaign-state.ts";
+import { executeWorldTimeCommand } from "./world-time-commands.ts";
+import { worldTimeAt } from "./world-time.ts";
+import { executeNeedsCommand } from "./needs-commands.ts";
+import { executeTravelCommand } from "./travel-commands.ts";
+import { executeTerrainCommand } from "./terrain-commands.ts";
+import { executeStormCommand } from "./storm-commands.ts";
+import { executeSeasonCommand } from "./season-commands.ts";
+import { normalizeSurvivalState, reconcileNeedStages } from "./survival-state.ts";
+import { worldCheckProviderFromRecord } from "./world-check-provider.ts";
 import { executeLineCommand } from "./line-commands.ts";
 import { deterministicActiveGm } from "./socket.ts";
 import { executeInventoryCommand } from "./inventory-commands.ts";
 import { executeCommerceCommand } from "./commerce-commands.ts";
 import { COMMERCE_SETTING } from "./commerce-state.ts";
 import { executeMedicalCommand } from "./medical-commands.ts";
-import { MEDICAL_SETTING, normalizeMedicalState } from "./medical-state.ts";
+import { MEDICAL_SETTING, defaultDiseaseData, normalizeMedicalState } from "./medical-state.ts";
 import { normalizeMobState } from "./mob-state.ts";
 import { readWitchIronMessageFlags } from "./message-flags.ts";
 import {
@@ -159,8 +169,230 @@ export function createCommandExecutor(
     ...overrides,
   };
 
-  return async (command) => {
+  const processWorldCheckpoint: NonNullable<import("./world-time-commands.ts").WorldTimeCommandEnvironment["processCheckpoint"]> = async ({ checkpointId, checkpointAt, transaction, campaignState }) => {
+    const resolutionIds: string[] = [];
+    const pendingLabels: string[] = [];
+    let checkpointCampaign = structuredClone(campaignState);
+    const actorSnapshots = [...game.actors ?? []].map((actor) => ({ actor, system: structuredClone(actor.system) }));
+    const medicalSnapshot = environment.readMedical ? structuredClone(normalizeMedicalState(environment.readMedical())) : undefined;
     try {
+    if (checkpointId.startsWith("hour:")) {
+      for (const actor of [...game.actors ?? []].filter((entry) => entry.type === "descendant")) {
+        let survival = normalizeSurvivalState(actor.system.survival, actor.uuid, String(actor.type), transaction.from.totalSeconds);
+        const dueNeedIds = [...new Set(reconcileNeedStages(survival, checkpointAt).map((stage) => stage.needId))];
+        for (const needId of dueNeedIds) {
+          const needCommandId = `${transaction.transactionId}:${checkpointId}:needs:${actor.id}:${needId}`;
+          const needResult = await executeNeedsCommand({ type: "needs.reconcile", schemaVersion: 1, commandId: needCommandId, expectedRevision: survival.revision, actorUuid: actor.uuid, needId } as any, {
+            user: environment.user!, activeGmId: environment.activeGmId!, resolveActor: environment.resolveActor,
+            worldTime: () => checkpointAt, createId: environment.createId, now: environment.now, emit: environment.emit,
+          });
+          if (!needResult.ok) throw new Error(needResult.error ?? "NEED_CHECKPOINT_FAILED");
+          survival = normalizeSurvivalState(actor.system.survival, actor.uuid, String(actor.type), checkpointAt);
+          const created = survival.resolutionRecords?.find((entry) => entry.commandId === needCommandId);
+          if (created) resolutionIds.push(created.resolutionId);
+        }
+        for (const need of Object.values(survival.needs)) if (need.pendingChoiceId) pendingLabels.push(`${actor.name}: choose ${need.pendingChoiceId}`);
+        const conditions = normalizeConditions(Array.isArray(actor.system.conditions) ? actor.system.conditions as any : []);
+        for (const conditionId of ["blind", "deaf", "pain"] as const) {
+          const rating = conditions.find((entry) => entry.id === conditionId)?.rating ?? 0;
+          if (rating <= 0) continue;
+          const careCommandId = `${transaction.transactionId}:${checkpointId}:recovery:${actor.id}:${conditionId}`;
+          const care = await executeCommand({ type: "medical.condition.care", commandId: careCommandId, expectedMedicalRevision: normalizeMedicalState(environment.readMedical!()).revision, actorUuid: actor.uuid, conditionId, intervalId: checkpointId } as any);
+          if (!care.ok && !/NO_REVERSIBLE_CONDITION_TO_REDUCE|CONDITION_INTERVAL_ALREADY_RESOLVED/.test(care.error ?? "")) throw new Error(care.error ?? "PASSIVE_RECOVERY_CHECKPOINT_FAILED");
+          const record = allActorResolutionRecords(actor).find((entry) => entry.commandId === careCommandId);
+          if (record) resolutionIds.push(record.resolutionId);
+        }
+      }
+    }
+    if (checkpointId.startsWith("night:")) {
+      const medical = normalizeMedicalState(environment.readMedical!());
+      for (const actor of [...game.actors ?? []]) for (const item of [...actor.items].filter((entry) => entry.type === "disease")) {
+        const resolved = medical.nightlyResolutions.some((entry) => entry.actorUuid === actor.uuid && entry.diseaseItemUuid === item.uuid && entry.nightId === checkpointId);
+        if (!resolved) pendingLabels.push(`${actor.name}: resolve ${item.name} for this night`);
+      }
+    }
+    if ((checkpointId.startsWith("season:") || checkpointId.startsWith("year:")) && !transaction.publicNote?.startsWith("Season transition:")) {
+      pendingLabels.push(checkpointId.startsWith("year:") ? "Complete the Season transition and Year-boundary Line review" : "Complete the Season transition from the Season dashboard");
+    }
+    if (checkpointId.startsWith("storm:")) {
+      const stormId = checkpointId.split(":")[1]!;
+      const storm = checkpointCampaign.activeStorms?.find((entry) => entry.stormId === stormId);
+      if (storm?.status === "active") {
+        checkpointCampaign.worldTime!.instant = worldTimeAt(checkpointAt, checkpointCampaign.worldTime!.instant.precision);
+        const expired = await executeStormCommand({ type: "storm.expire", schemaVersion: 1, commandId: `${transaction.transactionId}:${checkpointId}:expire`, expectedRevision: storm.revision, stormId } as any, {
+          user: environment.user!, activeGmId: environment.activeGmId!, read: () => checkpointCampaign, write: async (value) => { checkpointCampaign = structuredClone(value); },
+          resolveToken: environment.resolveToken!, createId: environment.createId, now: environment.now, random: environment.random!, emit: environment.emit,
+          validateProviderResolution: async () => false, resolveProviderCheck: resolveWorldProviderCheck,
+        });
+        if (!expired.ok) throw new Error(expired.error ?? "STORM_EXPIRY_CHECKPOINT_FAILED");
+        const expiredState = checkpointCampaign.activeStorms?.find((entry) => entry.stormId === stormId);
+        const record = expiredState?.resolutionRecords?.find((entry) => entry.commandId === `${transaction.transactionId}:${checkpointId}:expire`);
+        if (record) resolutionIds.push(record.resolutionId);
+      }
+    }
+      return { completed: pendingLabels.length === 0, resolutionIds, pendingLabels, campaignState: checkpointCampaign };
+    } catch (error) {
+      let restored = true;
+      for (const snapshot of actorSnapshots.reverse()) {
+        try {
+          await snapshot.actor.update({ system: structuredClone(snapshot.system) });
+          snapshot.actor.system = structuredClone(snapshot.system);
+        } catch { restored = false; }
+      }
+      if (medicalSnapshot !== undefined && environment.writeMedical) {
+        try { await environment.writeMedical(structuredClone(medicalSnapshot)); } catch { restored = false; }
+      }
+      return {
+        completed: false,
+        ...(restored ? { compensated: true } : { needsRecovery: true }),
+        recoveryReason: error instanceof Error ? error.message : String(error),
+        pendingLabels: restored ? [] : ["Checkpoint restoration requires GM reconciliation."],
+        campaignState: structuredClone(campaignState),
+      };
+    }
+  };
+
+  const additionalWorldTimeCheckpoints = (_from: number, _to: number): readonly Readonly<{ id: string; totalSeconds: number }>[] => [];
+
+  const validateWorldTimeProviderResolution = async (resolutionId: string): Promise<boolean> => {
+    const found = await environment.findResolution?.(resolutionId);
+    return Boolean(found && found.record.status === "completed");
+  };
+  const resolveWorldProviderCheck = async (resolutionId: string, actorUuid: string) => {
+    const found = await environment.findResolution?.(resolutionId);
+    return found ? worldCheckProviderFromRecord(found.record, actorUuid) : undefined;
+  };
+
+  const advanceWorldTimeTransaction = async (request: { commandId: string; expectedCampaignRevision: number; seconds: number; publicNote: string; transactionId?: string }) => {
+    let state = normalizeCampaignState(environment.readCampaign!());
+    let transaction = request.transactionId ? state.worldTime!.transactions.find((entry) => entry.transactionId === request.transactionId) : undefined;
+    if (!transaction) {
+      const duration = worldTimeDurationRequest(request.seconds, state.worldTime!.instant.precision);
+      const prepare = await executeWorldTimeCommand({ type: "campaign.time.prepareAdvance", schemaVersion: 1, commandId: `${request.commandId}:prepare`, expectedRevision: request.expectedCampaignRevision, ...duration, publicNote: request.publicNote }, {
+        user: environment.user!, activeGmId: environment.activeGmId!, read: environment.readCampaign!, write: environment.writeCampaign!, createId: environment.createId, now: environment.now, emit: environment.emit, processCheckpoint: processWorldCheckpoint, additionalCheckpoints: additionalWorldTimeCheckpoints,
+        validateProviderResolution: validateWorldTimeProviderResolution,
+      });
+      if (!prepare.ok) throw new Error(prepare.error ?? "WORLD_TIME_PREPARE_FAILED");
+      state = normalizeCampaignState(environment.readCampaign!());
+      transaction = state.worldTime!.transactions.find((entry) => entry.commandId === `${request.commandId}:prepare`);
+      if (!transaction) throw new Error("WORLD_TIME_TRANSACTION_NOT_FOUND");
+    }
+    let guard = 0;
+    while (transaction.status !== "completed") {
+      if (["cancelled", "compensated", "needsRecovery"].includes(transaction.status)) throw new Error(`WORLD_TIME_TRANSACTION_${transaction.status.toUpperCase()}`);
+      const continueId = `${request.commandId}:continue:${transaction.completedCheckpointIds?.length ?? 0}:${transaction.revision}`;
+      const continued = await executeWorldTimeCommand({ type: "campaign.time.continue", schemaVersion: 1, commandId: continueId, expectedRevision: state.revision, transactionId: transaction.transactionId }, {
+        user: environment.user!, activeGmId: environment.activeGmId!, read: environment.readCampaign!, write: environment.writeCampaign!, createId: environment.createId, now: environment.now, emit: environment.emit, processCheckpoint: processWorldCheckpoint, additionalCheckpoints: additionalWorldTimeCheckpoints,
+        validateProviderResolution: validateWorldTimeProviderResolution,
+      });
+      if (!continued.ok) throw new Error(continued.error ?? "WORLD_TIME_CONTINUE_FAILED");
+      state = normalizeCampaignState(environment.readCampaign!());
+      transaction = state.worldTime!.transactions.find((entry) => entry.transactionId === transaction!.transactionId);
+      if (!transaction) throw new Error("WORLD_TIME_TRANSACTION_LOST");
+      if (transaction.status === "awaitingInput" && transaction.pendingInputLabels?.length) break;
+      guard += 1;
+      if (guard > 10_000) throw new Error("WORLD_TIME_CHECKPOINT_GUARD_EXCEEDED");
+    }
+    return transaction;
+  };
+
+  const executeCommand = async (command: WitchIronCommand): Promise<CommandResult> => {
+    try {
+      if (command.type.startsWith("campaign.time.") || command.type.startsWith("worldTime.")) {
+        return await executeWorldTimeCommand(command as import("@witch-iron/contracts").WorldCommand & { type: `campaign.time.${string}` | `worldTime.${string}` }, {
+          user: environment.user!, activeGmId: environment.activeGmId!, read: environment.readCampaign!, write: environment.writeCampaign!,
+          createId: environment.createId, now: environment.now, emit: environment.emit, processCheckpoint: processWorldCheckpoint, additionalCheckpoints: additionalWorldTimeCheckpoints,
+          validateProviderResolution: validateWorldTimeProviderResolution,
+        });
+      }
+      if (command.type.startsWith("needs.")) {
+        return await executeNeedsCommand(command as import("@witch-iron/contracts").WorldCommand & { type: `needs.${string}` }, {
+          user: environment.user!, activeGmId: environment.activeGmId!, resolveActor: environment.resolveActor,
+          worldTime: () => normalizeCampaignState(environment.readCampaign!()).worldTime?.instant.totalSeconds ?? 0,
+          createId: environment.createId, now: environment.now, emit: environment.emit,
+        });
+      }
+      if (command.type.startsWith("travel.")) {
+        return await executeTravelCommand(command as import("@witch-iron/contracts").WorldCommand & { type: `travel.${string}` }, {
+          user: environment.user!, activeGmId: environment.activeGmId!, read: environment.readCampaign!, write: environment.writeCampaign!,
+          resolveToken: environment.resolveToken!, resolveActor: environment.resolveActor, createId: environment.createId,
+          now: environment.now, random: environment.random!, emit: environment.emit,
+          advanceWorldTime: async ({ commandId, expectedCampaignRevision, seconds, workflowId, transactionId }) => {
+            const transaction = await advanceWorldTimeTransaction({ commandId, expectedCampaignRevision, seconds, publicNote: `Travel arrival: ${workflowId}`, ...(transactionId ? { transactionId } : {}) });
+            return { transactionId: transaction.transactionId, arrivalTime: structuredClone(transaction.to), completed: transaction.status === "completed" };
+          },
+          validateProviderResolution: async (resolutionId, actorUuid) => {
+            const found = await environment.findResolution?.(resolutionId); return Boolean(found && found.record.actorUuids.includes(actorUuid));
+          },
+          resolveProviderCheck: resolveWorldProviderCheck,
+          applyShortageDisease: async (actorUuid, diseaseId, workflowId) => {
+            const actor = await environment.resolveActor(actorUuid); if (!actor) throw new Error("TRAVEL_SHORTAGE_ACTOR_NOT_FOUND");
+            const existing = [...actor.items].find((item) => item.type === "disease" && item.system.diseaseId === diseaseId && item.system.state === "active");
+            if (existing) return existing.uuid;
+            const definition = DISEASES.find((entry) => entry.id === diseaseId); if (!definition) throw new Error("TRAVEL_SHORTAGE_DISEASE_NOT_FOUND");
+            const [created] = await actor.createEmbeddedDocuments("Item", [{ name: definition.name, type: "disease", system: defaultDiseaseData(diseaseId, { kind: "travelShortage", workflowId }) }], { witchIronEffectCommand: true });
+            if (!created) throw new Error("TRAVEL_SHORTAGE_DISEASE_CREATE_FAILED");
+            return created.uuid;
+          },
+        });
+      }
+      if (command.type.startsWith("terrain.")) {
+        return await executeTerrainCommand(command as import("@witch-iron/contracts").WorldCommand & { type: `terrain.${string}` }, {
+          user: environment.user!, activeGmId: environment.activeGmId!, read: environment.readCampaign!, write: environment.writeCampaign!,
+          resolveToken: environment.resolveToken!, createId: environment.createId, now: environment.now, random: environment.random!, emit: environment.emit,
+          validateProviderResolution: async (resolutionId, actorUuid) => {
+            const found = await environment.findResolution?.(resolutionId); return Boolean(found && found.record.actorUuids.includes(actorUuid));
+          },
+          resolveProviderCheck: resolveWorldProviderCheck,
+        });
+      }
+      if (command.type.startsWith("storm.")) {
+        return await executeStormCommand(command as import("@witch-iron/contracts").WorldCommand & { type: `storm.${string}` }, {
+          user: environment.user!, activeGmId: environment.activeGmId!, read: environment.readCampaign!, write: environment.writeCampaign!,
+          resolveToken: environment.resolveToken!, createId: environment.createId, now: environment.now, random: environment.random!, emit: environment.emit,
+          validateProviderResolution: async (resolutionId, actorUuid) => {
+            const found = await environment.findResolution?.(resolutionId); return Boolean(found && found.record.actorUuids.includes(actorUuid));
+          },
+          resolveProviderCheck: resolveWorldProviderCheck,
+          advanceAirNeed: async (actorUuid, commandId) => {
+            const actor = await environment.resolveActor(actorUuid); if (!actor) throw new Error("STORM_AIR_NEED_ACTOR_NOT_FOUND");
+            const survival = normalizeSurvivalState(actor.system.survival, actor.uuid, String(actor.type ?? ""), normalizeCampaignState(environment.readCampaign!()).worldTime?.instant.totalSeconds ?? 0);
+            const result = await executeNeedsCommand({ type: "needs.advance", schemaVersion: 1, commandId, expectedRevision: survival.revision, actorUuid, needId: "air" } as any, {
+              user: environment.user!, activeGmId: environment.activeGmId!, resolveActor: environment.resolveActor,
+              worldTime: () => normalizeCampaignState(environment.readCampaign!()).worldTime?.instant.totalSeconds ?? 0,
+              createId: environment.createId, now: environment.now, emit: environment.emit,
+            });
+            if (!result.ok) throw new Error(result.error ?? "STORM_AIR_NEED_ADVANCE_FAILED");
+            return String((result.data as { contributionIds?: string[] } | undefined)?.contributionIds?.[0] ?? commandId);
+          },
+          grantStormGem: async (actorUuid, gem, valueSilver, commandId) => {
+            const actor = await environment.resolveActor(actorUuid); if (!actor) throw new Error("STORM_GEM_ACTOR_NOT_FOUND");
+            const [created] = await actor.createEmbeddedDocuments("Item", [{ name: `${gem} Wind Gem`, type: "trapping", system: { schemaVersion: EQUIPMENT_SCHEMA_VERSION, catalogId: `storm-gem.${gem.toLowerCase()}`, catalogVersion: "1.8.0", configurationStatus: "configured", mechanicalValueMode: "explicitFinal", quantity: 1, purchaseUnit: "item", purchaseQuantity: 1, listedCostSilver: valueSilver, encumbrancePerPurchaseUnit: 0, inventoryLocation: "carried", equipped: false, instantAccess: false, provenance: "homebrew", revision: 0, commandReceipts: [], description: `Harvested from an active Storm. Worth ${valueSilver} silver. Receipt ${commandId}.` } }], { witchIronEffectCommand: true });
+            if (!created) throw new Error("STORM_GEM_CREATE_FAILED"); return created.uuid;
+          },
+        });
+      }
+      if (command.type.startsWith("season.")) {
+        return await executeSeasonCommand(command as import("@witch-iron/contracts").WorldCommand & { type: `season.${string}` }, {
+          user: environment.user!, activeGmId: environment.activeGmId!, read: environment.readCampaign!, write: environment.writeCampaign!,
+          resolveActor: environment.resolveActor, createId: environment.createId, now: environment.now, random: environment.random!, emit: environment.emit,
+          validateProviderResolution: async (resolutionId, actorUuid) => {
+            const found = await environment.findResolution?.(resolutionId); return Boolean(found && found.record.actorUuids.includes(actorUuid));
+          },
+          advanceToNextSeason: async ({ commandId, expectedCampaignRevision, ledgerId, transactionId }) => {
+            const stateBefore = normalizeCampaignState(environment.readCampaign!()); const instant = stateBefore.worldTime!.instant;
+            const seasonIndex = ["spring", "summer", "autumn", "winter"].indexOf(instant.season); const nextBoundary = (instant.year * 4 + seasonIndex + 1) * 7_257_600; const seconds = nextBoundary - instant.totalSeconds;
+            if (seconds <= 0) throw new Error("INVALID_SEASON_BOUNDARY");
+            const advanced = await advanceWorldTimeTransaction({ commandId, expectedCampaignRevision, seconds, publicNote: `Season transition: ${ledgerId}`, ...(transactionId ? { transactionId } : {}) });
+            return { transactionId: advanced.transactionId, year: advanced.to.year, season: advanced.to.season, completed: advanced.status === "completed" };
+          },
+          postPrivateSeasonEvent: async (ledger) => {
+            if (!ledger.activeEvent) return;
+            const gmIds = [...game.users].filter((entry) => entry.isGM).map((entry) => entry.id);
+            await ChatMessage.create({ speaker: ChatMessage.getSpeaker(), whisper: gmIds, content: `<section class="witch-iron wi-season-event" data-wi-season-ledger="${foundry.utils.escapeHTML(ledger.ledgerId)}"><h3>${foundry.utils.escapeHTML(ledger.activeEvent.label)}</h3><p>${foundry.utils.escapeHTML(ledger.activeEvent.description)}</p><button type="button" data-wi-open-world="season">Open Campaign Clock</button></section>` });
+          },
+        });
+      }
       if (command.type.startsWith("campaign.")) {
         return await executeCampaignCommand(command as Extract<WitchIronCommand, { type: `campaign.${string}` }>, {
           user: environment.user!, activeGmId: environment.activeGmId!, read: environment.readCampaign!,
@@ -398,6 +630,8 @@ export function createCommandExecutor(
             evaluation: rebuilt.preview.evaluation,
             inputSnapshot: {
               kind: "check", actorUuid: actor.uuid, actionId: rebuilt.preview.intent.actionId,
+              ...(rebuilt.preview.intent.statId ? { statId: rebuilt.preview.intent.statId } : {}),
+              ...(rebuilt.preview.intent.skillContextId ? { skillContextId: rebuilt.preview.intent.skillContextId } : {}),
               previewId: command.previewId, contextDigest: command.contextDigest,
               selectedIds: [...command.selectedIds], originalRollIntent: command.roll === undefined ? "system" : "manual",
               reverse: command.reverse === true, luckModifier: command.luckModifier ?? 0,
@@ -890,6 +1124,17 @@ export function createCommandExecutor(
       };
     }
   };
+  return executeCommand;
+}
+
+function allActorResolutionRecords(actor: FoundryActorDocument): ResolutionRecordV1[] {
+  const values = [
+    ...((actor.system.effects as any)?.resolutionRecords ?? []),
+    ...((actor.system.survival as any)?.resolutionRecords ?? []),
+  ];
+  return values.flatMap((entry: unknown) => {
+    try { return [validateResolutionRecord(entry)]; } catch { return []; }
+  });
 }
 
 async function resolveFoundryAreaTargets(
@@ -1699,6 +1944,17 @@ function escapeHtml(value: string): string {
   return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 function signedNumber(value: number): string { return value >= 0 ? `+${value}` : String(value); }
+
+function worldTimeDurationRequest(seconds: number, precision: import("@witch-iron/contracts").WorldTimePrecision): { amount: number; unit: import("@witch-iron/contracts").WorldTimeUnit } {
+  if (!Number.isSafeInteger(seconds) || seconds < 1) throw new Error("WORLD_TIME_DURATION_INVALID");
+  const candidates: Array<[import("@witch-iron/contracts").WorldTimeUnit, number]> = precision === "season"
+    ? [["year", 29_030_400], ["season", 7_257_600]]
+    : precision === "day"
+      ? [["year", 29_030_400], ["season", 7_257_600], ["month", 2_419_200], ["week", 604_800], ["day", 86_400]]
+      : [["year", 29_030_400], ["season", 7_257_600], ["month", 2_419_200], ["week", 604_800], ["day", 86_400], ["hour", 3_600], ["minute", 60], ["round", 10]];
+  for (const [unit, unitSeconds] of candidates) if (seconds % unitSeconds === 0) return { amount: seconds / unitSeconds, unit };
+  throw new Error("WORLD_TIME_DURATION_EXCEEDS_CONFIGURED_PRECISION");
+}
 
 function freezeDeep<T>(value: T): T {
   if (value && typeof value === "object" && !Object.isFrozen(value)) {

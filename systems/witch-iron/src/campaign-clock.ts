@@ -1,5 +1,6 @@
 import type { CampaignPhase, SeasonId, WitchIronSystemApi } from "@witch-iron/contracts";
 import { createCommandId } from "./ids.ts";
+import { openWorldSurface } from "./world-ui.ts";
 
 const Base = foundry.applications.api.HandlebarsApplicationMixin(foundry.applications.api.ApplicationV2);
 let clock: CampaignClock | undefined;
@@ -104,22 +105,29 @@ async function createLine(this: CampaignClock, event: PointerEvent): Promise<voi
   if (!commandResult.ok) ui.notifications.error(commandResult.error ?? "Line creation failed.");
   await this.render(true);
 }
+function advanceTime(this: CampaignClock, event: PointerEvent): void { event.preventDefault(); openWorldSurface("time"); }
+function openNeeds(this: CampaignClock, event: PointerEvent): void { event.preventDefault(); openWorldSurface("needs"); }
+function openSeason(this: CampaignClock, event: PointerEvent): void { event.preventDefault(); openWorldSurface("season"); }
+function openLine(this: CampaignClock, event: PointerEvent, target: HTMLElement): void { event.preventDefault(); const actor = game.actors?.get(String(target.dataset.actorId ?? "")); actor?.sheet?.render(true); }
 
 export class CampaignClock extends Base {
   static DEFAULT_OPTIONS = {
     id: "witch-iron-campaign-clock", classes: ["witch-iron", "campaign-clock-panel"],
     position: { width: 360, height: "auto", top: 70, left: 90 }, window: { title: "Campaign Clock", minimizable: true, resizable: true },
-    actions: { configureClock, createLine },
+    actions: { configureClock, createLine, advanceTime, openNeeds, openSeason, openLine },
   };
   static PARTS = { clock: { template: "systems/witch-iron/templates/campaign/clock.hbs" } };
   async _prepareContext(): Promise<Record<string, unknown>> {
     const state = api().campaign.getState();
     const lastCorrection = state.events.at(-1);
+    const worldTime = api().worldTime.getState();
+    const ledger = api().seasons.getLedger();
     const phaseLabel = state.phase === "activeAdventure" ? "Active Adventure"
       : state.phase === "betweenAdventures" ? "Between Adventures"
         : state.phase === "seasonTransitionPending" ? "Season Transition Pending"
           : "Unconfigured";
     const seasonLabel = state.season ? state.season.replace(/^\w/, (letter) => letter.toUpperCase()) : "";
+    const lines = [...(game.actors ?? [])].filter((actor) => actor.type === "line").map((actor: any) => { const members = Array.isArray(actor.system.state?.members) ? actor.system.state.members : []; return { id: actor.id, name: actor.name, activeCount: members.filter((entry: any) => entry.lifecycle === "active").length, pastCount: members.filter((entry: any) => !["active", "candidate"].includes(entry.lifecycle)).length }; });
     return {
       state, isGm: game.user.isGM, unconfigured: state.phase === "unconfigured",
       primaryClock: state.phase === "unconfigured" ? "Campaign unconfigured" : `${seasonLabel} · Year ${state.year}`,
@@ -127,6 +135,9 @@ export class CampaignClock extends Base {
       recovering: state.needsConfiguration && state.legacyUnmapped !== undefined,
       warning: state.needsConfiguration ? "Campaign time requires GM configuration." : "",
       lastCorrection: lastCorrection ? { type: lastCorrection.type, revision: lastCorrection.revisionAfter } : undefined,
+      worldTime, activeEvent: ledger?.activeEvent,
+      preciseTime: undefined,
+      lines,
     };
   }
 }
@@ -136,7 +147,7 @@ export function registerCampaignClock(): void {
     openCampaignClock();
   });
   Hooks.on("witchIron.openCampaignClock", openCampaignClock);
-  Hooks.on("witchIron.event", (event: { type?: string }) => { if (event?.type?.startsWith("campaign.")) void clock?.render(true); });
+  Hooks.on("witchIron.event", (event: { type?: string }) => { if (/^(campaign|worldTime|season)\./.test(event?.type ?? "")) void clock?.render(true); });
   Hooks.on("witchIron.campaignChanged", () => { void clock?.render(true); });
 }
 

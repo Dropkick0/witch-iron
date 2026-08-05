@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { CampaignStateV1 } from "@witch-iron/contracts";
-import { emptyCampaignState, executeCampaignCommand, normalizeCampaignState } from "../src/campaign-state.ts";
+import { emptyCampaignState, executeCampaignCommand, migrateCampaignStateV1, normalizeCampaignState } from "../src/campaign-state.ts";
 
 function harness(initial: CampaignStateV1 = emptyCampaignState("campaign-1")) {
   let state = structuredClone(initial); let ids = 0;
@@ -41,4 +41,12 @@ test("malformed Campaign state fails closed without inventing time", () => {
   const state = normalizeCampaignState({ schemaVersion: 1, campaignId: "old", year: "twelve", season: "monsoon" });
   assert.equal(state.year, null); assert.equal(state.season, null); assert.equal(state.phase, "unconfigured");
   assert.equal(state.needsConfiguration, true); assert.ok(state.legacyUnmapped);
+});
+
+test("Campaign schema 1 migrates at the start of its known Season without rewriting history", () => {
+  const receipts = [{ commandId: "old", commandHash: "hash", commandType: "campaign.configure", previousRevision: 0, resultingRevision: 1, status: "completed" as const, createdAt: 1, eventIds: [] }];
+  const migrated = migrateCampaignStateV1({ schemaVersion: 1, campaignId: "old", revision: 7, year: 12, season: "autumn", phase: "betweenAdventures", receipts, events: [] });
+  assert.equal(migrated.schemaVersion, 2); assert.equal(migrated.revision, 7);
+  assert.equal(migrated.worldTime?.instant.precision, "season"); assert.equal(migrated.worldTime?.instant.season, "autumn");
+  assert.deepEqual(migrated.receipts, receipts); assert.deepEqual(migrated.travelWorkflows, []); assert.deepEqual(migrated.activeStorms, []);
 });

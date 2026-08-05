@@ -9,6 +9,7 @@ import {
 } from "./fields.ts";
 import { defaultCombatInstinctProfile } from "../combat-instincts.ts";
 import { defaultMobState } from "../mob-state.ts";
+import { defaultSurvivalState } from "../survival-state.ts";
 
 export class NpcDataModel extends foundry.abstract.TypeDataModel {
   declare hd: number;
@@ -17,6 +18,7 @@ export class NpcDataModel extends foundry.abstract.TypeDataModel {
   declare effects: ActorEffectState;
   declare combatInstincts: CombatInstinctProfile;
   declare mob: MobStateV1;
+  declare survival: import("@witch-iron/contracts").ActorSurvivalStateV1;
 
   static defineSchema(): Record<string, unknown> {
     return {
@@ -40,6 +42,7 @@ export class NpcDataModel extends foundry.abstract.TypeDataModel {
       combatInstincts: new ObjectField({ required: true, nullable: false, initial: defaultCombatInstinctProfile() }),
       mob: new ObjectField({ required: true, nullable: false, initial: defaultMobState() }),
       inventory: new ObjectField({ required: true, nullable: false, initial: { schemaVersion: 1, revision: 0, silver: 0, legacyManualEncumbrance: 0, receipts: [], events: [], migrationWarnings: [] } }),
+      survival: new ObjectField({ required: true, nullable: false, initial: defaultSurvivalState("", "npc", 0) }),
     };
   }
 }

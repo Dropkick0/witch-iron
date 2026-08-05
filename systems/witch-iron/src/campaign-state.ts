@@ -7,6 +7,7 @@ import {
   type CommandResult,
   type WitchIronCommand,
 } from "@witch-iron/contracts";
+import { durationSeconds, seasonStart, validateWorldTimeInstant, worldTimeAt } from "./world-time.ts";
 
 export const CAMPAIGN_SETTING = "campaignState";
 type CampaignCommand = Extract<WitchIronCommand, { type: `campaign.${string}` }>;
@@ -29,7 +30,11 @@ export function registerCampaignStateSetting(): void {
 }
 
 export function emptyCampaignState(campaignId: string): CampaignStateV1 {
-  return { schemaVersion: CAMPAIGN_SCHEMA_VERSION, campaignId, revision: 0, year: null, season: null, phase: "unconfigured", receipts: [], events: [], needsConfiguration: true };
+  return {
+    schemaVersion: CAMPAIGN_SCHEMA_VERSION, campaignId, revision: 0, year: null, season: null, phase: "unconfigured", receipts: [], events: [], needsConfiguration: true,
+    worldTime: { schemaVersion: 1, revision: 0, instant: worldTimeAt(0), transactions: [] },
+    travelWorkflows: [], terrainWorkflows: [], activeStorms: [], seasonHistory: [],
+  };
 }
 
 export function normalizeCampaignState(value: unknown): CampaignStateV1 {
@@ -37,17 +42,56 @@ export function normalizeCampaignState(value: unknown): CampaignStateV1 {
   const raw = structuredClone(value) as Partial<CampaignStateV1> & Record<string, unknown>;
   try {
     if (raw.schemaVersion !== CAMPAIGN_SCHEMA_VERSION || typeof raw.campaignId !== "string" || !raw.campaignId) throw new Error("schema");
+    raw.seasonHistory ??= [];
     if (!Number.isInteger(raw.revision) || Number(raw.revision) < 0) throw new Error("revision");
     validateClock(raw.year, raw.season, raw.phase);
     if (!Array.isArray(raw.receipts) || !Array.isArray(raw.events)) throw new Error("history");
+    if (!raw.worldTime || raw.worldTime.schemaVersion !== 1 || !Number.isInteger(raw.worldTime.revision) || !validateWorldTimeInstant(raw.worldTime.instant) || !Array.isArray(raw.worldTime.transactions)) throw new Error("worldTime");
+    for (const transaction of raw.worldTime.transactions) {
+      transaction.preparedCampaignRevision ??= 0;
+      transaction.checkpointPlan ??= (transaction.checkpointIds ?? []).map((checkpointId) => ({ checkpointId, atTotalSeconds: legacyCheckpointSeconds(checkpointId, transaction.from?.totalSeconds ?? 0, transaction.to?.totalSeconds ?? 0) }));
+    }
+    if (!Array.isArray(raw.travelWorkflows) || !Array.isArray(raw.terrainWorkflows) || !Array.isArray(raw.activeStorms) || !Array.isArray(raw.seasonHistory)) throw new Error("world workflows");
     return raw as CampaignStateV1;
   } catch {
     return { ...emptyCampaignState(typeof raw.campaignId === "string" && raw.campaignId ? raw.campaignId : "campaign-unconfigured"), legacyUnmapped: structuredClone(raw), needsConfiguration: true };
   }
 }
 
+function legacyCheckpointSeconds(checkpointId: string, from: number, to: number): number {
+  const [kind, , indexText] = checkpointId.split(":");
+  const index = Number(indexText);
+  const unit = kind === "hour" ? "hour" : kind === "night" ? "day" : kind === "season" ? "season" : kind === "year" ? "year" : undefined;
+  const value = kind === "storm" ? index : unit && Number.isSafeInteger(index) ? index * durationSeconds(1, unit) : to;
+  return Number.isSafeInteger(value) && value > from && value <= to ? value : to;
+}
+
 export function campaignClock(state: CampaignStateV1): CampaignTimeSnapshot {
-  return freeze({ year: state.year, season: state.season, phase: state.phase, ...(state.calendarLabel ? { calendarLabel: state.calendarLabel } : {}) });
+  const instant = state.worldTime?.instant;
+  return freeze({ year: state.phase === "unconfigured" ? null : instant?.year ?? state.year, season: state.phase === "unconfigured" ? null : instant?.season ?? state.season, phase: state.phase, ...(state.calendarLabel ? { calendarLabel: state.calendarLabel } : {}) });
+}
+
+export function migrateCampaignStateV1(value: unknown): CampaignStateV1 {
+  if (!value || typeof value !== "object") return emptyCampaignState("campaign-unconfigured");
+  const raw = structuredClone(value) as Record<string, unknown>;
+  if (raw.schemaVersion === CAMPAIGN_SCHEMA_VERSION) return normalizeCampaignState(raw);
+  if (raw.schemaVersion !== 1 || typeof raw.campaignId !== "string" || !raw.campaignId) {
+    return { ...emptyCampaignState(typeof raw.campaignId === "string" && raw.campaignId ? raw.campaignId : "campaign-unconfigured"), legacyUnmapped: raw };
+  }
+  const phase = ["unconfigured", "activeAdventure", "betweenAdventures", "seasonTransitionPending"].includes(String(raw.phase)) ? raw.phase as CampaignStateV1["phase"] : "unconfigured";
+  const configured = phase !== "unconfigured" && Number.isInteger(raw.year) && Number(raw.year) >= 0 && ["spring", "summer", "autumn", "winter"].includes(String(raw.season));
+  const instant = configured ? seasonStart(Number(raw.year), raw.season as NonNullable<CampaignStateV1["season"]>, "season") : worldTimeAt(0);
+  return {
+    ...emptyCampaignState(raw.campaignId),
+    revision: Number.isInteger(raw.revision) && Number(raw.revision) >= 0 ? Number(raw.revision) : 0,
+    year: configured ? instant.year : null, season: configured ? instant.season : null, phase: configured ? phase : "unconfigured",
+    ...(typeof raw.calendarLabel === "string" && raw.calendarLabel ? { calendarLabel: raw.calendarLabel } : {}),
+    receipts: Array.isArray(raw.receipts) ? raw.receipts as CampaignStateV1["receipts"] : [],
+    events: Array.isArray(raw.events) ? raw.events as CampaignStateV1["events"] : [],
+    needsConfiguration: !configured,
+    worldTime: { schemaVersion: 1, revision: 0, instant, transactions: [] },
+    legacyUnmapped: { migratedFromCampaignSchema: 1 },
+  };
 }
 
 export function publicCampaignState(state: CampaignStateV1): Readonly<CampaignStateV1> {
@@ -88,8 +132,10 @@ export async function executeCampaignCommand(command: CampaignCommand, environme
       commandId: command.commandId, commandHash: hash, commandType: command.type, previousRevision: current.revision,
       resultingRevision: nextRevision, status: "completed", createdAt: now, completedAt: now, eventIds: [event.eventId], result,
     };
+    const nextInstant = seasonStart(command.year ?? 0, command.season ?? "spring", "season");
     const next: CampaignStateV1 = {
       ...current, revision: nextRevision, year: command.year, season: command.season, phase: command.phase,
+      worldTime: { schemaVersion: 1, revision: (current.worldTime?.revision ?? 0) + 1, instant: nextInstant, transactions: current.worldTime?.transactions ?? [] },
       ...(command.calendarLabel?.trim() ? { calendarLabel: command.calendarLabel.trim() } : {}),
       needsConfiguration: false, receipts: [...current.receipts, receipt], events: [...current.events, event],
     };
@@ -118,5 +164,5 @@ function stable(value: unknown): string {
   return JSON.stringify(value);
 }
 function fnv1a(value: string): string { let hash = 0x811c9dc5; for (let index = 0; index < value.length; index += 1) { hash ^= value.charCodeAt(index); hash = Math.imul(hash, 0x01000193); } return `fnv1a:${(hash >>> 0).toString(16).padStart(8, "0")}`; }
-function asSystemEvent(event: CampaignEventV1) { return freeze({ id: event.eventId, type: event.type, timestamp: event.timestamp, contractVersion: "1.7.0" as const, revision: event.revisionAfter, actingUserId: event.userId, payload: event.payload }); }
+function asSystemEvent(event: CampaignEventV1) { return freeze({ id: event.eventId, type: event.type, timestamp: event.timestamp, contractVersion: "1.8.0" as const, revision: event.revisionAfter, actingUserId: event.userId, payload: event.payload }); }
 function freeze<T>(value: T): T { if (value && typeof value === "object" && !Object.isFrozen(value)) { for (const nested of Object.values(value as Record<string, unknown>)) freeze(nested); Object.freeze(value); } return value; }

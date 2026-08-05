@@ -67,7 +67,7 @@ function descriptor(
     targetKinds,
     availability: { enabled, ...(reason ? { reason } : {}) },
     inputSchemaId: `witch-iron.gm-hub.${id}.v1`,
-    requiredApiVersion: "1.7.0",
+    requiredApiVersion: "1.8.0",
     supportsAtomicBatch: enabled && !id.startsWith("mob."),
     supportsGmOverride,
   });

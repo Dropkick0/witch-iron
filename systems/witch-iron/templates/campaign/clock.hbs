@@ -1,12 +1,15 @@
 <section class="wi-clock-content wi-app-shell" data-wi-surface="campaign-clock" aria-live="polite">
+  <h2 class="sr-only">Campaign Clock</h2>
   {{#if unconfigured}}
     <span class="wi-warning"><strong>Campaign unconfigured.</strong></span>
   {{else}}
-    <div class="wi-clock-value"><strong>{{primaryClock}}</strong><span class="wi-clock-separator" aria-hidden="true">•</span><span>{{phaseLabel}}</span></div>
+    <div class="wi-clock-value"><strong>{{primaryClock}}</strong>{{#if activeEvent}}<span class="wi-clock-chip">{{activeEvent.label}}</span>{{/if}}</div>
     <button type="button" class="wi-clock-help" popovertarget="witch-iron-clock-help" aria-label="Show campaign phase and calendar detail"><i class="fa-solid fa-circle-info" aria-hidden="true"></i></button>
-    <aside id="witch-iron-clock-help" class="wi-clock-help-popover" popover="auto" aria-label="Campaign phase and calendar detail"><strong>Phase:</strong> {{phaseLabel}}{{#if state.calendarLabel}}<br><strong>Calendar:</strong> {{state.calendarLabel}}{{/if}}</aside>
+    <aside id="witch-iron-clock-help" class="wi-clock-help-popover" popover="auto" aria-label="Campaign phase and calendar detail"><strong>Phase:</strong> {{phaseLabel}}{{#if state.calendarLabel}}<br><strong>Calendar:</strong> {{state.calendarLabel}}{{/if}}{{#each lines}}<hr><button type="button" data-action="openLine" data-actor-id="{{id}}"><strong>{{name}}</strong> · {{activeCount}} active · {{pastCount}} past</button>{{/each}}</aside>
   {{/if}}
   {{#if warning}}<span class="wi-warning">{{warning}}</span>{{/if}}
-  {{#if isGm}}<div class="wi-clock-actions"><button type="button" data-action="configureClock" title="This changes campaign time only; time changes do not resolve Seasonal Actions or other deferred consequences."><i class="fa-solid fa-clock-rotate-left" aria-hidden="true"></i><span>{{#if recovering}}Recover{{else}}{{#if unconfigured}}Configure{{else}}Adjust{{/if}}{{/if}}</span></button><button type="button" data-action="createLine" title="Create a campaign Line"><i class="fa-solid fa-plus" aria-hidden="true"></i><span class="sr-only">Create Line</span></button></div>{{/if}}
+  <button type="button" data-action="openNeeds" title="Open survival Needs"><i class="fa-solid fa-bowl-food" aria-hidden="true"></i><span class="sr-only">Needs</span></button>
+  <button type="button" data-action="openSeason" title="Open Seasonal Actions"><i class="fa-solid fa-calendar-check" aria-hidden="true"></i><span class="sr-only">Seasonal Actions</span></button>
+  {{#if isGm}}<div class="wi-clock-actions"><button type="button" data-action="advanceTime" title="Advance one or more Seasons"><i class="fa-solid fa-forward" aria-hidden="true"></i><span>Seasons</span></button><button type="button" data-action="configureClock" title="Correct or recover campaign time."><i class="fa-solid fa-clock-rotate-left" aria-hidden="true"></i><span>{{#if recovering}}Recover{{else}}{{#if unconfigured}}Configure{{else}}Adjust{{/if}}{{/if}}</span></button><button type="button" data-action="createLine" title="Create a campaign Line"><i class="fa-solid fa-plus" aria-hidden="true"></i><span class="sr-only">Create Line</span></button></div>{{/if}}
   {{#if lastCorrection}}<span class="wi-disclosure-advanced" data-wi-level="advanced" title="Last change: {{lastCorrection.type}} · Revision {{lastCorrection.revision}}"><i class="fa-solid fa-circle-info"></i></span>{{/if}}
 </section>

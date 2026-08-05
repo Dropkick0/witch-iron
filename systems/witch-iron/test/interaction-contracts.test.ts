@@ -185,19 +185,28 @@ test("schema-4 exchange UI exposes authoritative Area centers, one response surf
   assert.match(dock, /drawer-combat-responses/);
 });
 
-test("the real-client audit accepts runtime credentials and owns the exact 36-image evidence contract", async () => {
-  const [rootPackage, audit, session, report] = await Promise.all([
+test("interaction certification separates deterministic contracts, sidebar clients, and optional standalone evidence", async () => {
+  const [rootPackage, contractAudit, audit, session, report, sidebarGuide] = await Promise.all([
     source("../../package.json"),
+    source("../../scripts/audit-ui-interaction-contracts.mjs"),
     source("../../scripts/audit-ui-interactions.mjs"),
     source("../../scripts/lib/foundry-client-session.mjs"),
     source("../../scripts/lib/ui-interaction-report.mjs"),
+    source("../../docs/sidebar-live-interaction-certification.md"),
   ]);
-  assert.match(rootPackage, /"audit:ui-interactions": "node scripts\/audit-ui-interactions\.mjs"/);
+  assert.match(rootPackage, /"audit:ui-interactions": "node scripts\/audit-ui-interaction-contracts\.mjs"/);
+  assert.match(rootPackage, /"audit:ui-interactions:standalone": "node scripts\/audit-ui-interactions\.mjs"/);
+  assert.doesNotMatch(contractAudit, /launchFoundryBrowser/);
+  assert.match(contractAudit, /mode: "contract-only"/);
+  assert.match(sidebarGuide, /Reload both clients only after all other scenarios/);
+  assert.match(sidebarGuide, /exactly matches its own pre-reload fingerprint/);
   assert.match(audit, /FOUNDRY_GM_PASSWORD/);
   assert.match(audit, /FOUNDRY_PLAYER_PASSWORD/);
   assert.match(audit, /page\.mouse\.down\(\)/);
   assert.match(audit, /page\.keyboard\.press/);
   assert.match(audit, /surface: \{ id: "campaign-clock"/);
+  assert.match(audit, /world-workflow-clarity-and-responsive-controls/);
+  assert.match(audit, /world-outcome-transitions-and-reload-parity/);
   assert.match(audit, /surfaces = \[[\s\S]*gm-hub[\s\S]*integrated-dock[\s\S]*response-popup[\s\S]*response-card[\s\S]*component-showroom/);
   assert.match(session, /pointerdown[\s\S]*mousedown[\s\S]*click[\s\S]*input[\s\S]*change[\s\S]*focusin[\s\S]*keydown/);
   assert.match(report, /screenshots\.length === 36/);

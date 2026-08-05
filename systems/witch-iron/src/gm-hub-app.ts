@@ -18,6 +18,7 @@ import { openCheckBuilder } from "./check-builder-dialog.ts";
 import { notifyUiError } from "./ui-errors.ts";
 import { CANONICAL_INJURY_REGISTRY, injuryTargetLabel } from "@witch-iron/rules";
 import { bindContextualConditionLocations } from "./ui-interactions.ts";
+import { openWorldSurface, type WorldSurfaceMode } from "./world-ui.ts";
 
 const Base = foundry.applications.api.HandlebarsApplicationMixin(foundry.applications.api.ApplicationV2);
 const SETTING = "gmHubClientState";
@@ -40,6 +41,8 @@ export class GmOperationsHub extends Base {
         void this.persistClientState();
         void this.render(true);
       },
+      selectWorldStage(this: GmOperationsHub, _event: PointerEvent, target: HTMLElement) { this.worldStage = target.dataset.mode as WorldSurfaceMode; void this.render(true); },
+      openWorldStage(this: GmOperationsHub) { openWorldSurface(this.worldStage); },
       selectProviderTile(this: GmOperationsHub, _event: Event, target: HTMLElement) {
         this.providerId = target.dataset.provider as GmHubProviderId;
         this.preview = undefined;
@@ -145,6 +148,7 @@ export class GmOperationsHub extends Base {
   providerId: GmHubProviderId = "condition.apply";
   preview: GmHubPreviewV1 | undefined;
   harmStage: "task" | "targets" | "configure" | "preview" = "task";
+  worldStage: WorldSurfaceMode = "time";
   history: readonly unknown[] = [];
   providers: readonly GmHubProviderDescriptorV1[] = [];
   private resizeObserver: ResizeObserver | undefined;
@@ -178,6 +182,14 @@ export class GmOperationsHub extends Base {
       campaign: "gm-hub-campaign",
       history: "gm-hub-history",
     } as const)[this.clientState.activeTab];
+    const campaign = api().campaign.getState();
+    const worldStages = (["time", "needs", "travel", "terrain", "storm", "season"] as const).map((id) => ({ id, label: id === "time" ? "Time" : id[0]!.toUpperCase() + id.slice(1), active: id === this.worldStage }));
+    const worldSummary = this.worldStage === "time" ? `${campaign.worldTime?.instant.season ?? "Unconfigured"} · Year ${campaign.worldTime?.instant.year ?? 0}`
+      : this.worldStage === "needs" ? `${selectedTargetChips.length} selected Actor(s)`
+        : this.worldStage === "travel" ? `${campaign.travelWorkflows?.filter((entry) => !["arrived", "cancelled"].includes(entry.status)).length ?? 0} active journeys`
+          : this.worldStage === "terrain" ? `${campaign.terrainWorkflows?.filter((entry) => !["completed", "cancelled"].includes(entry.status)).length ?? 0} active challenges`
+            : this.worldStage === "storm" ? `${campaign.activeStorms?.filter((entry) => entry.status === "active").length ?? 0} active Storms`
+              : `${campaign.seasonLedger?.actionEntries.length ?? 0} declared actions`;
     return {
       availability,
       state: this.clientState,
@@ -237,6 +249,7 @@ export class GmOperationsHub extends Base {
       medicalActorName: selectedMedicalActor?.name,
       medicalProcedures: api().medical.procedures.list(),
       medicalDiseases: api().medical.diseases.list(),
+      worldStages, worldStage: this.worldStage, worldSummary,
     };
   }
 

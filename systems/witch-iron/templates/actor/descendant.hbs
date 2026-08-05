@@ -36,6 +36,13 @@
   </div>
 </section>
 
+<section class="wi-overview-section wi-actor-needs" data-wi-surface="actor-needs-summary">
+  <header><div><p class="wi-eyebrow">Survival</p><h3>Needs</h3></div><span>Manual stages</span></header>
+  <div class="wi-needs-grid wi-needs-grid--sheet">
+    {{#each survivalNeeds}}<article class="is-stage-{{currentStage}}"><header><div><strong>{{label}}</strong><span>{{stageLabel}}</span></div><b>{{currentStage}} / 3</b></header><meter min="0" max="3" value="{{currentStage}}">{{currentStage}}</meter><div class="wi-inline-controls"><button type="button" data-action="updateNeed" data-need-action="advance" data-need-id="{{needId}}" {{#unless canAdvance}}disabled{{/unless}}>Increase Stage</button><button type="button" data-action="updateNeed" data-need-action="fulfill" data-need-id="{{needId}}" {{#unless canFulfill}}disabled{{/unless}}>Fulfill</button>{{#if canReset}}<button type="button" data-action="updateNeed" data-need-action="reset" data-need-id="{{needId}}">Reset</button>{{/if}}</div></article>{{/each}}
+  </div>
+</section>
+
 <section class="wi-overview-section wi-current-conditions">
   <header><div><p class="wi-eyebrow">Active effects</p><h3>Conditions</h3></div><span>{{urgentSummary.conditionCount}} active</span></header>
   <div class="wi-condition-list">

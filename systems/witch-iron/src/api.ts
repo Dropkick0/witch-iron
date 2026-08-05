@@ -1,4 +1,4 @@
-import { WITCH_IRON_API_VERSION, type ArmorWearAllocation, type CheckContext, type WitchIronSystemApi } from "@witch-iron/contracts";
+import { WITCH_IRON_API_VERSION, type ActorSurvivalStateV1, type ArmorWearAllocation, type CheckContext, type WitchIronSystemApi } from "@witch-iron/contracts";
 import {
   overwhelmModifier,
   resolveCheck,
@@ -7,7 +7,14 @@ import {
   resolveQuarrel,
   sizeModifier,
   CANONICAL_TRAPPINGS_CATALOG,
-  publicRuleRegistry,
+  publicRuleRegistry, publicWorldRuleRegistry,
+  NEED_STAGE_REGISTRY,
+  TRAVEL_MODE_REGISTRY,
+  TRAVEL_BAND_REGISTRY,
+  TERRAIN_REGISTRY,
+  STORM_REGISTRY,
+  SEASONAL_ACTION_REGISTRY,
+  SEASONAL_EVENT_REGISTRY,
 } from "@witch-iron/rules";
 import { createCommandExecutor } from "./commands.ts";
 import { buildActorCombatProfile } from "./combat-profile.ts";
@@ -18,7 +25,7 @@ import { previewCheck } from "./check-builder.ts";
 import { buildActorAnatomyProfile, legalAnatomyActionsForActor } from "./anatomy-profile.ts";
 import { normalizeCombatInstinctProfile } from "./combat-instincts.ts";
 import { buildMobProjection, normalizeMobState } from "./mob-state.ts";
-import { CAMPAIGN_SETTING, campaignClock, normalizeCampaignState, publicCampaignState } from "./campaign-state.ts";
+import { CAMPAIGN_SETTING, campaignClock, normalizeCampaignState } from "./campaign-state.ts";
 import { buildLineDashboard, elderEntitlement, legacySpendPreviews, lineLegalActions, normalizeLineState, previewBackfill, publicLineEvents } from "./line-state.ts";
 import { LEGACY_SPENDS, LINEAGES, PROJECTS, getLineage, getProject, projectSilverCost, replacementPreview } from "@witch-iron/rules";
 import { createFoundryGmHubService } from "./gm-hub-foundry.ts";
@@ -44,6 +51,9 @@ import {
   RESOLUTION_INDEX_SETTING,
   validateResolutionRecord,
 } from "./resolution-state.ts";
+import { normalizeSurvivalState } from "./survival-state.ts";
+import { projectCampaign, projectSeason, projectStorm, projectSurvival, projectTerrain, projectTravel, projectWorldTime } from "./world-projections.ts";
+import { durationSeconds, enumerateTimeCheckpoints, worldTimeAt } from "./world-time.ts";
 
 export function createSystemApi(): WitchIronSystemApi {
   const executeLocal = createCommandExecutor();
@@ -54,6 +64,7 @@ export function createSystemApi(): WitchIronSystemApi {
         ? executeCombatThroughSocket(command)
         : gmHub.executeCommand(command as import("@witch-iron/contracts").GmHubCommand))
       : (command.type.startsWith("combat.") || command.type.startsWith("mob.") || command.type.startsWith("line.") || command.type.startsWith("campaign.") || command.type.startsWith("commerce.") || command.type.startsWith("medical.")
+        || command.type.startsWith("campaign.time.") || command.type.startsWith("worldTime.") || command.type.startsWith("needs.") || command.type.startsWith("travel.") || command.type.startsWith("terrain.") || command.type.startsWith("storm.") || command.type.startsWith("season.")
         || command.type.startsWith("rules.") || command.type.startsWith("resolution.") || command.type === "check.rollV2" || command.type === "check.correct" || command.type === "check.resetOriginal"
         || command.type === "effect.painConsequence.reconcile") && !game.user.isGM
       ? executeCombatThroughSocket(command)
@@ -255,7 +266,7 @@ export function createSystemApi(): WitchIronSystemApi {
       },
     }),
     campaign: Object.freeze({
-      getState() { return publicCampaignState(normalizeCampaignState(game.settings.get("witch-iron", CAMPAIGN_SETTING))); },
+      getState() { return projectCampaign(normalizeCampaignState(game.settings.get("witch-iron", CAMPAIGN_SETTING)), game.user); },
       getClock() { return campaignClock(normalizeCampaignState(game.settings.get("witch-iron", CAMPAIGN_SETTING))); },
       getLegalActions() {
         const user = game.user;
@@ -266,6 +277,73 @@ export function createSystemApi(): WitchIronSystemApi {
           { type: "campaign.correctClock", enabled, ...(enabled ? {} : { reason: "Deterministic active GM required." }) },
         ]);
       },
+    }),
+    worldTime: Object.freeze({
+      getState() {
+        const state = normalizeCampaignState(game.settings.get("witch-iron", CAMPAIGN_SETTING));
+        if (!state.worldTime) throw new Error("WORLD_TIME_NOT_CONFIGURED");
+        return projectWorldTime(state.worldTime, game.user);
+      },
+      getClock() { return this.getState().instant; },
+      previewAdvance(amount: number, unit: import("@witch-iron/contracts").WorldTimeUnit) {
+        const state = normalizeCampaignState(game.settings.get("witch-iron", CAMPAIGN_SETTING));
+        if (!state.worldTime) throw new Error("WORLD_TIME_NOT_CONFIGURED");
+        const precision = state.worldTime.instant.precision;
+        const allowedByPrecision = precision === "minute" || (precision === "day" && !["round", "minute", "hour"].includes(unit)) || (precision === "season" && ["season", "year"].includes(unit));
+        if (!allowedByPrecision) throw new Error("WORLD_TIME_PRECISION_CONFIGURATION_REQUIRED");
+        const requestedSeconds = durationSeconds(amount, unit);
+        const from = state.worldTime.instant;
+        const to = worldTimeAt(from.totalSeconds + requestedSeconds, from.precision);
+        const checkpointIds = [...enumerateTimeCheckpoints(from.totalSeconds, to.totalSeconds, state.campaignId).map((entry) => ({ id: entry.id, at: entry.at })),
+          ...(state.activeStorms ?? []).filter((storm) => storm.status === "active" && storm.endsAt.totalSeconds > from.totalSeconds && storm.endsAt.totalSeconds <= to.totalSeconds).map((storm) => ({ id: `storm:${storm.stormId}:${storm.endsAt.totalSeconds}`, at: storm.endsAt.totalSeconds }))]
+          .sort((left, right) => left.at - right.at || left.id.localeCompare(right.id)).map((entry) => entry.id);
+        return freezeDeep({ from: structuredClone(from), to, requestedSeconds, checkpointIds });
+      },
+      legalActions: () => freezeDeep(game.user.isGM && deterministicActiveGm()?.id === game.user.id ? ["campaign.time.prepareAdvance", "campaign.time.continue", "campaign.time.cancel", "campaign.time.correct", "campaign.time.configurePrecision", "campaign.time.recover"] : []),
+    }),
+    worldRules: Object.freeze({ registry: () => publicWorldRuleRegistry() }),
+    needs: Object.freeze({
+      registry: () => freezeDeep(structuredClone(NEED_STAGE_REGISTRY)),
+      async get(actorUuid: string): Promise<Readonly<ActorSurvivalStateV1>> {
+        const actor = await fromUuid(actorUuid);
+        if (!actor || actor.documentName !== "Actor") throw new Error(`Actor not found: ${actorUuid}`);
+        const user = game.user;
+        if (!user.isGM && (actor.testUserPermission as any)?.(user, "OWNER") !== true && !actor.isOwner) throw new Error("SURVIVAL_STATE_NOT_VISIBLE");
+        const anchoredAt = normalizeCampaignState(game.settings.get("witch-iron", CAMPAIGN_SETTING)).worldTime?.instant.totalSeconds ?? 0;
+        return projectSurvival(normalizeSurvivalState(actor.system.survival, actor.uuid, String(actor.type ?? ""), anchoredAt), game.user);
+      },
+      async preview(actorUuid: string) { return this.get(actorUuid); },
+      async legalActions(actorUuid: string) { const actor = await fromUuid(actorUuid); if (!actor || actor.documentName !== "Actor") return freezeDeep([]); const own = game.user.isGM || (actor.testUserPermission as any)?.(game.user, "OWNER") === true || actor.isOwner; return freezeDeep(own ? ["needs.advance", "needs.fulfill", "needs.choice.resolve", ...(game.user.isGM ? ["needs.reset", "needs.configure"] : [])] : []); },
+    }),
+    travel: Object.freeze({
+      modes: () => freezeDeep(structuredClone(TRAVEL_MODE_REGISTRY)), bands: () => freezeDeep(structuredClone(TRAVEL_BAND_REGISTRY)),
+      async get(workflowId: string) {
+        const value = normalizeCampaignState(game.settings.get("witch-iron", CAMPAIGN_SETTING)).travelWorkflows?.find((entry) => entry.workflowId === workflowId);
+        return value ? projectTravel(value, game.user) : undefined;
+      },
+      async preview(workflowId: string) { return this.get(workflowId); },
+      async legalActions(workflowId: string) { const view = await this.get(workflowId); if (!view) return freezeDeep([]); const gm = game.user.isGM && deterministicActiveGm()?.id === game.user.id; const owner = view.participants.some((entry) => entry.representedOwnerUserId === game.user.id); return freezeDeep([...(gm ? ["travel.updatePlan", "travel.commitSupplies", "travel.begin", "travel.encounter.resolve", "travel.arrive", "travel.cancel", "travel.recover"] : []), ...(owner || gm ? ["travel.navigation.submit", "travel.compromise.choose", "travel.shortage.submit", "travel.encounter.roll"] : [])]); },
+    }),
+    terrain: Object.freeze({
+      registry: () => freezeDeep(structuredClone(TERRAIN_REGISTRY)),
+      async get(workflowId: string) {
+        const value = normalizeCampaignState(game.settings.get("witch-iron", CAMPAIGN_SETTING)).terrainWorkflows?.find((entry) => entry.workflowId === workflowId);
+        return value ? projectTerrain(value, game.user) : undefined;
+      },
+      async preview(workflowId: string) { return this.get(workflowId); },
+      async legalActions(workflowId: string) { const view = await this.get(workflowId); if (!view) return freezeDeep([]); const gm = game.user.isGM && deterministicActiveGm()?.id === game.user.id; const owner = view.checkEntries.some((entry) => entry.representedOwnerUserId === game.user.id); return freezeDeep([...(gm ? ["terrain.challenge.updateMethods", "terrain.encounter.roll", "terrain.encounter.markResolved", "terrain.challenge.cancel", "terrain.challenge.recover"] : []), ...(owner || gm ? ["terrain.challenge.submitCheck", "terrain.challenge.chooseOutcome"] : [])]); },
+    }),
+    storms: Object.freeze({
+      registry: () => freezeDeep(structuredClone(STORM_REGISTRY)),
+      listActive: () => freezeDeep((normalizeCampaignState(game.settings.get("witch-iron", CAMPAIGN_SETTING)).activeStorms ?? []).filter((value) => value.status === "active").map((value) => projectStorm(value, game.user))),
+      preview: (stormId: string) => { const value = normalizeCampaignState(game.settings.get("witch-iron", CAMPAIGN_SETTING)).activeStorms?.find((entry) => entry.stormId === stormId); return value ? projectStorm(value, game.user) : undefined; },
+      legalActions: (stormId: string) => { const storm = normalizeCampaignState(game.settings.get("witch-iron", CAMPAIGN_SETTING)).activeStorms?.find((entry) => entry.stormId === stormId); if (!storm) return freezeDeep([]); const gm = game.user.isGM && deterministicActiveGm()?.id === game.user.id; const owner = storm.actionEntries.some((entry) => entry.representedOwnerUserId === game.user.id); return freezeDeep([...(gm ? ["storm.action.start", "storm.harvest.prepare", "storm.harvest.commit", "storm.expire", "storm.correct", "storm.recover"] : []), ...(owner || gm ? ["storm.action.submit", "storm.action.resolveChoice"] : [])]); },
+    }),
+    seasons: Object.freeze({
+      actions: () => freezeDeep(structuredClone(SEASONAL_ACTION_REGISTRY)), events: () => freezeDeep(structuredClone(SEASONAL_EVENT_REGISTRY)),
+      getLedger: () => { const value = normalizeCampaignState(game.settings.get("witch-iron", CAMPAIGN_SETTING)).seasonLedger; return value ? projectSeason(value, game.user) : undefined; },
+      preview: () => { const value = normalizeCampaignState(game.settings.get("witch-iron", CAMPAIGN_SETTING)).seasonLedger; return value ? projectSeason(value, game.user) : undefined; },
+      legalActions: () => { const ledger = normalizeCampaignState(game.settings.get("witch-iron", CAMPAIGN_SETTING)).seasonLedger; const gm = game.user.isGM && deterministicActiveGm()?.id === game.user.id; const owner = ledger?.actorBudgets.some((entry) => entry.representedOwnerUserId === game.user.id); return freezeDeep([...(owner || gm ? ["season.action.declare", "season.action.linkProvider", "season.action.cancel", "season.turn.complete"] : []), ...(gm ? ["season.batch.advance", "season.action.attestManual", "season.transition.prepare", "season.transition.continue", "season.event.roll", "season.event.choose", "season.event.resolveStormMode", "season.transition.recover"] : [])]); },
     }),
     lines: Object.freeze({
       async listVisible() {
@@ -527,11 +605,24 @@ function allResolutionRecords(): import("@witch-iron/contracts").ResolutionRecor
     }) : [];
     return [...(value ? [value] : []), ...embedded];
   });
+  const campaign = normalizeCampaignState(game.settings.get("witch-iron", CAMPAIGN_SETTING));
+  for (const value of [
+    ...(campaign.worldTime?.resolutionRecords ?? []),
+    ...(campaign.travelWorkflows ?? []).flatMap((entry) => entry.resolutionRecords ?? []),
+    ...(campaign.terrainWorkflows ?? []).flatMap((entry) => entry.resolutionRecords ?? []),
+    ...(campaign.activeStorms ?? []).flatMap((entry) => entry.resolutionRecords ?? []),
+    ...(campaign.seasonLedger?.resolutionRecords ?? []),
+    ...(campaign.seasonHistory ?? []).flatMap((entry) => entry.resolutionRecords ?? []),
+  ]) { try { records.push(validateResolutionRecord(value)); } catch { /* Invalid World history remains hidden and fails closed. */ } }
   for (const actor of game.actors ?? []) {
     const effectRecords = (actor as any).system?.effects?.resolutionRecords;
     if (!Array.isArray(effectRecords)) continue;
     for (const entry of effectRecords) {
       try { records.push(validateResolutionRecord(entry)); } catch { /* Invalid domain history stays hidden and fails closed. */ }
+    }
+    const survivalRecords = (actor as any).system?.survival?.resolutionRecords;
+    if (Array.isArray(survivalRecords)) for (const entry of survivalRecords) {
+      try { records.push(validateResolutionRecord(entry)); } catch { /* Invalid survival history remains hidden and fails closed. */ }
     }
   }
   const medical = normalizeMedicalState(game.settings.get("witch-iron", MEDICAL_SETTING));

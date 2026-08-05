@@ -230,6 +230,7 @@ export function buildRuleEvaluationContext(
   const base = {
     schemaVersion: 1 as const, contextId: environment.createId(), builtAt: environment.now(),
     builtByUserId: environment.user.id, actorUuid: actor.uuid,
+    ...(intent.skillContextId ? { skillContextId: intent.skillContextId } : {}),
     ...(intent.targetActorUuid ? { targetActorUuid: intent.targetActorUuid } : {}),
     ...(intent.workflowMessageUuid ? { workflowId: intent.workflowMessageUuid, workflowMessageUuid: intent.workflowMessageUuid } : {}),
     actionId: evaluationKind === "combatProtection" ? "combat.damage" as const
@@ -326,7 +327,7 @@ function optionsFor(intent: CheckIntentV1, actor: FoundryActorDocument): RollOpt
 function validateIntent(actor: FoundryActorDocument, value: CheckIntentV1): CheckIntentV1 {
   if (!value || value.schemaVersion !== 1 || value.actorUuid !== actor.uuid) throw new Error("CHECK_INTENT_ACTOR_MISMATCH");
   const allowedFields = new Set([
-    "schemaVersion", "actorUuid", "actionId", "statId", "targetActorUuid",
+    "schemaVersion", "actorUuid", "actionId", "statId", "skillContextId", "targetActorUuid",
     "workflowMessageUuid", "weaponItemId", "maneuverIds", "calledShot",
     "generalTagChoices", "commitmentIds", "situationalGrantIds",
   ]);
@@ -341,6 +342,7 @@ function validateIntent(actor: FoundryActorDocument, value: CheckIntentV1): Chec
     "quarrel.side", "mob.routSteel", "mob.routLeadership",
   ];
   if (!actions.includes(value.actionId)) throw new Error("CHECK_INTENT_ACTION_INVALID");
+  if (value.skillContextId && (value.actionId !== "general.ability" || !["navigation", "hardship"].includes(value.skillContextId))) throw new Error("CHECK_INTENT_SKILL_CONTEXT_INVALID");
   for (const list of [value.maneuverIds, value.generalTagChoices, value.commitmentIds, value.situationalGrantIds]) {
     if (list && (list.length > 64 || new Set(list).size !== list.length)) throw new Error("CHECK_INTENT_SELECTIONS_INVALID");
   }

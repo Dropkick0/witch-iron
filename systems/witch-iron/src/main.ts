@@ -20,6 +20,8 @@ import { registerRulesState } from "./rules-state.ts";
 import { registerResolutionState } from "./resolution-state.ts";
 import { registerUiFoundation, themeApi } from "./ui-foundation.ts";
 import { registerMonsterQuickInspect } from "./monster-quick-inspect.ts";
+import { registerWorldUi } from "./world-ui.ts";
+import { registerWorldChat } from "./world-chat.ts";
 
 Hooks.once("init", () => {
   registerUiFoundation();
@@ -68,6 +70,8 @@ Hooks.once("init", () => {
   registerCommerceUi();
   registerMedicalAutomation();
   registerMonsterQuickInspect();
+  registerWorldUi();
+  registerWorldChat();
   const api = createSystemApi();
 
   game.witchIron = Object.freeze({ api, themes: themeApi });

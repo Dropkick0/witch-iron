@@ -13,7 +13,7 @@ import type {
 } from "./index.ts";
 import type { MedicalCheckOutcome, MedicalProcedureId, TreatmentPhase } from "./medical.ts";
 
-export type ResolutionDomain = "check" | "combat" | "medical" | "inventory" | "effects";
+export type ResolutionDomain = "check" | "combat" | "medical" | "inventory" | "effects" | "world";
 export type ResolutionLinkRelation =
   | "originated" | "consumed" | "committedCost" | "declaredConsequence"
   | "appliedConsequence" | "compensated" | "recovered" | "inverted"
@@ -30,6 +30,8 @@ export type CheckResolutionInputV1 = {
   kind: "check";
   actorUuid: string;
   actionId: CheckActionId;
+  statId?: import("./index.ts").ActorCheckStatId;
+  skillContextId?: import("./rules.ts").CheckSkillContextId;
   previewId: string;
   contextDigest: string;
   selectedIds: readonly string[];
@@ -125,12 +127,36 @@ export type EffectConsequenceResolutionOutputV1 = {
   action: "created" | "retained" | "removed";
   effectRevisionAfter: string;
 };
+export const WORLD_RESOLUTION_KINDS = Object.freeze([
+  "worldTimeSegment", "needStage", "travelNavigation", "travelShortage",
+  "encounterCheck", "terrainChallenge", "stormAction", "stormHarvest",
+  "seasonalAction", "seasonTransition",
+] as const);
+export type WorldResolutionKindV1 = (typeof WORLD_RESOLUTION_KINDS)[number];
+export type WorldResolutionInputV1 = {
+  kind: WorldResolutionKindV1;
+  operation: string;
+  stateId: string;
+  expectedRevision: number;
+  actorUuids: readonly string[];
+  providerResolutionIds: readonly string[];
+};
+export type WorldResolutionOutputV1 = {
+  kind: WorldResolutionKindV1;
+  stateRevision: number;
+  status: string;
+  resultCode: string;
+  randomRollReceiptIds: readonly string[];
+  relatedResolutionIds: readonly string[];
+};
 export type ResolutionInputSnapshotV1 =
   | CheckResolutionInputV1 | CombatResolutionInputV1 | MedicalResolutionInputV1
-  | InventoryCostResolutionInputV1 | EffectConsequenceResolutionInputV1;
+  | InventoryCostResolutionInputV1 | EffectConsequenceResolutionInputV1
+  | WorldResolutionInputV1;
 export type ResolutionOutputSnapshotV1 =
   | CheckResolutionOutputV1 | CombatResolutionOutputV1 | MedicalResolutionOutputV1
-  | InventoryCostResolutionOutputV1 | EffectConsequenceResolutionOutputV1;
+  | InventoryCostResolutionOutputV1 | EffectConsequenceResolutionOutputV1
+  | WorldResolutionOutputV1;
 
 export const RESOLUTION_AUDIT_REASON_CODES = Object.freeze([
   "userCorrection", "gmCorrection", "resetOriginal", "costCommit",
@@ -182,7 +208,8 @@ export interface ResolutionIndexLocatorV1 {
   documentUuid: string;
   recordPath:
     | "flags.witch-iron.resolution" | "system.combatWorkflow"
-    | "medical.treatmentCase" | "system.inventoryReceipt" | "system.effectReceipt";
+    | "medical.treatmentCase" | "system.inventoryReceipt" | "system.effectReceipt"
+    | "campaign.worldResolution";
   updatedAt: number;
   links: readonly Pick<ResolutionLinkV1, "relation" | "resolutionId">[];
 }

@@ -119,7 +119,19 @@ for (const pack of manifest.packs) {
   }
 }
 
-assert.equal(game.witchIron.api.version, "1.7.0");
+assert.equal(game.witchIron.api.version, "1.8.0");
+assert.equal(typeof game.witchIron.api.worldTime.getState, "function");
+assert.equal(typeof game.witchIron.api.worldTime.previewAdvance, "function");
+assert.equal(typeof game.witchIron.api.needs.preview, "function");
+assert.equal(typeof game.witchIron.api.travel.preview, "function");
+assert.equal(typeof game.witchIron.api.terrain.preview, "function");
+assert.equal(typeof game.witchIron.api.storms.preview, "function");
+assert.equal(typeof game.witchIron.api.seasons.preview, "function");
+assert.equal(typeof game.witchIron.api.needs.get, "function");
+assert.equal(typeof game.witchIron.api.travel.get, "function");
+assert.equal(typeof game.witchIron.api.terrain.get, "function");
+assert.equal(typeof game.witchIron.api.storms.listActive, "function");
+assert.equal(typeof game.witchIron.api.seasons.getLedger, "function");
 assert.equal(typeof game.witchIron.api.combat.workflowForMessage, "function");
 assert.equal(typeof game.witchIron.api.combat.legalActionsForWorkflow, "function");
 assert.equal(typeof game.witchIron.api.combat.resolveDamagePreview, "function");

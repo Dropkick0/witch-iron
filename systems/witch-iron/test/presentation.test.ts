@@ -37,7 +37,7 @@ test("Line Dashboard and Campaign Clock expose the authorized foundation without
   assert.match(line, /Project effect content not yet encoded/); assert.match(line, /Preview only—replacement workflow is not implemented/);
   assert.doesNotMatch(line, /Spend Legacy|Create Replacement|Submit Seasonal Action|Advance Season/);
   assert.doesNotMatch(line, /LEGACY_CONSUMER_NOT_IMPLEMENTED/);
-  assert.match(clock, /^<section\b/); assert.match(clock, /This changes campaign time only|Time changes do not resolve/);
+  assert.match(clock, /^<section\b/); assert.match(clock, /Advance one or more Seasons/);
   assert.match(clock, /Show campaign phase and calendar detail/);
   assert.match(clock, /<strong>Phase:<\/strong> \{\{phaseLabel\}\}/);
   assert.doesNotMatch(css, /\.campaign-clock-panel \.window-content\s*\{[^}]*overflow:\s*visible/);
@@ -285,4 +285,81 @@ test("Check Builder preserves the GM-modified preview revision across its rollin
   assert.match(source, /let sourceRevision = this\.preview\.sourceRevision/u);
   assert.match(source, /sourceRevision = this\.preview\.sourceRevision;[\s\S]*this\.rolling = true/u);
   assert.match(source, /this\.onConfirm\(context, \{ sourceRevision,/u);
+});
+
+test("World operations expose responsive proof surfaces and universal semantic Checks", async () => {
+  const workspace = await readFile(new URL("../templates/world/workspace.hbs", import.meta.url), "utf8");
+  const clock = await readFile(new URL("../templates/campaign/clock.hbs", import.meta.url), "utf8");
+  const hub = await readFile(new URL("../templates/gm-hub/gm-hub.hbs", import.meta.url), "utf8");
+  const chat = await readFile(new URL("../src/world-chat.ts", import.meta.url), "utf8");
+  const app = await readFile(new URL("../src/world-ui.ts", import.meta.url), "utf8");
+  const css = await readFile(new URL("../styles/components/rollout.css", import.meta.url), "utf8");
+  assert.match(clock, /campaign-clock/);
+  for (const surface of ["advance-time-dialog", "actor-needs", "travel-planner", "terrain-challenge", "storm-action", "season-dashboard"]) assert.match(app, new RegExp(surface));
+  assert.match(workspace, /seasonal-event-card/);
+  assert.match(chat, /travel-encounter-card/); assert.match(hub, /World Operations/);
+  for (const action of [
+    "advanceNeed", "fulfillNeed", "resolveNeedChoice", "commitTravelSupplies",
+    "rollTravelCheck", "chooseTravelCompromise", "resolveTravelEncounter", "rollTerrainCheck",
+    "chooseTerrainOutcome", "rollStormCheck", "resolveStormChoice", "linkSeasonProvider",
+    "continueSeasonTransition",
+  ]) assert.match(app, new RegExp(action));
+  assert.match(app, /actionId: "general\.ability"/); assert.match(app, /skillContextId/);
+  assert.match(app, /season\.batch\.advance/);
+  assert.doesNotMatch(app, /campaign\.time\.prepareAdvance/);
+  assert.match(workspace, /Advanced \/ provider link/);
+  assert.match(css, /\.wi-world-workspace/); assert.match(css, /@container[^\n]*wi-world|@media/u);
+});
+
+test("World operations keep Needs manual and reduce campaign time to Season batches", async () => {
+  const workspace = await readFile(new URL("../templates/world/workspace.hbs", import.meta.url), "utf8");
+  const clock = await readFile(new URL("../templates/campaign/clock.hbs", import.meta.url), "utf8");
+  const app = await readFile(new URL("../src/world-ui.ts", import.meta.url), "utf8");
+
+  for (const control of ["Increase Stage", "Fulfill", "Reset Stages"]) assert.match(workspace, new RegExp(control));
+  for (const target of ["Selected Tokens", "One Actor", "All active PCs", "Every Actor on this Scene"]) assert.match(app, new RegExp(target));
+  assert.match(workspace, /Advance Seasons &amp; Send Actions/);
+  assert.match(clock, /data-action="openSeason"[\s\S]*Seasonal Actions/u);
+  assert.match(app, /Hooks\.once\("ready", presentPendingOwnedSeasonTurn\)/u);
+  assert.match(app, /type: "season\.batch\.advance"/);
+  assert.match(app, /async advanceSeasonBatch[\s\S]*const actors = activeDescendantActors\(\)/u);
+  assert.doesNotMatch(app, /async advanceSeasonBatch[\s\S]{0,500}\.filter\(\(entry\) => entry\.type === "descendant"\)/u);
+  assert.match(app, /Hooks\.on\("witchIron\.campaignChanged"[\s\S]*presentPendingOwnedSeasonTurn\(\)/u);
+  assert.match(app, /representedOwnerUserId === game\.user\.id[\s\S]*entry\.status === "open"/u);
+  assert.match(app, /Hooks\.once\("ready", presentPendingOwnedSeasonTurn\)/u);
+  assert.doesNotMatch(workspace, /Continue World Time|Second|Minute|Hour|Day|Week|Month/);
+  assert.doesNotMatch(clock, /pendingCheckpoints|checkpoints remain/);
+  assert.doesNotMatch(workspace, /Begin Exposure/);
+});
+
+test("World workflows present targets, choices, consequences, and next actions without raw implementation language", async () => {
+  const workspace = await readFile(new URL("../templates/world/workspace.hbs", import.meta.url), "utf8");
+  const chat = await readFile(new URL("../src/world-chat.ts", import.meta.url), "utf8");
+  const app = await readFile(new URL("../src/world-ui.ts", import.meta.url), "utf8");
+  const css = await readFile(new URL("../styles/components/rollout.css", import.meta.url), "utf8");
+
+  for (const heading of [">Targets<", ">Choice<", ">Preview<", "What happens next"]) assert.match(workspace, new RegExp(heading));
+  for (const rawInterpolation of [">{{status}}<", ">{{terrainId}}<", ">{{challengeId}}<", ">{{actorUuid}}<", "· {{tokenUuid}}<", ">{{@key}}:"]) assert.doesNotMatch(workspace, new RegExp(rawInterpolation.replace(/[{}]/g, "\\$&")));
+  assert.doesNotMatch(workspace, /name="bandId"|name="lengthCount"/);
+  assert.match(workspace, /name="destination"[\s\S]*name="modeId"[\s\S]*name="durationAmount"[\s\S]*name="durationUnit"/u);
+  assert.match(workspace, /Journey band[\s\S]*Navigation[\s\S]*Rations[\s\S]*Encounter checks/u);
+  assert.match(workspace, /Advanced \/ situational overrides/);
+  assert.match(workspace, /Next:<\/b> \{\{nextConsequence\}\}/);
+  assert.match(app, /statusLabel: travelStatus/); assert.match(app, /statusLabel: terrainStatus/);
+  assert.match(app, /eventEffectLabels\[key\]/); assert.match(chat, /nextStep/);
+  assert.doesNotMatch(chat, /label\(workflow\.status\)|label\(workflow\.challengeId\)/);
+  assert.match(css, /\.wi-workflow-grid/); assert.match(css, /\.wi-target-chips/); assert.match(css, /\.wi-validation-hint/);
+  assert.doesNotMatch(css, /\.wi-primary-action[^}]*display\s*:\s*none/u);
+});
+
+test("Storm active projections omit expired terminal records", async () => {
+  const api = await readFile(new URL("../src/api.ts", import.meta.url), "utf8");
+  assert.match(api, /listActive:[\s\S]*\.filter\(\(value\) => value\.status === "active"\)\.map\(\(value\) => projectStorm/u);
+});
+
+test("persistent GM and player docks can always restore the Campaign Clock", async () => {
+  const hud = await readFile(new URL("../templates/hud/combat-hud.hbs", import.meta.url), "utf8");
+  const app = await readFile(new URL("../src/hud/combat-hud.ts", import.meta.url), "utf8");
+  assert.equal((hud.match(/data-action="openCampaignClock"/g) ?? []).length, 2);
+  assert.match(app, /openCampaignClock\(\) \{ openCampaignClock\(\); \}/u);
 });

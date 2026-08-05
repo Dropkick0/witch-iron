@@ -1,6 +1,7 @@
 import {
   RESOLUTION_CHANGE_REASON_CODES,
   RESOLUTION_RECORD_SCHEMA_VERSION,
+  WORLD_RESOLUTION_KINDS,
   type ResolutionDomain,
   type ResolutionIndexLocatorV1,
   type ResolutionIndexStateV1,
@@ -42,7 +43,7 @@ export function validateResolutionRecord(value: unknown): ResolutionRecordV1 {
   if (record.schemaVersion !== RESOLUTION_RECORD_SCHEMA_VERSION) throw new Error("RESOLUTION_SCHEMA_INVALID");
   boundedId(record.resolutionId); boundedId(record.commandId);
   if (!Number.isSafeInteger(record.revision) || record.revision < 0) throw new Error("RESOLUTION_REVISION_INVALID");
-  if (!["check", "combat", "medical", "inventory", "effects"].includes(record.domain)) throw new Error("RESOLUTION_DOMAIN_INVALID");
+  if (!["check", "combat", "medical", "inventory", "effects", "world"].includes(record.domain)) throw new Error("RESOLUTION_DOMAIN_INVALID");
   if (!["prepared", "provisional", "completed", "compensated", "needsRecovery", "inverted", "superseded"].includes(record.status)) throw new Error("RESOLUTION_STATUS_INVALID");
   for (const numeric of [record.createdAt, record.updatedAt]) if (!Number.isSafeInteger(numeric) || numeric < 0) throw new Error("RESOLUTION_TIME_INVALID");
   validateIds(record.actorUuids); validateIds(record.itemUuids); validateIds(record.eventIds);
@@ -60,6 +61,7 @@ export function validateResolutionRecord(value: unknown): ResolutionRecordV1 {
   const commandPrefixByDomain: Record<ResolutionDomain, readonly string[]> = {
     check: ["check.", "combat.", "mob."], combat: ["combat.", "mob."], medical: ["medical."],
     inventory: ["inventory.", "medical."], effects: ["effect.", "condition.", "injury.", "medical."],
+    world: ["campaign.time.", "worldTime.", "needs.", "travel.", "terrain.", "storm.", "season."],
   };
   const crossDomainResolutionCommands = ["resolution.amend", "resolution.correct"];
   if (!crossDomainResolutionCommands.includes(record.commandType)
@@ -75,8 +77,8 @@ export function validateSnapshot(
   direction: "input" | "output",
 ): void {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("RESOLUTION_SNAPSHOT_INVALID");
-  const kindByDomain = { check: "check", combat: "combat", medical: "medical", inventory: "inventoryCost", effects: "effectConsequence" } as const;
-  if (value.kind !== kindByDomain[domain]) throw new Error("RESOLUTION_SNAPSHOT_DOMAIN_MISMATCH");
+  const kindByDomain = { check: ["check"], combat: ["combat"], medical: ["medical"], inventory: ["inventoryCost"], effects: ["effectConsequence"], world: WORLD_RESOLUTION_KINDS } as const;
+  if (!(kindByDomain[domain] as readonly string[]).includes(value.kind)) throw new Error("RESOLUTION_SNAPSHOT_DOMAIN_MISMATCH");
   const allowed = SNAPSHOT_KEYS[`${domain}:${direction}`];
   if (!allowed) throw new Error("RESOLUTION_SNAPSHOT_INVALID");
   for (const key of Object.keys(value)) if (!allowed.has(key)) throw new Error(`RESOLUTION_SNAPSHOT_FIELD_INVALID:${key}`);
@@ -98,6 +100,8 @@ function validateTypedSnapshot(
   const record = value as unknown as Record<string, unknown>;
   if (value.kind === "check" && direction === "input") {
     boundedId(record.actorUuid); boundedId(record.actionId); boundedId(record.previewId); boundedId(record.contextDigest);
+    if (record.statId !== undefined) boundedId(record.statId);
+    if (record.skillContextId !== undefined && !["navigation", "hardship"].includes(String(record.skillContextId))) throw new Error("RESOLUTION_CHECK_SKILL_CONTEXT_INVALID");
     validateIds(record.selectedIds as readonly string[]);
     if (!["system", "manual"].includes(String(record.originalRollIntent))
       || typeof record.reverse !== "boolean") throw new Error("RESOLUTION_CHECK_INPUT_INVALID");
@@ -157,6 +161,18 @@ function validateTypedSnapshot(
     } else {
       boundedId(record.contributionId); boundedId(record.effectRevisionAfter);
       if (!["created", "retained", "removed"].includes(String(record.action))) throw new Error("RESOLUTION_EFFECT_OUTPUT_INVALID");
+    }
+  } else if ((WORLD_RESOLUTION_KINDS as readonly string[]).includes(value.kind)) {
+    if (direction === "input") {
+      boundedId(record.operation); boundedId(record.stateId);
+      boundedInteger(record.expectedRevision, 0, Number.MAX_SAFE_INTEGER);
+      validateIds(record.actorUuids as readonly string[]);
+      validateIds(record.providerResolutionIds as readonly string[]);
+    } else {
+      boundedInteger(record.stateRevision, 0, Number.MAX_SAFE_INTEGER);
+      boundedId(record.status); boundedId(record.resultCode);
+      validateIds(record.randomRollReceiptIds as readonly string[]);
+      validateIds(record.relatedResolutionIds as readonly string[]);
     }
   }
 }
@@ -274,8 +290,8 @@ export function validateResolutionChangeReason(value: unknown): void {
 
 function validateLocator(locator: ResolutionIndexLocatorV1): void {
   boundedId(locator.resolutionId); boundedId(locator.documentUuid);
-  if (!["check", "combat", "medical", "inventory", "effects"].includes(locator.domain)) throw new Error("RESOLUTION_LOCATOR_DOMAIN_INVALID");
-  if (!["flags.witch-iron.resolution", "system.combatWorkflow", "medical.treatmentCase", "system.inventoryReceipt", "system.effectReceipt"].includes(locator.recordPath)) throw new Error("RESOLUTION_LOCATOR_PATH_INVALID");
+  if (!["check", "combat", "medical", "inventory", "effects", "world"].includes(locator.domain)) throw new Error("RESOLUTION_LOCATOR_DOMAIN_INVALID");
+  if (!["flags.witch-iron.resolution", "system.combatWorkflow", "medical.treatmentCase", "system.inventoryReceipt", "system.effectReceipt", "campaign.worldResolution"].includes(locator.recordPath)) throw new Error("RESOLUTION_LOCATOR_PATH_INVALID");
   validateIds(locator.actorUuids);
   if (locator.links.length > 64) throw new Error("RESOLUTION_LOCATOR_LINKS_INVALID");
 }
@@ -306,7 +322,7 @@ function rejectUnsafe(value: object): void {
 }
 
 const SNAPSHOT_KEYS: Readonly<Record<string, ReadonlySet<string>>> = {
-  "check:input": new Set(["kind", "actorUuid", "actionId", "previewId", "contextDigest", "selectedIds", "originalRollIntent", "reverse", "luckModifier"]),
+  "check:input": new Set(["kind", "actorUuid", "actionId", "statId", "skillContextId", "previewId", "contextDigest", "selectedIds", "originalRollIntent", "reverse", "luckModifier"]),
   "check:output": new Set(["kind", "target", "modifiedTarget", "originalRoll", "roll", "reversed", "naturalHits", "hits", "outcome", "evaluationId"]),
   "combat:input": new Set(["kind", "workflowId", "workflowRevision", "actingAttackerActorUuid", "actingDefenderActorUuid", "attackCheckResolutionId", "responseCheckResolutionId", "protectionEvaluationId", "finalLocation"]),
   "combat:output": new Set(["kind", "status", "availableHits", "finalLocation", "finalDamage", "severity", "injuryItemUuid", "blockedByCover"]),
@@ -316,6 +332,8 @@ const SNAPSHOT_KEYS: Readonly<Record<string, ReadonlySet<string>>> = {
   "inventory:output": new Set(["kind", "itemUuid", "quantityBefore", "quantityAfter", "itemDeleted", "inventoryRevisionAfter"]),
   "effects:input": new Set(["kind", "actorUuid", "effectRevision", "consequenceId", "owningEvaluationId", "conditionId", "minimumRating"]),
   "effects:output": new Set(["kind", "actorUuid", "contributionId", "action", "effectRevisionAfter"]),
+  "world:input": new Set(["kind", "operation", "stateId", "expectedRevision", "actorUuids", "providerResolutionIds"]),
+  "world:output": new Set(["kind", "stateRevision", "status", "resultCode", "randomRollReceiptIds", "relatedResolutionIds"]),
 };
 
 function freeze<T>(value: T): T {

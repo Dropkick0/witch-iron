@@ -14,13 +14,14 @@ import { emptyActorEffectState, hasCompleteAnatomyProjection, manualConditionCon
 import { catalogWeaponMechanics } from "./weapon-catalog.ts";
 import { defaultCombatInstinctProfile, normalizeCombatInstinctProfile } from "./combat-instincts.ts";
 import { defaultMobState, normalizeMobState } from "./mob-state.ts";
-import { CAMPAIGN_SETTING, emptyCampaignState } from "./campaign-state.ts";
+import { CAMPAIGN_SETTING, emptyCampaignState, migrateCampaignStateV1, normalizeCampaignState } from "./campaign-state.ts";
 import { ensureGmHubStore, foundryGmHubStoreEnvironment } from "./gm-hub-store.ts";
 import { defaultInventoryState, normalizeInventoryState } from "./inventory-state.ts";
 import { COMMERCE_SETTING, defaultCommerceState, normalizeCommerceState } from "./commerce-state.ts";
 import { MEDICAL_SETTING, defaultDiseaseData, defaultMedicalState, normalizeDiseaseData, normalizeMedicalState } from "./medical-state.ts";
 import { emptySituationalGrantLedger, normalizeSituationalGrantLedger, SITUATIONAL_GRANT_SETTING } from "./rules-state.ts";
 import { emptyResolutionIndex, normalizeResolutionIndex, RESOLUTION_INDEX_SETTING } from "./resolution-state.ts";
+import { normalizeSurvivalState } from "./survival-state.ts";
 
 const SETTING = "worldSchemaVersion";
 
@@ -37,8 +38,8 @@ export async function runWorldMigrations(): Promise<void> {
     await migrateRulesFoundation();
     return;
   }
-  for (const actor of collectMigratableActors(game.actors ?? [], game.scenes ?? [])) await migrateActorFrom060(actor);
   await migrateCampaignFoundation();
+  for (const actor of collectMigratableActors(game.actors ?? [], game.scenes ?? [])) await migrateActorFrom060(actor);
   await migrateCommerceFoundation();
   await migrateMedicalFoundation();
   await migrateRulesFoundation();
@@ -86,7 +87,12 @@ export async function migrateCommerceFoundation(): Promise<void> {
 
 export async function migrateCampaignFoundation(): Promise<void> {
   const raw = game.settings.get("witch-iron", CAMPAIGN_SETTING) as Record<string, unknown> | undefined;
-  if (raw?.schemaVersion !== 1 || typeof raw.campaignId !== "string" || !raw.campaignId) {
+  if (raw?.schemaVersion === 1) {
+    await game.settings.set("witch-iron", CAMPAIGN_SETTING, migrateCampaignStateV1(raw));
+  } else if (raw?.schemaVersion === 2) {
+    const normalized = normalizeCampaignState(raw);
+    if (JSON.stringify(raw) !== JSON.stringify(normalized)) await game.settings.set("witch-iron", CAMPAIGN_SETTING, normalized);
+  } else if (typeof raw?.campaignId !== "string" || !raw.campaignId) {
     const campaign = emptyCampaignState(foundry.utils.randomID(32));
     if (raw && Object.keys(raw).length) campaign.legacyUnmapped = structuredClone(raw);
     await game.settings.set("witch-iron", CAMPAIGN_SETTING, campaign);
@@ -111,6 +117,12 @@ export function collectMigratableActors(
 
 export async function migrateActorFrom060(actor: FoundryActorDocument): Promise<void> {
   if (actor.type === "line") return;
+  let anchoredAt = 0;
+  try { anchoredAt = normalizeCampaignState(game.settings.get("witch-iron", CAMPAIGN_SETTING)).worldTime?.instant.totalSeconds ?? 0; } catch { /* isolated migration tests have no Campaign setting */ }
+  const survival = normalizeSurvivalState(actor.system.survival, actor.uuid, String(actor.type ?? ""), anchoredAt);
+  if (JSON.stringify(actor.system.survival ?? null) !== JSON.stringify(survival)) {
+    await actor.update({ "system.survival": structuredClone(survival) }); actor.system.survival = structuredClone(survival);
+  }
   if (actor.system.stats?.score !== undefined) {
     const current = actor.system.combatInstincts;
     const migrated = current ? normalizeCombatInstinctProfile(current) : defaultCombatInstinctProfile();
@@ -237,6 +249,12 @@ export async function migrateInventoryFoundation(actor: FoundryActorDocument): P
   }
   for (const item of actor.items) {
     if (!["weapon", "ammunition", "armor", "concoction", "trapping"].includes(item.type)) continue;
+    if (item.name === "Rations, Two Day" || item.system.catalogId === "trapping.rations-two-day") {
+      const supplyPatch: Record<string, unknown> = {};
+      if (item.system.travelSupplySchemaVersion !== 1) supplyPatch["system.travelSupplySchemaVersion"] = 1;
+      if (!Number.isSafeInteger(item.system.travelRationPartialUnits) || Number(item.system.travelRationPartialUnits) < 0 || Number(item.system.travelRationPartialUnits) > 1) supplyPatch["system.travelRationPartialUnits"] = 0;
+      if (Object.keys(supplyPatch).length) { await item.update(supplyPatch); Object.assign(item.system, Object.fromEntries(Object.entries(supplyPatch).map(([key, value]) => [key.replace(/^system\./, ""), value]))); }
+    }
     if (Number(item.system.schemaVersion ?? 0) >= EQUIPMENT_SCHEMA_VERSION && item.system.catalogVersion === "1.3.0") continue;
     const candidates = CANONICAL_TRAPPINGS_CATALOG.filter((entry) => entry.type === item.type && normalizeName(entry.name) === normalizeName(item.name));
     const exact = candidates.length === 1 && highConfidenceMechanicalMatch(item, candidates[0]!);

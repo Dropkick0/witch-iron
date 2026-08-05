@@ -6,6 +6,8 @@ import { createCommandId } from "../ids.ts";
 import { MEDICAL_SETTING, normalizeMedicalState } from "../medical-state.ts";
 import { startAttackWithWeapon } from "../weapon-use.ts";
 import { focusOpenResponsePrompt, isResponsePromptOpen, respondToWorkflowFromSelection } from "../chat/combat-actions.ts";
+import { openWorldSurface, type WorldSurfaceMode } from "../world-ui.ts";
+import { openCampaignClock } from "../campaign-clock.ts";
 
 const ApplicationBase = foundry.applications.api.HandlebarsApplicationMixin(foundry.applications.api.ApplicationV2);
 const CONDITION_DETAILS: Record<string, { icon: string; tooltip: string }> = {
@@ -407,6 +409,22 @@ export class CombatHud extends ApplicationBase {
       focusResponsePrompt() {
         focusOpenResponsePrompt();
       },
+      openWorld(this: CombatHud, _event: PointerEvent, target: HTMLElement) {
+        openWorldSurface((target.dataset.mode ?? "needs") as WorldSurfaceMode);
+      },
+      openCampaignClock() { openCampaignClock(); },
+      async updateNeed(this: CombatHud, _event: PointerEvent, target: HTMLElement) {
+        const actor = this.selectedActor; if (!actor) return;
+        const state = await game.witchIron!.api.needs.get(actor.uuid);
+        const action = target.dataset.needAction === "fulfill" ? "needs.fulfill" : "needs.advance";
+        const result = await game.witchIron!.api.commands.execute({
+          type: action, schemaVersion: 1, commandId: createCommandId(), expectedRevision: state.revision,
+          actorUuid: actor.uuid, needId: String(target.dataset.needId),
+          ...(action === "needs.fulfill" ? { sourceMode: game.user.isGM ? "gmAttested" : "environment" } : {}),
+        } as any);
+        if (!result.ok) ui.notifications.error(result.error ?? "The Need could not be updated.");
+        await this.render(true);
+      },
       async toggleMinimize(this: CombatHud) {
         await game.settings.set("witch-iron", "combatHudMinimized", !game.settings.get("witch-iron", "combatHudMinimized"));
         await this.render(true);
@@ -503,6 +521,15 @@ export class CombatHud extends ApplicationBase {
     if (activeHudDrawer === "responses" && pendingResponses === 0) activeHudDrawer = "";
     const workflowCover = activeWorkflow?.cover;
     const activeCover = workflowCover?.actingDefenderActorUuid === actor?.uuid ? workflowCover : undefined;
+    const worldApi = game.witchIron?.api;
+    let survival: import("@witch-iron/contracts").ActorSurvivalStateV1 | undefined;
+    if (actor && worldApi) { try { survival = await worldApi.needs.get(actor.uuid) as import("@witch-iron/contracts").ActorSurvivalStateV1; } catch { /* permission-safe empty projection */ } }
+    const campaign = worldApi?.campaign.getState();
+    const journey = actor ? (campaign?.travelWorkflows ?? []).find((entry) => !["completed", "cancelled", "compensated"].includes(entry.status) && entry.participants.some((participant) => participant.actorUuid === actor.uuid)) : undefined;
+    const storm = actor ? worldApi?.storms.listActive().find((entry) => entry.actionEntries.some((action) => action.actorUuid === actor.uuid)) : undefined;
+    const seasonLedger = worldApi?.seasons.getLedger();
+    const seasonBudget = actor ? seasonLedger?.actorBudgets.find((entry) => entry.actorUuid === actor.uuid) : undefined;
+    const needWarnings = survival ? Object.values(survival.needs).filter((entry) => entry.currentStage > 0 || entry.pendingChoiceId).length : 0;
     return {
       empty: !actor, scale: game.settings.get("witch-iron", "combatHudScale") === "compact" ? "compact" : "normal",
       isGm: game.user.isGM,
@@ -515,6 +542,11 @@ export class CombatHud extends ApplicationBase {
         ? `${responseRows[0].attackerName} · ${responseRows[0].actionLabel}`
         : "Combat responses",
       hasRecord: Boolean(activeWorkflow),
+      hasNeeds: Boolean(actor), needWarnings,
+      needSummary: survival ? Object.values(survival.needs).map((entry) => ({ id: entry.needId, label: label(entry.needId), stage: entry.currentStage, pending: Boolean(entry.pendingChoiceId), canAdvance: entry.currentStage < 3, canFulfill: entry.currentStage > 0 })) : [],
+      hasJourney: Boolean(journey), journey: journey ? { destination: journey.destination, status: label(journey.status), mode: label(journey.modeId) } : undefined,
+      hasStorm: Boolean(storm), storm: storm ? { name: worldApi?.storms.registry().find((entry) => entry.id === storm.canonicalId)?.label ?? "Storm", status: label(storm.status) } : undefined,
+      hasSeason: Boolean(seasonLedger && seasonBudget), season: seasonLedger && seasonBudget ? { label: `${label(seasonLedger.season)} · Year ${seasonLedger.year}`, majorUsed: seasonBudget.majorUsed, minorUsed: seasonBudget.minorUsed } : undefined,
       actors: this.candidates.map((candidate) => ({ uuid: candidate.uuid, name: candidate.name, selected: candidate.uuid === actor?.uuid })),
       exchangeLabel: activeWorkflow ? label(activeWorkflow.status) : "Ready",
       ...(actor ? buildCombatHudView(actor, this.selectedWeaponItemId, activeCover) : {}),

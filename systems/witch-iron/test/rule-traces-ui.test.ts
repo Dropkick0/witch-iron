@@ -5,7 +5,7 @@ import { renderRuleTraces } from "../src/chat/rule-traces.ts";
 
 test("rule traces render compact expandable, keyboard-native, screen-reader-labeled, escaped explanations", () => {
   const evaluation: RuleEvaluationResultV1 = {
-    schemaVersion: 1, evaluationId: "evaluation-1", registryVersion: "1.7.0",
+    schemaVersion: 1, evaluationId: "evaluation-1", registryVersion: "1.8.0",
     contextId: "context-1", contextDigest: "rules-1", evaluationKind: "check",
     phasesEvaluated: ["contextValidation", "checkTarget", "checkSuccessHits", "finalize"],
     valid: true, final: false, targetDelta: -20, successHitsDelta: 1, protectionAv: 0,

@@ -213,10 +213,11 @@ test("grouped response prompts preserve every request as an ordered queue", asyn
 
 test("visual candidate audit enforces complete, correctly sized, non-duplicate triads and neutral proofs", async () => {
   const audit = await readFile(new URL("../../../scripts/visual-candidate-audit.mjs", import.meta.url), "utf8");
-  assert.match(audit, /expectedScreenshots = exchangeCandidate \? 42 : 135/);
-  assert.match(audit, /expectedTriads = exchangeCandidate \? 14 : 45/);
+  assert.match(audit, /expectedScreenshots = worldCandidate \? 60 : exchangeCandidate \? 42 : 135/);
+  assert.match(audit, /expectedTriads = worldCandidate \? 20 : exchangeCandidate \? 14 : 45/);
   assert.match(audit, /CANONICAL_SURFACE_IDS/);
   assert.match(audit, /EXCHANGE_SURFACE_IDS/);
+  assert.match(audit, /WORLD_SURFACE_IDS/);
   assert.match(audit, /item-weapon-area-setting/);
   assert.match(audit, /review crop surface identity mismatch/);
   assert.match(audit, /review SHA-256 mismatch/);
@@ -231,6 +232,20 @@ test("visual candidate audit enforces complete, correctly sized, non-duplicate t
   assert.match(audit, /applicationContentBox/);
   assert.match(audit, /applicationBoundingBox/);
   assert.match(audit, /duplicate image within triad/);
+  const worldCapture = await readFile(new URL("../../../scripts/capture-1.8-visual-candidate.mjs", import.meta.url), "utf8");
+  assert.match(worldCapture, /auditVisualCandidate\(OUTPUT\)/);
+  assert.match(worldCapture, /__wi180VisualSnapshot/);
+  assert.match(worldCapture, /cleanupFixture/);
+  assert.match(worldCapture, /reviewRelativePath/);
+  assert.match(worldCapture, /screenshots\.length/);
+  assert.match(worldCapture, /rawImplementationTokens/);
+  assert.match(worldCapture, /unexplainedDisabledPrimaries/);
+  assert.match(worldCapture, /editableDerivedInputs/);
+  assert.match(worldCapture, /primaryActionCount/);
+  for (const surfaceId of ["campaign-clock", "advance-time-dialog", "actor-needs", "travel-planner", "travel-encounter-card", "terrain-challenge", "storm-card", "season-dashboard", "seasonal-event-card", "gm-hub-world"]) assert.match(worldCapture, new RegExp(surfaceId));
+  assert.match(audit, /player-facing raw implementation language/);
+  assert.match(audit, /disabled primary action lacks guidance/);
+  assert.match(audit, /commit workflow has no consequence preview/);
   for (const surfaceId of [
     "actor-descendant-overview",
     "gm-hub-conditions",

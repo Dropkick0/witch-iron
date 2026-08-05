@@ -23,6 +23,7 @@ function connect(api: WitchIronSystemApi): void {
     combatInstincts: api.combatInstincts, anatomy: api.anatomy, mobs: api.mobs,
     campaign: api.campaign, lines: api.lines, lineages: api.lineages, projects: api.projects,
     inventory: api.inventory, commerce: api.commerce, medical: api.medical,
+    worldTime: api.worldTime, needs: api.needs, travel: api.travel, terrain: api.terrain, storms: api.storms, seasons: api.seasons,
     gmHub: Object.freeze({
       getAvailability: api.gmHub.getAvailability,
       getProcedureRegistry: api.gmHub.getProcedureRegistry,
@@ -63,6 +64,13 @@ function connect(api: WitchIronSystemApi): void {
             ...structuredClone(proposal),
           });
         },
+        async proposeWorldAction(proposal: {
+          domain: "worldTime" | "needs" | "travel" | "terrain" | "storms" | "seasons";
+          action: string; actorUuids?: readonly string[]; workflowId?: string; note?: string;
+        }) {
+          if (!["worldTime", "needs", "travel", "terrain", "storms", "seasons"].includes(proposal.domain) || !proposal.action.trim()) throw new Error("AI_GM_WORLD_PROPOSAL_INVALID");
+          return readOnlyCopy({ proposalOnly: true, requiresRepresentedUserOrActiveGmConfirmation: true, cannotAttestOrSpendOrChooseOrRecover: true, ...structuredClone(proposal) });
+        },
       async previewGmOperation(command: import("@witch-iron/contracts").GmHubPreviewPrepareCommand) {
         if (!game.user.isGM || command.type !== "gmHub.preview.prepare") throw new Error("AI_GM_MUTATION_NOT_ALLOWED");
         return api.gmHub.preview(command);
@@ -100,6 +108,12 @@ function connect(api: WitchIronSystemApi): void {
       async campaign() {
         return readOnlyCopy(api.campaign.getState());
       },
+      async worldTime() { return readOnlyCopy(api.worldTime.getState()); },
+      async needs(actorUuid: string) { return readOnlyCopy(await api.needs.get(actorUuid)); },
+      async travel(workflowId: string) { const value = await api.travel.get(workflowId); return value ? readOnlyCopy(value) : undefined; },
+      async terrain(workflowId: string) { const value = await api.terrain.get(workflowId); return value ? readOnlyCopy(value) : undefined; },
+      async activeStorms() { return readOnlyCopy(api.storms.listActive()); },
+      async season() { const value = api.seasons.getLedger(); return value ? readOnlyCopy(value) : undefined; },
       async visibleLines(_userId?: string) {
         return readOnlyCopy(await api.lines.listVisible());
       },

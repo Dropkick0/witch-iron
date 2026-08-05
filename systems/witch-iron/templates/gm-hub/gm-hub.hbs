@@ -54,6 +54,15 @@
         </div>
         <p class="hint">Treatment, nightly resolution, rest, end-round hazards, and recovery execute through revisioned medical commands. Open the Actor Medicine tab for treatment, Condition care, and Disease actions.</p>
       </section>
+    {{else if (eq state.activeTab "world")}}
+      <section class="wi-world-command-center" data-wi-surface="gm-hub-world-stage">
+        <header class="wi-task-masthead"><div><p class="wi-eyebrow">Authoritative world state</p><h2>World Operations</h2></div></header>
+        <nav class="wi-stage-rail" aria-label="World operation stages">{{#each worldStages}}<button type="button" data-action="selectWorldStage" data-mode="{{id}}" aria-pressed="{{active}}"><b>{{@index}}</b> {{label}}</button>{{/each}}</nav>
+        <section class="wi-task-stage"><header><h3>{{#each worldStages}}{{#if active}}{{label}}{{/if}}{{/each}}</h3><span>{{worldSummary}}</span></header>
+          <p>Open the focused, resizable workspace for this domain. Only the active stage is shown here; UUIDs, revisions, receipts, corrections, and provider evidence remain in its Advanced / Audit disclosure.</p>
+          <footer class="wi-task-step__action"><button type="button" class="wi-primary-action" data-action="openWorldStage">Open {{#each worldStages}}{{#if active}}{{label}}{{/if}}{{/each}}</button></footer>
+        </section>
+      </section>
     {{else if (eq state.activeTab "history")}}
       <section class="gm-hub-history">
         <header><h2>Immutable Batch History</h2><button type="button" data-action="refreshHistory"><i class="fa-solid fa-rotate"></i> Refresh</button></header>

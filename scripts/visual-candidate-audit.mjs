@@ -69,6 +69,18 @@ export const EXCHANGE_SURFACE_IDS = Object.freeze([
   "chat-combat-exchange-terminal",
   "item-weapon-area-setting",
 ]);
+export const WORLD_SURFACE_IDS = Object.freeze([
+  "campaign-clock",
+  "advance-time-dialog",
+  "actor-needs",
+  "travel-planner",
+  "travel-encounter-card",
+  "terrain-challenge",
+  "storm-card",
+  "season-dashboard",
+  "seasonal-event-card",
+  "gm-hub-world",
+]);
 const EXCHANGE_THEMES = Object.freeze(["witch-iron", "neutral-proof"]);
 const MAX_REPORTED_FAILURES = 100;
 
@@ -138,12 +150,13 @@ export async function auditVisualCandidate(candidateRoot) {
   invariant(manifest.schemaVersion === 2, "manifest schemaVersion must be 2", failures);
   invariant(manifest.capture?.foundryVersion === "14 build 365", "Foundry capture version must be 14 build 365", failures);
   const exchangeCandidate = manifest.capture?.systemVersion === "1.7.0";
-  invariant(exchangeCandidate || manifest.capture?.systemVersion === "1.6.0", "system capture version must be 1.6.0 or 1.7.0", failures);
+  const worldCandidate = manifest.capture?.systemVersion === "1.8.0";
+  invariant(exchangeCandidate || worldCandidate || manifest.capture?.systemVersion === "1.6.0", "system capture version must be 1.6.0, 1.7.0, or 1.8.0", failures);
   invariant(manifest.capture?.browserZoom === "100%", "browser zoom must be 100%", failures);
   invariant(manifest.capture?.devicePixelRatio === 1, "devicePixelRatio must be 1", failures);
-  const expectedSurfaces = exchangeCandidate ? EXCHANGE_SURFACE_IDS : CANONICAL_SURFACE_IDS;
-  const expectedTriads = exchangeCandidate ? 14 : 45;
-  const expectedScreenshots = exchangeCandidate ? 42 : 135;
+  const expectedSurfaces = worldCandidate ? WORLD_SURFACE_IDS : exchangeCandidate ? EXCHANGE_SURFACE_IDS : CANONICAL_SURFACE_IDS;
+  const expectedTriads = worldCandidate ? 20 : exchangeCandidate ? 14 : 45;
+  const expectedScreenshots = worldCandidate ? 60 : exchangeCandidate ? 42 : 135;
   invariant(Array.isArray(manifest.surfaces) && manifest.surfaces.length === expectedSurfaces.length, `exactly ${expectedSurfaces.length} surfaces are required`, failures);
   invariant(Array.isArray(manifest.triads) && manifest.triads.length === expectedTriads, `exactly ${expectedTriads} triads are required`, failures);
   invariant(Array.isArray(manifest.screenshots) && manifest.screenshots.length === expectedScreenshots, `exactly ${expectedScreenshots} primary screenshots are required`, failures);
@@ -177,13 +190,14 @@ export async function auditVisualCandidate(candidateRoot) {
     invariant(typeof entry.state === "string" && entry.state.length > 0, `${label}: missing state`, failures);
     invariant(["normal", "advanced", "debug"].includes(entry.disclosureLevel), `${label}: invalid disclosure level`, failures);
     invariant(typeof entry.sourceRevision === "string" && entry.sourceRevision.length > 0, `${label}: missing source revision`, failures);
-    if (exchangeCandidate) invariant(EXCHANGE_THEMES.includes(entry.themeId), `${label}: invalid or missing themeId`, failures);
-    const key = `${entry.surfaceId}:${exchangeCandidate ? `${entry.themeId}:` : ""}${entry.variant}`;
+    if (exchangeCandidate || worldCandidate) invariant(EXCHANGE_THEMES.includes(entry.themeId), `${label}: invalid or missing themeId`, failures);
+    const themedCandidate = exchangeCandidate || worldCandidate;
+    const key = `${entry.surfaceId}:${themedCandidate ? `${entry.themeId}:` : ""}${entry.variant}`;
     invariant(!screenshotKeys.has(key), `${label}: duplicate manifest entry`, failures);
     screenshotKeys.add(key);
     const inspected = await inspectCapture(root, entry, failures, label);
     if (inspected) {
-      const triadKey = `${entry.surfaceId}:${exchangeCandidate ? entry.themeId : "default"}`;
+      const triadKey = `${entry.surfaceId}:${themedCandidate ? entry.themeId : "default"}`;
       const hashes = triadHashes.get(triadKey) ?? new Set();
       invariant(!hashes.has(inspected.sha256), `${label}: duplicate image within triad`, failures);
       hashes.add(inspected.sha256);
@@ -192,6 +206,19 @@ export async function auditVisualCandidate(candidateRoot) {
     invariant(typeof entry.reviewRelativePath === "string", `${label}: missing cropped review image`, failures);
     invariant(entry.reviewSurfaceId === entry.surfaceId, `${label}: review crop surface identity mismatch`, failures);
     invariant(typeof entry.reviewHeading === "string" && entry.reviewHeading.trim().length > 0, `${label}: review crop has no identifying heading`, failures);
+    if (worldCandidate) {
+      invariant(Array.isArray(entry.uiAudit?.rawImplementationTokens) && entry.uiAudit.rawImplementationTokens.length === 0, `${label}: player-facing raw implementation language`, failures);
+      invariant(entry.uiAudit?.unexplainedDisabledPrimaries === 0, `${label}: disabled primary action lacks guidance`, failures);
+      invariant(entry.uiAudit?.clippedControls === 0, `${label}: controls are clipped outside the surface`, failures);
+      invariant(entry.uiAudit?.horizontalOverflow === false, `${label}: surface requires horizontal scrolling`, failures);
+      invariant(entry.uiAudit?.editableDerivedInputs === 0, `${label}: derived World values remain editable`, failures);
+      if (["travel-planner", "terrain-challenge", "season-dashboard"].includes(entry.surfaceId)) {
+        invariant(entry.uiAudit?.hasTargets === true, `${label}: commit workflow has no target summary`, failures);
+        invariant(entry.uiAudit?.hasPreview === true, `${label}: commit workflow has no consequence preview`, failures);
+        invariant(entry.uiAudit?.hasNextStep === true, `${label}: workflow does not explain what happens next`, failures);
+        invariant(entry.uiAudit?.primaryActionCount === 1, `${label}: workflow must expose exactly one primary action`, failures);
+      }
+    }
     if (entry.reviewRelativePath) {
       try {
         const reviewBytes = await readFile(resolve(root, entry.reviewRelativePath));
@@ -230,23 +257,23 @@ export async function auditVisualCandidate(candidateRoot) {
   }
 
   for (const surfaceId of surfaceIds) {
-    const themes = exchangeCandidate ? EXCHANGE_THEMES : ["default"];
+    const themes = exchangeCandidate || worldCandidate ? EXCHANGE_THEMES : ["default"];
     for (const theme of themes) for (const variant of Object.keys(VARIANTS)) {
-      invariant(screenshotKeys.has(`${surfaceId}:${exchangeCandidate ? `${theme}:` : ""}${variant}`), `${surfaceId}/${theme}: missing ${variant} capture`, failures);
+      invariant(screenshotKeys.has(`${surfaceId}:${exchangeCandidate || worldCandidate ? `${theme}:` : ""}${variant}`), `${surfaceId}/${theme}: missing ${variant} capture`, failures);
     }
     for (const theme of themes) invariant(triadHashes.get(`${surfaceId}:${theme}`)?.size === 3, `${surfaceId}/${theme}: triad does not contain three distinct captures`, failures);
   }
 
-  const triads = new Map((manifest.triads ?? []).map((triad) => [`${triad.surfaceId}:${exchangeCandidate ? triad.themeId : "default"}`, triad]));
+  const triads = new Map((manifest.triads ?? []).map((triad) => [`${triad.surfaceId}:${exchangeCandidate || worldCandidate ? triad.themeId : "default"}`, triad]));
   invariant(triads.size === expectedTriads, "triad surface/theme IDs must be unique", failures);
-  for (const surfaceId of surfaceIds) for (const theme of exchangeCandidate ? EXCHANGE_THEMES : ["default"]) {
+  for (const surfaceId of surfaceIds) for (const theme of exchangeCandidate || worldCandidate ? EXCHANGE_THEMES : ["default"]) {
     const triad = triads.get(`${surfaceId}:${theme}`);
     invariant(triad?.complete === true, `${surfaceId}/${theme}: triad is not marked complete`, failures);
     invariant(JSON.stringify(triad?.variants) === JSON.stringify(Object.keys(VARIANTS)), `${surfaceId}/${theme}: triad variants are incomplete or out of order`, failures);
   }
 
   const neutralProofs = manifest.neutralProofs ?? [];
-  if (!exchangeCandidate) invariant(neutralProofs.length >= 4, "neutralProofs must include the showroom and three proof surfaces", failures);
+  if (!exchangeCandidate && !worldCandidate) invariant(neutralProofs.length >= 4, "neutralProofs must include the showroom and three proof surfaces", failures);
   const neutralIds = new Set();
   for (const entry of neutralProofs) {
     const label = `neutral/${entry.surfaceId ?? "unknown"}`;
@@ -256,7 +283,7 @@ export async function auditVisualCandidate(candidateRoot) {
     neutralIds.add(entry.surfaceId);
     await inspectCapture(root, entry, failures, label);
   }
-  for (const surfaceId of exchangeCandidate ? [] : PROOF_SURFACES) {
+  for (const surfaceId of exchangeCandidate || worldCandidate ? [] : PROOF_SURFACES) {
     invariant(neutralIds.has(surfaceId), `neutral/${surfaceId}: missing required neutral proof`, failures);
   }
 

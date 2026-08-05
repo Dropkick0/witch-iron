@@ -3,6 +3,7 @@ import test from "node:test";
 import { emptyCampaignState } from "../src/campaign-state.ts";
 import { createSystemApi } from "../src/api.ts";
 import { emptyLineState } from "../src/line-state.ts";
+import { seasonStart } from "../src/world-time.ts";
 
 test("Campaign and Line APIs return copied frozen permission-filtered views", async () => {
   const state = emptyLineState("line-1", ["player"]);
@@ -12,7 +13,7 @@ test("Campaign and Line APIs return copied frozen permission-filtered views", as
   const player: any = { id: "player", isGM: false, active: true, targets: new Set() };
   const gm: any = { id: "gm", isGM: true, active: true, targets: new Set() };
   const users: any = Object.assign([player, gm], { get: (id: string) => id === "player" ? player : id === "gm" ? gm : undefined });
-  const campaign = { ...emptyCampaignState("campaign-1"), revision: 1, year: 12, season: "winter" as const, phase: "betweenAdventures" as const };
+  const campaign = { ...emptyCampaignState("campaign-1"), revision: 1, year: 12, season: "winter" as const, phase: "betweenAdventures" as const, worldTime: { schemaVersion: 1 as const, revision: 1, instant: seasonStart(12, "winter", "minute"), transactions: [] } };
   Object.assign(globalThis, {
     game: { user: player, users, actors: [actor], settings: { get: (_namespace: string, key: string) => key === "campaignState" ? campaign : false } },
     foundry: { utils: { randomID: () => "id" } },

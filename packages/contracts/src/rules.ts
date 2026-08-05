@@ -10,7 +10,7 @@ import type {
 export const RULE_DEFINITION_SCHEMA_VERSION = 1 as const;
 export const RULE_EVALUATION_SCHEMA_VERSION = 1 as const;
 export const RESOLUTION_RECORD_SCHEMA_VERSION = 1 as const;
-export const RULE_REGISTRY_VERSION = "1.7.0" as const;
+export const RULE_REGISTRY_VERSION = "1.8.0" as const;
 
 export const RULE_KEYS = Object.freeze([
   "condition.pain.checkTarget",
@@ -91,11 +91,15 @@ export type CheckActionId =
   | "mob.routSteel"
   | "mob.routLeadership";
 
+export type CheckSkillContextId = "navigation" | "hardship";
+
 export interface CheckIntentV1 {
   schemaVersion: 1;
   actorUuid: string;
   actionId: CheckActionId;
   statId?: ActorCheckStatId;
+  /** Stable semantic Skill context; it carries no Rating until Skills are implemented. */
+  skillContextId?: CheckSkillContextId;
   targetActorUuid?: string;
   workflowMessageUuid?: string;
   weaponItemId?: string;
@@ -219,6 +223,7 @@ export interface RuleEvaluationContextV1 {
   builtAt: number;
   builtByUserId: string;
   actorUuid: string;
+  skillContextId?: CheckSkillContextId;
   targetActorUuid?: string;
   workflowId?: string;
   workflowMessageUuid?: string;
@@ -347,7 +352,7 @@ export interface RuleEvaluationTraceV1 {
 export interface RuleEvaluationResultV1 {
   schemaVersion: 1;
   evaluationId: string;
-  registryVersion: "1.7.0";
+  registryVersion: "1.8.0";
   contextId: string;
   contextDigest: string;
   evaluationKind: RuleEvaluationKind;

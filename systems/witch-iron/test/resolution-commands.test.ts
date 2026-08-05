@@ -35,7 +35,7 @@ function fixture() {
     documentName: "Actor", uuid: "Actor.test", name: "Test", type: "descendant",
     isOwner: true, items, testUserPermission: () => true,
     system: {
-      abilities: { muscle: { value: 60, bonus: 6 } },
+      abilities: { muscle: { value: 60, bonus: 6 }, intelligence: { value: 50, bonus: 5 }, robustness: { value: 40, bonus: 4 } },
       conditions: [{ id: "pain", rating: 1 }], effects: { revision: 1 },
       inventory: { revision: 1 }, luck: { value: 10, max: 30 },
     },
@@ -71,9 +71,9 @@ function fixture() {
       return documentUuid;
     },
   });
-  const preview = () => buildCheckIntentPreview(actor, {
+  const preview = (override: Record<string, unknown> = {}) => buildCheckIntentPreview(actor, {
     schemaVersion: 1, actorUuid: actor.uuid, actionId: "combat.weaponAttack",
-    statId: "muscle", weaponItemId: "blade", maneuverIds: ["charge"],
+    statId: "muscle", weaponItemId: "blade", maneuverIds: ["charge"], ...override,
   }, {
     user: { id: "player", isGM: false }, now: () => 100,
     createId: nextId, grantLedger: grants,
@@ -317,6 +317,18 @@ test("check.rollV2 persists one immutable record, replays after cache loss, repa
   const conflict = await f.executor({ ...command, roll: 32 });
   assert.equal(conflict.ok, false);
   assert.match(conflict.error ?? "", /COMMAND_ID_REUSE_CONFLICT/);
+});
+
+test("world Skill context is persisted as semantic Check provenance without inventing a Skill Rating", async () => {
+  clearCheckPreviewCache(); const f = fixture();
+  const preview = f.preview({ actionId: "general.ability", statId: "intelligence", skillContextId: "navigation", weaponItemId: undefined, maneuverIds: undefined });
+  const rolled = await f.executor({ type: "check.rollV2", commandId: "navigation-check", previewId: preview.previewId, sourceRevision: preview.sourceRevision, contextDigest: preview.contextDigest, selectedIds: preview.legalSelections.map((entry) => entry.selectionId), roll: 31 });
+  assert.equal(rolled.ok, true, rolled.error);
+  const record = [...f.records.values()][0]!.record;
+  assert.equal(record.inputSnapshot.kind, "check");
+  if (record.inputSnapshot.kind === "check") { assert.equal(record.inputSnapshot.statId, "intelligence"); assert.equal(record.inputSnapshot.skillContextId, "navigation"); }
+  assert.equal(record.outputSnapshot?.kind, "check");
+  if (record.outputSnapshot?.kind === "check") assert.equal(record.outputSnapshot.hits, 3);
 });
 
 test("check.rollV2 rejects caller-supplied targets, Hits, rule data, and evaluator phases", async () => {

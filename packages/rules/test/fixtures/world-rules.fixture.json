@@ -1,0 +1,48 @@
+{
+  "timeUnits": { "round": 10, "minute": 60, "hour": 3600, "day": 86400, "week": 604800, "month": 2419200, "season": 7257600, "year": 29030400 },
+  "needIds": [
+    "air.minor.short-of-breath", "air.moderate.gasping", "air.major.asphyxiation",
+    "water.minor.thirsty", "water.moderate.parched", "water.major.dehydrated",
+    "food.minor.hungry", "food.moderate.ravenous", "food.major.starving",
+    "sleep.minor.tired", "sleep.moderate.exhausted", "sleep.major.corpse-like",
+    "light.minor.dim", "light.moderate.dark", "light.major.pitch-black"
+  ],
+  "travelModes": ["on-foot", "mounted", "coach", "ship"],
+  "navigationBands": ["days", "weeks", "months"],
+  "rationRequirements": {
+    "tiny": [1, 2, 4], "small": [2, 4, 8], "medium": [4, 8, 16],
+    "large": [8, 16, 32], "huge": [16, 32, 64], "gigantic": [32, 64, 128]
+  },
+  "shortageDiseases": ["gravelhack", "dysentery", "rotfever"],
+  "encounterBands": [1, 2, 3],
+  "terrain": [
+    { "id": "bygorr-forests", "challenges": ["minor", "moderate", "major"], "encounters": 6 },
+    { "id": "corvis-alleys", "challenges": ["minor", "moderate", "major"], "encounters": 6 },
+    { "id": "dominus-quarters", "challenges": ["minor", "moderate", "major"], "encounters": 6 },
+    { "id": "furnos-mountains", "challenges": ["minor", "moderate", "major"], "encounters": 6 },
+    { "id": "minera-swamps", "challenges": ["minor", "moderate", "major"], "encounters": 6 },
+    { "id": "nox-caves", "challenges": ["minor", "moderate", "major"], "encounters": 6 },
+    { "id": "thonjun-seas", "challenges": ["minor", "moderate", "major"], "encounters": 6 },
+    { "id": "ynir-fields", "challenges": ["minor", "moderate", "major"], "encounters": 6 }
+  ],
+  "stormDurations": ["passing", "hunting", "settled"],
+  "stormActions": ["shelter", "pressThrough", "protect", "fight", "castCraftSurgery", "appease", "defy", "harvest"],
+  "storms": [
+    { "id": "blue-wind", "gem": "Sapphire", "failures": 3 },
+    { "id": "brown-wind", "gem": "Amber", "failures": 3 },
+    { "id": "yellow-wind", "gem": "Topaz", "failures": 3 },
+    { "id": "green-wind", "gem": "Jade", "failures": 3 },
+    { "id": "gray-wind", "gem": "Obsidian", "failures": 3 },
+    { "id": "purple-wind", "gem": "Amethyst", "failures": 3 },
+    { "id": "red-wind", "gem": "Ruby", "failures": 3 },
+    { "id": "white-wind", "gem": "Diamond", "failures": 3 }
+  ],
+  "seasonalActions": ["train", "recover-trauma", "work-project", "season-travel", "field-heir", "retire", "fit-prosthesis", "indulge-vice", "shop", "craft", "contacts-errands"],
+  "seasonalEvents": [
+    "spring.1", "summer.1", "autumn.1", "winter.1", "spring.2", "summer.2", "autumn.2", "winter.2",
+    "spring.3", "summer.3", "autumn.3", "winter.3", "spring.4", "summer.4", "autumn.4", "winter.4",
+    "spring.5", "summer.5", "autumn.5", "winter.5", "spring.6", "summer.6", "autumn.6", "winter.6",
+    "spring.7", "summer.7", "autumn.7", "winter.7", "spring.8", "summer.8", "autumn.8", "winter.8",
+    "spring.9", "summer.9", "autumn.9", "winter.9", "spring.10", "summer.10", "autumn.10", "winter.10"
+  ]
+}

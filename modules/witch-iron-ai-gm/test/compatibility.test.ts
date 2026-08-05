@@ -13,7 +13,7 @@ test("missing Groq credentials fail before any network request", async () => {
   } finally { globalThis.fetch = previous; }
 });
 
-test("compatible 1.7.0 contracts enable the isolated AI boundary", async () => {
+test("compatible 1.8.0 contracts enable the isolated AI boundary", async () => {
   const hooks = new Map<string, (...args: any[]) => unknown>();
   const sourceCover = { phase: "awaitingCoverReview", proposals: [{ proposalId: "proposal-1" }] };
   const sourceProfile = { executionMode: "propose", coverPolicy: { mode: "none" } };
@@ -24,7 +24,7 @@ test("compatible 1.7.0 contracts enable the isolated AI boundary", async () => {
   const sourceLine = { actorUuid: "Actor.line", state: { heirs: 2, unlockedLineages: [{ lineageId: "witch", gmAuditNote: "secret" }] }, legalActions: [] };
   const sourceShop = { actorUuid: "Actor.pc", valid: true, lines: [{ lineId: "buy", gmAuditNote: "secret" }] };
   const api: any = {
-    version: "1.7.0",
+    version: "1.8.0",
     combat: { workflowForMessage() {}, legalActionsForWorkflow() {}, async coverViewForWorkflow() { return sourceCover; } },
     combatInstincts: { async profileForActor() { return sourceProfile; }, async proposalForWorkflow() { return sourceProposal; } },
     anatomy: { profileForActor() {}, legalActionsForActor() {} },
@@ -35,6 +35,10 @@ test("compatible 1.7.0 contracts enable the isolated AI boundary", async () => {
       async getFormation() { return sourceFormation; },
     },
     campaign: { getState() { return sourceCampaign; } },
+    worldTime: { getState() { return { revision: 1, instant: { year: 1, season: "winter" } }; } },
+    needs: { async get() { return { revision: 1, needs: {} }; } },
+    travel: { async get() { return undefined; } }, terrain: { async get() { return undefined; } },
+    storms: { listActive() { return []; } }, seasons: { getLedger() { return undefined; } },
     inventory: { async get() { return {}; } },
     commerce: {
       async previewShop() { return sourceShop; },
@@ -62,7 +66,7 @@ test("compatible 1.7.0 contracts enable the isolated AI boundary", async () => {
   await import(`../src/main.ts?compatible=${Date.now()}`);
   hooks.get("ready")?.();
   const boundary: any = (globalThis as any).game.witchIronAiGm;
-  assert.equal(boundary.version, "1.7.0"); assert.equal(boundary.compatible, true);
+  assert.equal(boundary.version, "1.8.0"); assert.equal(boundary.compatible, true);
   assert.equal(boundary.mutationToolsEnabled, true); assert.notEqual(boundary.system, api);
   assert.equal(boundary.system.commands, undefined);
   assert.equal(typeof boundary.system.combat.workflowForMessage, "function");
@@ -87,6 +91,9 @@ test("compatible 1.7.0 contracts enable the isolated AI boundary", async () => {
   assert.notEqual(shop, sourceShop); assert.equal(Object.isFrozen(shop), true); assert.equal(shop.lines[0].gmAuditNote, undefined);
   await assert.rejects(() => boundary.tools.submitProposal({ type: "line.legacy.correct" }), /AI_GM_MUTATION_NOT_ALLOWED/);
   await assert.rejects(() => boundary.tools.submitProposal({ type: "commerce.shop.commit" }), /AI_GM_MUTATION_NOT_ALLOWED/);
+  await assert.rejects(() => boundary.tools.submitProposal({ type: "worldTime.prepareAdvance" }), /AI_GM_MUTATION_NOT_ALLOWED/);
+  const worldProposal = await boundary.tools.proposeWorldAction({ domain: "travel", action: "prepare a journey", actorUuids: ["Actor.pc"] });
+  assert.equal(worldProposal.proposalOnly, true); assert.equal(worldProposal.cannotAttestOrSpendOrChooseOrRecover, true);
   const proposalResult = await boundary.tools.submitProposal({ type: "line.lineage.proposeUnlock", commandId: "p", lineActorUuid: "Actor.line", expectedRevision: 0, lineageId: "academic" });
   assert.equal(proposalResult.ok, true);
   const tradeProposal = await boundary.tools.submitProposal({ type: "commerce.trade.propose", commandId: "trade" });
@@ -115,6 +122,6 @@ test("incompatible contracts expose a clear error with mutation tools disabled",
     hooks.get("ready")?.();
     const boundary: any = (globalThis as any).game.witchIronAiGm;
     assert.equal(boundary.compatible, false); assert.equal(boundary.mutationToolsEnabled, false);
-    assert.match(boundary.compatibilityError, /requires API 1.7.0/); assert.equal(errors.length, 1);
+    assert.match(boundary.compatibilityError, /requires API 1.8.0/); assert.equal(errors.length, 1);
   } finally { console.error = previous; }
 });

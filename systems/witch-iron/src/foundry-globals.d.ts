@@ -198,6 +198,7 @@ declare const JournalEntry: {
 declare const canvas: {
   tokens: { controlled: Array<{ actor?: FoundryActorDocument }>; placeables: Array<{ actor?: FoundryActorDocument; isTargeted?: boolean; [key: string]: any }> };
   grid?: { size?: number };
+  scene?: { name?: string };
 };
 
 declare const PIXI: any;

@@ -40,6 +40,10 @@
       <div data-drawer-panel="record" data-wi-surface="drawer-combat-record">
         <div class="wi-dock-readiness"><strong>{{exchangeLabel}}</strong><span>{{#if hasRecord}}Current combat workflow{{else}}No active combat workflow{{/if}}</span></div>
       </div>
+      <div data-drawer-panel="needs"><div class="wi-dock-readiness wi-dock-needs">{{#each needSummary}}<span><strong>{{label}}</strong> Stage {{stage}}{{#if pending}} · Choice required{{/if}}<span class="wi-inline-controls"><button type="button" data-action="updateNeed" data-need-action="advance" data-need-id="{{id}}" {{#unless canAdvance}}disabled{{/unless}}>Increase Stage</button><button type="button" data-action="updateNeed" data-need-action="fulfill" data-need-id="{{id}}" {{#unless canFulfill}}disabled{{/unless}}>Fulfill</button></span></span>{{/each}}</div><button type="button" data-action="openWorld" data-mode="needs">Open Full Needs</button></div>
+      <div data-drawer-panel="journey"><div class="wi-dock-readiness">{{#if journey}}<strong>{{journey.destination}}</strong><span>{{journey.mode}} · {{journey.status}}</span>{{else}}<span>No active Journey</span>{{/if}}</div><button type="button" data-action="openWorld" data-mode="travel">Open Travel</button></div>
+      <div data-drawer-panel="storm"><div class="wi-dock-readiness">{{#if storm}}<strong>{{storm.name}}</strong><span>{{storm.status}}</span>{{else}}<span>No active Storm action</span>{{/if}}</div><button type="button" data-action="openWorld" data-mode="storm">Open Storms</button></div>
+      <div data-drawer-panel="season"><div class="wi-dock-readiness">{{#if season}}<strong>{{season.label}}</strong><span>Major {{season.majorUsed}} · Minor {{season.minorUsed}}</span>{{else}}<span>No open Seasonal Action ledger</span>{{/if}}</div><button type="button" data-action="openWorld" data-mode="season">Open Seasons</button></div>
     </section>
 
   {{#unless empty}}
@@ -51,12 +55,17 @@
       <button type="button" data-dock-drawer data-drawer="gear" aria-pressed="{{eq activeDrawer "gear"}}"><i class="fa-solid fa-toolbox"></i><span>Gear</span></button>
       {{#if pendingResponses}}<button type="button" data-dock-drawer data-drawer="responses" aria-pressed="{{eq activeDrawer "responses"}}"><i class="fa-solid fa-reply"></i><span>Responses</span><b>{{pendingResponses}}</b></button>{{/if}}
       <button type="button" data-dock-drawer data-drawer="record" aria-pressed="{{eq activeDrawer "record"}}"><i class="fa-solid fa-scroll"></i><span>Record</span></button>
+      {{#if hasNeeds}}<button type="button" data-dock-drawer data-drawer="needs" aria-pressed="{{eq activeDrawer "needs"}}"><i class="fa-solid fa-bowl-food"></i><span>Needs</span>{{#if needWarnings}}<b>{{needWarnings}}</b>{{/if}}</button>{{/if}}
+      {{#if hasJourney}}<button type="button" data-dock-drawer data-drawer="journey" aria-pressed="{{eq activeDrawer "journey"}}"><i class="fa-solid fa-route"></i><span>Journey</span></button>{{/if}}
+      {{#if hasStorm}}<button type="button" data-dock-drawer data-drawer="storm" aria-pressed="{{eq activeDrawer "storm"}}"><i class="fa-solid fa-cloud-bolt"></i><span>Storm</span></button>{{/if}}
+      {{#if hasSeason}}<button type="button" data-dock-drawer data-drawer="season" aria-pressed="{{eq activeDrawer "season"}}"><i class="fa-solid fa-calendar-days"></i><span>Season</span></button>{{/if}}
     </nav>
   {{/unless}}
 
   <div class="wi-action-dock__core{{#if empty}} is-empty{{/if}}">
     {{#if empty}}
       <span class="wi-empty-state"><i class="fa-solid fa-crosshairs" aria-hidden="true"></i><strong>No combatant selected.</strong><span>{{#if isGm}}Select a Token to bind the GM dock.{{else}}Select an owned Token or assign a character.{{/if}}</span></span>
+      <button type="button" data-action="openCampaignClock" aria-label="Open Campaign Clock" title="Open Campaign Clock"><i class="fa-solid fa-calendar-days" aria-hidden="true"></i></button>
     {{else}}
       <div class="wi-action-dock__core-left">
         <img src="{{actorImg}}" alt="Portrait of {{actorName}}">
@@ -67,6 +76,7 @@
       <div class="wi-action-dock__core-right">
         <div class="wi-action-dock__weapon"><strong>{{weapon.name}}</strong><span>Damage {{weapon.effectiveDamage}} · Wear {{weapon.wear}}/{{weapon.wearMaximum}}</span></div>
         {{#if isMob}}<button type="button" class="wi-primary-action" data-action="startMobAttack" {{#if mob.routed}}disabled{{/if}}>Mob Attack</button><button type="button" data-action="cycleMobFormation" title="Cycle visual formation"><i class="fa-solid fa-people-group"></i></button>{{else}}{{#each primaryActions}}<button type="button" class="wi-primary-action" data-action="{{action}}" data-kind="{{kind}}" data-item-id="{{itemId}}" {{#if disabled}}disabled{{/if}}>{{label}}</button>{{/each}}{{/if}}
+        <button type="button" data-action="openCampaignClock" aria-label="Open Campaign Clock" title="Open Campaign Clock"><i class="fa-solid fa-calendar-days" aria-hidden="true"></i></button>
         <button type="button" data-action="openActor" aria-label="Open {{actorName}} sheet"><i class="fa-solid fa-user"></i></button>
         <button type="button" class="wi-action-dock__minimize-toggle" aria-label="{{#if minimized}}Expand Witch Iron dock{{else}}Minimize Witch Iron dock{{/if}}" title="{{#if minimized}}Expand Witch Iron dock{{else}}Minimize Witch Iron dock{{/if}}">
           <i class="fa-solid {{#if minimized}}fa-chevron-up{{else}}fa-chevron-down{{/if}}" aria-hidden="true"></i>
