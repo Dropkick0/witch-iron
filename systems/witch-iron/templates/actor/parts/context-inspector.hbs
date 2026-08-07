@@ -2,7 +2,7 @@
 <details class="wi-context-inspector-drawer" open>
   <summary>Context inspector</summary>
   <div class="wi-context-inspector-drawer__content">
-  {{#if (eq activeInspectorTask "overview")}}
+  <div data-inspector-task="overview" {{#unless (eq activeInspectorTask "overview")}}hidden{{/unless}}>
     <header><p class="wi-eyebrow">Context inspector</p><h2>Character Details</h2></header>
     <section>
       <h3>Current state</h3>
@@ -14,9 +14,9 @@
       </dl>
     </section>
     {{#if isDescendant}}<details class="wi-local-disclosure"><summary>Biography &amp; details</summary><textarea name="system.biography" rows="10" {{#unless editable}}disabled{{/unless}}>{{system.biography}}</textarea></details>{{/if}}
-  {{/if}}
+  </div>
 
-  {{#if (eq activeInspectorTask "equipment")}}
+  <div data-inspector-task="equipment" {{#unless (eq activeInspectorTask "equipment")}}hidden{{/unless}}>
     <header><p class="wi-eyebrow">Context inspector</p><h2>Selected Gear</h2></header>
     {{#if inspectorWeapon}}
       <section class="wi-inspector-feature">
@@ -32,9 +32,9 @@
         {{#if inspectorWeapon.usableForAttack}}<button type="button" class="wi-primary-action" data-action="startAttack" data-item-id="{{inspectorWeapon.itemId}}">Attack</button>{{/if}}
       </section>
     {{else}}<p class="wi-empty-state"><strong>No equipped Weapon.</strong><span>Select an Item row to inspect its full sheet.</span></p>{{/if}}
-  {{/if}}
+  </div>
 
-  {{#if (eq activeInspectorTask "medicine")}}
+  <div data-inspector-task="medicine" {{#unless (eq activeInspectorTask "medicine")}}hidden{{/unless}}>
     <header><p class="wi-eyebrow">Context inspector</p><h2>Care Summary</h2></header>
     <dl class="wi-inspector-facts">
       <div><dt>Active medical Injuries</dt><dd>{{medicine.injuries.length}}</dd></div>
@@ -42,7 +42,17 @@
       <div><dt>Treatment Cases</dt><dd>{{medicine.treatmentCases.length}}</dd></div>
     </dl>
     <p>Select an Injury, Disease, or treatment row to open its authoritative details.</p>
-  {{/if}}
+  </div>
+  <div data-inspector-task="casting" {{#unless (eq activeInspectorTask "casting")}}hidden{{/unless}}>
+    <header><p class="wi-eyebrow">Context inspector</p><h2>Casting Summary</h2></header>
+    <dl class="wi-inspector-facts">
+      <div><dt>Magick</dt><dd>{{casting.magick.effectiveMaximum}} dice</dd></div>
+      <div><dt>Faith</dt><dd>{{casting.faith.effectiveMaximum}} dice</dd></div>
+      <div><dt>Known Powers</dt><dd>{{casting.spells.length}} Spells · {{casting.miracles.length}} Miracles</dd></div>
+      <div><dt>Prepared</dt><dd>{{casting.memorizationPolicy.spellCapacity}} Spell · {{casting.memorizationPolicy.miracleCapacity}} Miracle capacity</dd></div>
+    </dl>
+    <p>The Casting workspace remains independently scrollable while this inspector is open.</p>
+  </div>
   </div>
 </details>
 </aside>

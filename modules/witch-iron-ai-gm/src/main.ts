@@ -23,6 +23,7 @@ function connect(api: WitchIronSystemApi): void {
     combatInstincts: api.combatInstincts, anatomy: api.anatomy, mobs: api.mobs,
     campaign: api.campaign, lines: api.lines, lineages: api.lineages, projects: api.projects,
     inventory: api.inventory, commerce: api.commerce, medical: api.medical,
+    casting: api.casting,
     worldTime: api.worldTime, needs: api.needs, travel: api.travel, terrain: api.terrain, storms: api.storms, seasons: api.seasons,
     gmHub: Object.freeze({
       getAvailability: api.gmHub.getAvailability,
@@ -70,6 +71,17 @@ function connect(api: WitchIronSystemApi): void {
         }) {
           if (!["worldTime", "needs", "travel", "terrain", "storms", "seasons"].includes(proposal.domain) || !proposal.action.trim()) throw new Error("AI_GM_WORLD_PROPOSAL_INVALID");
           return readOnlyCopy({ proposalOnly: true, requiresRepresentedUserOrActiveGmConfirmation: true, cannotAttestOrSpendOrChooseOrRecover: true, ...structuredClone(proposal) });
+        },
+        async proposeSpontaneousPower(proposal: {
+          actorUuid: string;
+          channel: "magick" | "faith";
+          affiliationId: string;
+          intent: string;
+          minimumBand: 0 | 5 | 10 | 15 | 20 | 25 | 30 | 35 | 40 | 45 | 50;
+          power: import("@witch-iron/contracts").PowerItemDataV1;
+        }) {
+          if (!proposal.actorUuid || !proposal.intent.trim() || ![0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50].includes(proposal.minimumBand)) throw new Error("AI_GM_CASTING_PROPOSAL_INVALID");
+          return readOnlyCopy({ proposalOnly: true, requiresRepresentedUserOrActiveGmConfirmation: true, cannotRollApproveSpendRecoverOrAttest: true, ...structuredClone(proposal) });
         },
       async previewGmOperation(command: import("@witch-iron/contracts").GmHubPreviewPrepareCommand) {
         if (!game.user.isGM || command.type !== "gmHub.preview.prepare") throw new Error("AI_GM_MUTATION_NOT_ALLOWED");
@@ -150,6 +162,10 @@ function connect(api: WitchIronSystemApi): void {
       async medicalTreatmentPreview(command: import("@witch-iron/contracts").MedicalTreatmentProposeCommand) {
         return readOnlyCopy(await api.medical.previewTreatment(command));
       },
+      async castingProfile(actorUuid: string) { return readOnlyCopy(await api.casting.getProfile(actorUuid)); },
+      async castingWorkflow(messageUuid: string) { const value = await api.casting.getWorkflow(messageUuid); return value ? readOnlyCopy(value) : undefined; },
+      async castingPrecedents() { return readOnlyCopy(await api.casting.listPrecedents()); },
+      async castingReference() { return readOnlyCopy(await api.casting.listReferenceContent()); },
       async gmHubAvailability() {
         return readOnlyCopy(await api.gmHub.getAvailability());
       },

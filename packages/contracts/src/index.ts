@@ -39,6 +39,7 @@ import type {
   ResolutionRecordV1,
 } from "./resolution.ts";
 import type { WitchIronWorldApiV1, WorldCommand, WorldTimeStateV1 } from "./world.ts";
+import type { CastingCommandEnvelopeV1, CastingCommandKindV1, CastingProfileV1, CastingWorkflowRecordV1, CastingWorldStateV1, PowerItemDataV1, SpontaneousPrecedentV1 } from "./casting.ts";
 
 export * from "./gm-hub.ts";
 export * from "./inventory.ts";
@@ -47,13 +48,14 @@ export * from "./medical.ts";
 export * from "./rules.ts";
 export * from "./resolution.ts";
 export * from "./world.ts";
+export * from "./casting.ts";
 
-export const WITCH_IRON_API_VERSION = "1.8.0" as const;
+export const WITCH_IRON_API_VERSION = "1.9.0" as const;
 export const EQUIPMENT_SCHEMA_VERSION = 5 as const;
 export const INJURY_SCHEMA_VERSION = 2 as const;
 export const ACTOR_EFFECT_SCHEMA_VERSION = 2 as const;
 export const ACTOR_ANATOMY_SCHEMA_VERSION = 1 as const;
-export const WORLD_SCHEMA_VERSION = 15 as const;
+export const WORLD_SCHEMA_VERSION = 16 as const;
 export const COMBAT_WORKFLOW_SCHEMA_VERSION = 4 as const;
 export const COMBAT_INSTINCT_SCHEMA_VERSION = 1 as const;
 export const CHECK_SETUP_SCHEMA_VERSION = 3 as const;
@@ -477,7 +479,7 @@ export interface ActorEffectState {
 }
 export interface LegalActionDescriptor {
   id: string;
-  commandType: WitchIronCommand["type"];
+  commandType: WitchIronCommand["type"] | CastingCommandKindV1;
   actorUuid: string;
   label: string;
   constraints: Readonly<Record<string, unknown>>;
@@ -1816,6 +1818,17 @@ export interface WitchIronSystemApi {
   inventory: WitchIronInventoryApiV1;
   commerce: WitchIronCommerceApiV1;
   medical: WitchIronMedicalApiV1;
+  casting: {
+    getProfile(actorUuid: string): Promise<Readonly<CastingProfileV1>>;
+    getPower(itemUuid: string): Promise<Readonly<PowerItemDataV1> | undefined>;
+    getWorkflow(messageUuid: string): Promise<Readonly<CastingWorkflowRecordV1> | undefined>;
+    getLegalActions(actorUuid: string, tokenUuid?: string): Promise<readonly CastingCommandEnvelopeV1["kind"][]>;
+    preview(command: CastingCommandEnvelopeV1): Promise<Readonly<Record<string, unknown>>>;
+    execute(command: CastingCommandEnvelopeV1): Promise<CommandResult>;
+    getWorldState(): Promise<Readonly<CastingWorldStateV1>>;
+    listPrecedents(filters?: Readonly<Record<string, unknown>>): Promise<readonly Readonly<SpontaneousPrecedentV1>[]>;
+    listReferenceContent(filters?: Readonly<Record<string, unknown>>): Promise<Readonly<Record<string, unknown>>>;
+  };
   gmHub: WitchIronGmHubApiV1;
   commands: {
     execute(command: WitchIronCommand): Promise<CommandResult>;

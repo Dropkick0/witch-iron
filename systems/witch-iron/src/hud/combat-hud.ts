@@ -1,4 +1,4 @@
-import { HIT_LOCATIONS, type ActorCombatProfile, type CombatCoverSnapshot, type CombatWorkflowRecord, type HitLocation, type RatedCondition } from "@witch-iron/contracts";
+import { HIT_LOCATIONS, type ActorCombatProfile, type CastingCommandEnvelopeV1, type CastingWorkflowRecordV1, type CombatCoverSnapshot, type CombatWorkflowRecord, type HitLocation, type RatedCondition } from "@witch-iron/contracts";
 import { buildActorCombatProfile } from "../combat-profile.ts";
 import { buildActorAnatomyProfile } from "../anatomy-profile.ts";
 import { buildMobProjection, normalizeMobState } from "../mob-state.ts";
@@ -8,6 +8,8 @@ import { startAttackWithWeapon } from "../weapon-use.ts";
 import { focusOpenResponsePrompt, isResponsePromptOpen, respondToWorkflowFromSelection } from "../chat/combat-actions.ts";
 import { openWorldSurface, type WorldSurfaceMode } from "../world-ui.ts";
 import { openCampaignClock } from "../campaign-clock.ts";
+import { openCastingDialog } from "../casting-dialog.ts";
+import { buildCastingProfile } from "../casting-profile.ts";
 
 const ApplicationBase = foundry.applications.api.HandlebarsApplicationMixin(foundry.applications.api.ApplicationV2);
 const CONDITION_DETAILS: Record<string, { icon: string; tooltip: string }> = {
@@ -185,6 +187,135 @@ function isVisibleGeometryElement(element: HTMLElement): boolean {
 
 export interface CombatHudActorCandidate { readonly uuid: string; readonly name: string; readonly img?: string; readonly actor: FoundryActorDocument }
 export interface CombatHudTokenRef { readonly sceneId: string; readonly tokenId: string }
+
+export interface HudCastingWorkflowEntry {
+  readonly messageUuid: string;
+  readonly record: CastingWorkflowRecordV1;
+}
+
+export interface HudCastingControl {
+  readonly castingInstanceId: string;
+  readonly messageUuid: string;
+  readonly workflowId: string;
+  readonly revision: number;
+  readonly actorUuid: string;
+  readonly tokenUuid: string;
+  readonly itemUuid: string;
+  readonly powerName: string;
+  readonly kindLabel: string;
+  readonly tokenLabel: string;
+  readonly actorLabel?: string;
+  readonly progress: number;
+  readonly castingHits: number;
+  readonly statusLabel: string;
+  readonly primaryKind: "casting.roll" | "casting.continue";
+  readonly primaryLabel: string;
+  readonly stopKind: "casting.cancel" | "casting.endIncomplete";
+  readonly canChannel: boolean;
+}
+
+export interface HudRecentCasting {
+  readonly castingInstanceId: string;
+  readonly messageUuid: string;
+  readonly workflowId: string;
+  readonly revision: number;
+  readonly actorUuid: string;
+  readonly tokenUuid: string;
+  readonly powerName: string;
+  readonly tokenLabel: string;
+  readonly actorLabel?: string;
+  readonly progress: number;
+  readonly castingHits: number;
+  readonly statusLabel: string;
+  readonly statusTone: "success" | "warning" | "danger" | "neutral";
+}
+
+const HUD_CASTING_PROGRESS_STATUSES = new Set<CastingWorkflowRecordV1["status"]>(["awaitingCastingRoll", "awaitingContinuation"]);
+const HUD_CASTING_TERMINAL_STATUSES = new Set<CastingWorkflowRecordV1["status"]>(["completed", "endedIncomplete", "failedAllOnes", "cancelled", "compensated"]);
+
+/**
+ * Project the progress controls for listed Powers only. The persistent
+ * ChatMessage remains the authoritative document, while the exact caster
+ * Token plus workflow ID forms a stable per-cast identity for the dock.
+ */
+export function buildHudCastingControls(
+  entries: readonly HudCastingWorkflowEntry[],
+  actorUuid: string,
+  tokenUuid?: string,
+): readonly HudCastingControl[] {
+  return Object.freeze(entries
+    .filter(({ record }) => record.castingMode === "listedExtended"
+      && record.casterActorUuid === actorUuid
+      && (!tokenUuid || record.casterTokenUuid === tokenUuid)
+      && HUD_CASTING_PROGRESS_STATUSES.has(record.status))
+    .map(({ messageUuid, record }) => Object.freeze({
+      castingInstanceId: `${record.casterTokenUuid}:${record.workflowId}`,
+      messageUuid,
+      workflowId: record.workflowId,
+      revision: record.revision,
+      actorUuid: record.casterActorUuid,
+      tokenUuid: record.casterTokenUuid,
+      itemUuid: record.sourceItemUuid,
+      powerName: record.powerSnapshot.name,
+      kindLabel: record.powerSnapshot.kind === "spell" ? "Spell" : "Miracle",
+      tokenLabel: record.casterTokenLabel,
+      ...(record.casterTokenLabel !== record.casterActorLabel ? { actorLabel: record.casterActorLabel } : {}),
+      progress: record.accumulatedTotal,
+      castingHits: record.castingHits,
+      statusLabel: record.status === "awaitingCastingRoll" ? (record.rollReceipts.length ? "Ready for the next Check" : "Ready for the first Check") : "Continue or end this Casting",
+      primaryKind: record.status === "awaitingCastingRoll" ? "casting.roll" as const : "casting.continue" as const,
+      primaryLabel: record.status === "awaitingCastingRoll" ? "Roll Casting Check" : "Continue Casting",
+      stopKind: record.rollReceipts.length ? "casting.endIncomplete" as const : "casting.cancel" as const,
+      canChannel: record.status === "awaitingContinuation" && record.powerSnapshot.kind === "spell" && record.backlashSteps > 0,
+    })));
+}
+
+/**
+ * Keep one compact terminal result visible after the Token's controls are
+ * removed. This is presentation-only: the ChatMessage remains authoritative
+ * and no terminal workflow can regain an action through this projection.
+ */
+export function buildHudRecentCasting(
+  entries: readonly HudCastingWorkflowEntry[],
+  actorUuid: string,
+  tokenUuid?: string,
+): HudRecentCasting | undefined {
+  const entry = entries.find(({ record }) => record.castingMode === "listedExtended"
+    && record.casterActorUuid === actorUuid
+    && (!tokenUuid || record.casterTokenUuid === tokenUuid)
+    && HUD_CASTING_TERMINAL_STATUSES.has(record.status));
+  if (!entry) return undefined;
+  const { messageUuid, record } = entry;
+  let presentation: readonly [string, HudRecentCasting["statusTone"]];
+  switch (record.status) {
+    case "completed": presentation = ["Casting Complete", "success"]; break;
+    case "endedIncomplete": presentation = ["Casting Ended", "warning"]; break;
+    case "failedAllOnes": presentation = ["Casting Failed", "danger"]; break;
+    case "cancelled": presentation = ["Casting Cancelled", "neutral"]; break;
+    case "compensated": presentation = ["Casting Recovered", "warning"]; break;
+    default: return undefined;
+  }
+  return Object.freeze({
+    castingInstanceId: `${record.casterTokenUuid}:${record.workflowId}`,
+    messageUuid,
+    workflowId: record.workflowId,
+    revision: record.revision,
+    actorUuid: record.casterActorUuid,
+    tokenUuid: record.casterTokenUuid,
+    powerName: record.powerSnapshot.name,
+    tokenLabel: record.casterTokenLabel,
+    ...(record.casterTokenLabel !== record.casterActorLabel ? { actorLabel: record.casterActorLabel } : {}),
+    progress: record.accumulatedTotal,
+    castingHits: record.castingHits,
+    statusLabel: presentation[0],
+    statusTone: presentation[1],
+  });
+}
+
+function hudTokenUuid(token: any): string | undefined {
+  const uuid = token?.document?.uuid ?? token?.uuid;
+  return typeof uuid === "string" && uuid ? uuid : undefined;
+}
 
 export function parseCombatHudTokenRef(value: unknown): CombatHudTokenRef | undefined {
   if (typeof value !== "string" || !value) return undefined;
@@ -384,6 +515,46 @@ export class CombatHud extends ApplicationBase {
         const itemId = target.dataset.itemId;
         if (actor && itemId) await startAttackWithWeapon(actor, itemId);
       },
+      async castPower(this: CombatHud, _event: PointerEvent, target: HTMLElement) {
+        const actor = this.selectedActor; const item = actor?.items.get(String(target.dataset.itemId ?? ""));
+        if (actor && item && (item.type === "spell" || item.type === "miracle")) await openCastingDialog(actor, item.id, target);
+      },
+      async progressCasting(this: CombatHud, _event: PointerEvent, target: HTMLElement) {
+        const row = target.closest<HTMLElement>("[data-casting-instance-id]");
+        const kind = target.dataset.castingKind as CastingCommandEnvelopeV1["kind"] | undefined;
+        if (!row || !kind || !["casting.roll", "casting.continue", "casting.channel", "casting.cancel", "casting.endIncomplete"].includes(kind)) return;
+        const execute = async (commandKind: CastingCommandEnvelopeV1["kind"], revision: number, payload: Record<string, unknown> = {}) => game.witchIron!.api.casting.execute({
+          schemaVersion: 1,
+          commandId: createCommandId(),
+          kind: commandKind,
+          representedUserId: game.user.id,
+          workflowMessageUuid: String(row.dataset.messageUuid ?? ""),
+          expectedWorkflowRevision: revision,
+          actorUuid: String(row.dataset.actorUuid ?? ""),
+          tokenUuid: String(row.dataset.tokenUuid ?? ""),
+          itemUuid: String(row.dataset.itemUuid ?? ""),
+          payload,
+        });
+        target.setAttribute("aria-busy", "true");
+        target.setAttribute("disabled", "");
+        try {
+          let result = await execute(kind, Number(row.dataset.workflowRevision ?? 0), kind === "casting.cancel" || kind === "casting.endIncomplete" ? { confirm: true } : {});
+          // Continue is a single token-facing action: advance the validated
+          // workflow and immediately roll the next Check from its new revision.
+          if (result.ok && kind === "casting.continue") {
+            const continued = (result.data as { workflow?: CastingWorkflowRecordV1 } | undefined)?.workflow;
+            if (!continued) throw new Error("The continued Casting did not return its authoritative state.");
+            result = await execute("casting.roll", continued.revision);
+          }
+          if (!result.ok) ui.notifications.error(result.error ?? "The Casting action failed.");
+        } catch (error) {
+          ui.notifications.error(error instanceof Error ? error.message : "The Casting action failed.");
+        } finally {
+          target.removeAttribute("aria-busy");
+          target.removeAttribute("disabled");
+          await this.render(true);
+        }
+      },
       async progressWeapon(this: CombatHud, _event: PointerEvent, target: HTMLElement) {
         const actor = this.selectedActor;
         const itemId = target.dataset.itemId;
@@ -486,11 +657,13 @@ export class CombatHud extends ApplicationBase {
       && orderedControlled.some((token: any) =>
         String(token?.id ?? token?.document?.id ?? "") === storedRef.tokenId);
     this.candidates = tokenHudActors(orderedControlled, null, game.user.isGM);
+    let retainedTokenUuid: string | undefined;
     if (this.candidates.length === 0 && storedRef?.sceneId === currentSceneId) {
       const token = await fromUuid(`Scene.${storedRef.sceneId}.Token.${storedRef.tokenId}`).catch(() => null) as any;
       const lastActor = token?.documentName === "Token" ? token.actor : null;
       if (lastActor?.documentName === "Actor" && (game.user.isGM || lastActor.isOwner)) {
         this.candidates = tokenHudActors([{ actor: lastActor }], null, game.user.isGM);
+        retainedTokenUuid = hudTokenUuid(token);
       }
     }
     if (this.candidates.length === 0 && !game.user.isGM) {
@@ -502,6 +675,8 @@ export class CombatHud extends ApplicationBase {
     const actor = this.selectedActor;
     if (!actor) activeHudDrawer = "";
     const actorUuid = actor?.uuid;
+    const selectedControlledToken = actor ? orderedControlled.find((token: any) => token?.actor?.uuid === actor.uuid) : undefined;
+    const castingTokenUuid = hudTokenUuid(selectedControlledToken) ?? retainedTokenUuid;
     const workflowMessages = [...(game.messages ?? [])].reverse()
       .map((message) => ({ messageUuid: message.uuid, record: message.flags.witchIron?.combatWorkflow }))
       .filter((entry): entry is { messageUuid: string; record: CombatWorkflowRecord } => Boolean(entry.record));
@@ -530,6 +705,13 @@ export class CombatHud extends ApplicationBase {
     const seasonLedger = worldApi?.seasons.getLedger();
     const seasonBudget = actor ? seasonLedger?.actorBudgets.find((entry) => entry.actorUuid === actor.uuid) : undefined;
     const needWarnings = survival ? Object.values(survival.needs).filter((entry) => entry.currentStage > 0 || entry.pendingChoiceId).length : 0;
+    const castingProfile = actor ? buildCastingProfile(actor) : undefined;
+    const castingPowers = actor ? [...actor.items].filter((item) => (item.type === "spell" || item.type === "miracle") && item.system.configurationStatus === "configured").map((item) => ({ itemId: item.id, name: item.name, kind: item.type, castingHits: Number(item.system.castingHits ?? 0), available: castingProfile?.visiblePowerIds.includes(String(item.system.canonicalId ?? "")) || game.user.isGM })) : [];
+    const castingWorkflowMessages = [...(game.messages ?? [])].reverse()
+      .map((message) => ({ messageUuid: message.uuid, record: (message as any).flags?.witchIron?.castingWorkflow as CastingWorkflowRecordV1 | undefined }))
+      .filter((entry): entry is HudCastingWorkflowEntry => Boolean(entry.record));
+    const activeCastings = actor ? buildHudCastingControls(castingWorkflowMessages, actor.uuid, castingTokenUuid) : [];
+    const recentCasting = actor ? buildHudRecentCasting(castingWorkflowMessages, actor.uuid, castingTokenUuid) : undefined;
     return {
       empty: !actor, scale: game.settings.get("witch-iron", "combatHudScale") === "compact" ? "compact" : "normal",
       isGm: game.user.isGM,
@@ -543,6 +725,7 @@ export class CombatHud extends ApplicationBase {
         : "Combat responses",
       hasRecord: Boolean(activeWorkflow),
       hasNeeds: Boolean(actor), needWarnings,
+      hasCasting: castingPowers.length > 0 || activeCastings.length > 0 || Boolean(recentCasting), castingPowers, castingProfile, activeCastings, recentCasting,
       needSummary: survival ? Object.values(survival.needs).map((entry) => ({ id: entry.needId, label: label(entry.needId), stage: entry.currentStage, pending: Boolean(entry.pendingChoiceId), canAdvance: entry.currentStage < 3, canFulfill: entry.currentStage > 0 })) : [],
       hasJourney: Boolean(journey), journey: journey ? { destination: journey.destination, status: label(journey.status), mode: label(journey.modeId) } : undefined,
       hasStorm: Boolean(storm), storm: storm ? { name: worldApi?.storms.registry().find((entry) => entry.id === storm.canonicalId)?.label ?? "Storm", status: label(storm.status) } : undefined,

@@ -22,6 +22,7 @@ import { registerUiFoundation, themeApi } from "./ui-foundation.ts";
 import { registerMonsterQuickInspect } from "./monster-quick-inspect.ts";
 import { registerWorldUi } from "./world-ui.ts";
 import { registerWorldChat } from "./world-chat.ts";
+import { registerCastingCardActions } from "./chat/casting-actions.ts";
 
 Hooks.once("init", () => {
   registerUiFoundation();
@@ -60,6 +61,7 @@ Hooks.once("init", () => {
   registerActorSheets();
   registerItemSheets();
   registerCombatCardActions();
+  registerCastingCardActions();
   registerCombatHud();
   registerMigrations();
   registerEffectStateGuards();
@@ -96,6 +98,15 @@ Hooks.on("preCreateActor", (_actor: FoundryActorDocument, source: Record<string,
   if (source.type === "line" && !source.flags?.witchIron?.createdByLineCommand) {
     ui.notifications.error("Create Lines through the Witch Iron Campaign Clock so identity, ownership, and audit state are initialized safely.");
     return false;
+  }
+  return undefined;
+});
+
+Hooks.on("preCreateItem", (_item: FoundryItemDocument, source: Record<string, any>) => {
+  if (source.type === "spell" || source.type === "miracle") {
+    source.system ??= {};
+    source.system.kind = source.type;
+    source.system.name = String(source.name ?? source.system.name ?? "Unconfigured Power");
   }
   return undefined;
 });

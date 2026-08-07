@@ -2,7 +2,7 @@
   "id": "witch-iron",
   "title": "Witch Iron",
   "description": "The official Foundry VTT system for Witch Iron.",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "compatibility": {
     "minimum": "14",
     "verified": "14.365"
@@ -22,6 +22,7 @@
     "styles/components/foundation.css",
     "styles/components/prototypes.css",
     "styles/components/rollout.css"
+    ,"styles/components/casting.css"
   ],
   "languages": [
     {
@@ -58,7 +59,9 @@
   "packs": [
     { "name": "witch-iron-trappings", "label": "Witch Iron Trappings", "type": "Item", "path": "packs/witch-iron-trappings", "system": "witch-iron" },
     { "name": "witch-iron-services", "label": "Witch Iron Services", "type": "Item", "path": "packs/witch-iron-services", "system": "witch-iron" },
-    { "name": "witch-iron-qualities", "label": "Witch Iron Qualities", "type": "Item", "path": "packs/witch-iron-qualities", "system": "witch-iron" }
+    { "name": "witch-iron-qualities", "label": "Witch Iron Qualities", "type": "Item", "path": "packs/witch-iron-qualities", "system": "witch-iron" },
+    { "name": "witch-iron-spells", "label": "Witch Iron Spells", "type": "Item", "path": "packs/witch-iron-spells", "system": "witch-iron" },
+    { "name": "witch-iron-miracles", "label": "Witch Iron Miracles", "type": "Item", "path": "packs/witch-iron-miracles", "system": "witch-iron" }
   ],
   "gridDistance": 5,
   "gridUnits": "ft",

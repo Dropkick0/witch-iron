@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { collectMigratableActors, migrateActorFrom060, migrateCampaignFoundation, migrateInventoryFoundation, migrateLegacyInjuryData, migrateLegacyMobState, migrateLegacyWeaponData, migrateMedicalFoundation, migrateRulesFoundation } from "../src/migrations.ts";
+import { collectMigratableActors, migrateActorCasting, migrateActorFrom060, migrateCampaignFoundation, migrateInventoryFoundation, migrateLegacyInjuryData, migrateLegacyMobState, migrateLegacyWeaponData, migrateMedicalFoundation, migratePowerItem, migrateRulesFoundation } from "../src/migrations.ts";
 import { emptyActorEffectState, manualConditionContribution } from "../src/effect-state.ts";
 import { defaultCombatInstinctProfile, normalizeCombatInstinctProfile } from "../src/combat-instincts.ts";
 import { defaultCommerceState, normalizeCommerceState } from "../src/commerce-state.ts";
@@ -460,4 +460,20 @@ test("1.0 migration initializes one unconfigured Campaign, preserves legacy cont
   } finally {
     (globalThis as any).game = priorGame; (globalThis as any).foundry = priorFoundry;
   }
+});
+
+test("1.9 Actor Casting migration preserves Descendant ratings and gives NPCs explicit zero ratings", async () => {
+  const updates: Record<string, unknown>[] = [];
+  const npc: any = { uuid: "Actor.npc", type: "npc", system: { magick: 77, faith: 66 }, items: [], async update(changes: Record<string, unknown>) { updates.push(structuredClone(changes)); } };
+  await migrateActorCasting(npc);
+  assert.deepEqual(npc.system.castingRatings, { magick: 0, faith: 0 });
+  assert.equal(npc.system.casting.schemaVersion, 1); assert.equal(npc.system.magick, 77); assert.equal(npc.system.faith, 66);
+  const count = updates.length; await migrateActorCasting(npc); assert.equal(updates.length, count);
+});
+
+test("1.9 Power migration maps one exact canonical name and preserves unmatched legacy data fail closed", async () => {
+  const canonical: any = { uuid: "Item.canonical", type: "spell", name: "Thunderstrike", system: { description: "old prose" }, async update(changes: Record<string, unknown>) { for (const [key, value] of Object.entries(changes)) if (key.startsWith("system.")) canonical.system[key.slice(7)] = structuredClone(value); } };
+  await migratePowerItem(canonical); assert.equal(canonical.system.configurationStatus, "configured"); assert.equal(canonical.system.canonicalId, "blue.crosswind.thunderstrike");
+  const legacy: any = { uuid: "Item.legacy", type: "miracle", name: "Homebrew Prayer", system: { description: "Do not parse me", arbitrary: 9 }, async update(changes: Record<string, unknown>) { for (const [key, value] of Object.entries(changes)) if (key.startsWith("system.")) legacy.system[key.slice(7)] = structuredClone(value); } };
+  await migratePowerItem(legacy); assert.equal(legacy.system.configurationStatus, "needsConfiguration"); assert.deepEqual(legacy.system.legacy.original, { description: "Do not parse me", arbitrary: 9 }); assert.deepEqual(legacy.system.effects, []);
 });

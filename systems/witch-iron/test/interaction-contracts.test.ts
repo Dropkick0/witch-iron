@@ -202,6 +202,10 @@ test("interaction certification separates deterministic contracts, sidebar clien
   assert.match(sidebarGuide, /exactly matches its own pre-reload fingerprint/);
   assert.match(audit, /FOUNDRY_GM_PASSWORD/);
   assert.match(audit, /FOUNDRY_PLAYER_PASSWORD/);
+  assert.match(audit, /version: "1\.9\.0"/);
+  assert.match(audit, /Witch-Iron-1\.9\.0-Interaction-Audit/);
+  assert.doesNotMatch(audit, /api\?\.version === "1\.8\.0"/);
+  assert.match(audit, /hasSeasonQueue/);
   assert.match(audit, /page\.mouse\.down\(\)/);
   assert.match(audit, /page\.keyboard\.press/);
   assert.match(audit, /surface: \{ id: "campaign-clock"/);

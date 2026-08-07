@@ -99,11 +99,13 @@ const distRoot = process.env.WITCH_IRON_BUILD_OUT
 await import(`${new URL("scripts/witch-iron.js", distRoot).href}?smoke=${Date.now()}`);
 await hooks.get("init")?.();
 const manifest = JSON.parse(await readFile(new URL("system.json", distRoot), "utf8"));
-assert.deepEqual(manifest.packs.map((pack) => pack.name), ["witch-iron-trappings", "witch-iron-services", "witch-iron-qualities"]);
+assert.deepEqual(manifest.packs.map((pack) => pack.name), ["witch-iron-trappings", "witch-iron-services", "witch-iron-qualities", "witch-iron-spells", "witch-iron-miracles"]);
 const expectedPackCounts = {
   "witch-iron-trappings": 152,
   "witch-iron-services": 14,
   "witch-iron-qualities": 42,
+  "witch-iron-spells": 57,
+  "witch-iron-miracles": 48,
 };
 for (const pack of manifest.packs) {
   const packUrl = new URL(`${pack.path}/`, distRoot);
@@ -119,7 +121,7 @@ for (const pack of manifest.packs) {
   }
 }
 
-assert.equal(game.witchIron.api.version, "1.8.0");
+assert.equal(game.witchIron.api.version, "1.9.0");
 assert.equal(typeof game.witchIron.api.worldTime.getState, "function");
 assert.equal(typeof game.witchIron.api.worldTime.previewAdvance, "function");
 assert.equal(typeof game.witchIron.api.needs.preview, "function");
@@ -138,9 +140,9 @@ assert.equal(typeof game.witchIron.api.combat.resolveDamagePreview, "function");
 assert.equal(game.witchIron.api.combat.resolveMobDamage({ bodies: 21, netDamage: 10 }).remainingBodies, 19);
 assert.equal(game.witchIron.api.combat.sizeModifier("gigantic"), 10);
 assert.deepEqual(Object.keys(CONFIG.Actor.dataModels), ["descendant", "npc", "line"]);
-assert.deepEqual(Object.keys(CONFIG.Item.dataModels), ["weapon", "ammunition", "armor", "concoction", "trapping", "service", "injury", "disease"]);
+assert.deepEqual(Object.keys(CONFIG.Item.dataModels), ["weapon", "ammunition", "armor", "concoction", "trapping", "service", "injury", "disease", "spell", "miracle"]);
 assert.equal(sheets.length, 3);
-assert.equal(itemSheets.length, 5);
+assert.equal(itemSheets.length, 6);
 assert.equal(sheets[0].namespace, "witch-iron");
 assert.equal(game.witchIron.api.lineages.list().length, 29);
 assert.equal(game.witchIron.api.projects.list().length, 29);

@@ -14,10 +14,10 @@ const config = {
   gmPassword: args.gmPassword ?? process.env.FOUNDRY_GM_PASSWORD ?? "",
   playerPassword: args.playerPassword ?? process.env.FOUNDRY_PLAYER_PASSWORD ?? "",
   browser: args.browser ?? process.env.CHROME_PATH ?? "C:/Program Files/Google/Chrome/Application/chrome.exe",
-  evidence: path.resolve(args.evidence ?? process.env.WI_UI_AUDIT_DIR ?? path.join(ROOT, "..", "Witch-Iron-1.8.0-Interaction-Audit")),
-  version: "1.8.0",
+  evidence: path.resolve(args.evidence ?? process.env.WI_UI_AUDIT_DIR ?? path.join(ROOT, "..", "Witch-Iron-1.9.0-Interaction-Audit")),
+  version: "1.9.0",
 };
-const runId = `wi-161-${Date.now()}-${randomUUID().slice(0, 8)}`;
+const runId = `wi-190-${Date.now()}-${randomUUID().slice(0, 8)}`;
 const commitSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: ROOT, encoding: "utf8" }).trim();
 const report = new UiInteractionReport({ outputDirectory: config.evidence, runId, commitSha });
 await report.initialize();
@@ -321,6 +321,7 @@ async function auditWorldWorkflowSurface(surface, mode) {
       hasTargets: normalizedText.includes("targets"),
       hasPreview: normalizedText.includes("preview"),
       hasNextStep: /what happens next|next:|next consequence|next\b/.test(normalizedText),
+      hasSeasonQueue: normalizedText.includes("advance seasons & send actions") && normalizedText.includes("your season"),
       horizontalOverflow: root.scrollWidth > root.clientWidth + 1,
       escapedControls: controls.filter((control) => control.left < bounds.left - 1 || control.right > bounds.right + 1).length,
       editableDerivedInputs: visible('[name="bandId"],[name="lengthCount"],[name="navigationHits"],[name="encounterChecks"],[name="rationUnits"]')
@@ -334,12 +335,17 @@ async function auditWorldWorkflowSurface(surface, mode) {
   assert(!result.horizontalOverflow, `${mode} has horizontal overflow.`);
   assert(result.escapedControls === 0, `${mode} has ${result.escapedControls} controls outside its surface.`);
   assert(result.editableDerivedInputs.length === 0, `${mode} exposes editable derived values: ${result.editableDerivedInputs.join(", ")}.`);
-  if (["time", "travel", "terrain", "storm", "season"].includes(mode)) {
+  if (["time", "travel", "terrain", "storm"].includes(mode)) {
     assert(result.hasTargets, `${mode} is missing its Targets stage. Visible text: ${result.text.slice(0, 500)}`);
     assert(result.hasPreview, `${mode} is missing its Preview stage. Visible text: ${result.text.slice(0, 500)}`);
     assert(result.hasNextStep, `${mode} is missing next-action guidance.`);
     assert(result.primaryActionCount === 1, `${mode} exposes ${result.primaryActionCount} primary actions instead of one.`);
     assert(result.disabledPrimaryCount === 0 || result.guidance.length > 0, `${mode} disables its primary action without guidance.`);
+  }
+  if (mode === "season") {
+    assert(result.hasSeasonQueue, "Season does not expose the GM advance action and independent player queue.");
+    assert(result.primaryActionCount >= 1 && result.primaryActionCount <= 2, `season exposes ${result.primaryActionCount} primary actions instead of the campaign action and optional owned-Actor action.`);
+    assert(result.disabledPrimaryCount === 0 || result.guidance.length > 0, "season disables its primary action without guidance.");
   }
   if (mode === "needs") {
     assert(result.needRatings >= 5, "Needs does not show all five ratings.");
@@ -428,8 +434,8 @@ async function auditWorldOutcomeTransitions(gmPage, playerPage, runIdValue) {
     fingerprintBeforeReload = await worldOutcomeFingerprint(gmPage, prepared.ids);
     await Promise.all([gmPage.reload({ waitUntil: "domcontentloaded" }), playerPage.reload({ waitUntil: "domcontentloaded" })]);
     await Promise.all([
-      gmPage.waitForFunction(() => game?.ready === true && game.witchIron?.api?.version === "1.8.0"),
-      playerPage.waitForFunction(() => game?.ready === true && game.witchIron?.api?.version === "1.8.0"),
+      gmPage.waitForFunction(() => game?.ready === true && game.witchIron?.api?.version === "1.9.0"),
+      playerPage.waitForFunction(() => game?.ready === true && game.witchIron?.api?.version === "1.9.0"),
     ]);
     [gmFingerprint, playerFingerprint] = await Promise.all([
       worldOutcomeFingerprint(gmPage, prepared.ids), worldOutcomeFingerprint(playerPage, prepared.ids),
@@ -447,8 +453,8 @@ async function auditWorldOutcomeTransitions(gmPage, playerPage, runIdValue) {
     }, prepared.snapshot);
     await Promise.all([gmPage.reload({ waitUntil: "domcontentloaded" }), playerPage.reload({ waitUntil: "domcontentloaded" })]);
     await Promise.all([
-      gmPage.waitForFunction(() => game?.ready === true && game.witchIron?.api?.version === "1.8.0"),
-      playerPage.waitForFunction(() => game?.ready === true && game.witchIron?.api?.version === "1.8.0"),
+      gmPage.waitForFunction(() => game?.ready === true && game.witchIron?.api?.version === "1.9.0"),
+      playerPage.waitForFunction(() => game?.ready === true && game.witchIron?.api?.version === "1.9.0"),
     ]);
   }
   const restored = await gmPage.evaluate(async (snapshot) => {

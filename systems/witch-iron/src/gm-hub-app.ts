@@ -19,6 +19,8 @@ import { notifyUiError } from "./ui-errors.ts";
 import { CANONICAL_INJURY_REGISTRY, injuryTargetLabel } from "@witch-iron/rules";
 import { bindContextualConditionLocations } from "./ui-interactions.ts";
 import { openWorldSurface, type WorldSurfaceMode } from "./world-ui.ts";
+import { openPrecedentBrowser } from "./spontaneous-power-app.ts";
+import { activateSidebarTab } from "./sidebar-navigation.ts";
 
 const Base = foundry.applications.api.HandlebarsApplicationMixin(foundry.applications.api.ApplicationV2);
 const SETTING = "gmHubClientState";
@@ -82,6 +84,25 @@ export class GmOperationsHub extends Base {
         const actor = canvas.tokens.controlled[0]?.actor;
         if (!actor) return ui.notifications.warn("Select one Actor Token before opening Medicine.");
         actor.sheet?.render(true);
+      },
+      async openCastingPrecedents() { await openPrecedentBrowser(canvas.tokens.controlled[0]?.actor); },
+      async reviewCasting(_event: PointerEvent, target: HTMLElement) {
+        const messageUuid = String(target.dataset.messageUuid ?? "");
+        const message = await fromUuid(messageUuid).catch(() => null);
+        if (message?.documentName !== "ChatMessage") return ui.notifications.warn("This Casting record is no longer available.");
+        const messageId = message.uuid.split(".").at(-1) ?? "";
+        await activateSidebarTab((ui as any).sidebar, "chat");
+        await new Promise<void>((resolve) => globalThis.requestAnimationFrame(() => resolve()));
+        document.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(messageId)}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+        ui.notifications.info("Casting record opened in Chat.");
+      },
+      async recoverCasting(this: GmOperationsHub, _event: PointerEvent, target: HTMLElement) {
+        const messageUuid = String(target.dataset.messageUuid ?? ""); const document = await fromUuid(messageUuid);
+        const workflow = document?.documentName === "ChatMessage" ? (document as any).flags?.witchIron?.castingWorkflow : undefined;
+        if (!workflow || workflow.status !== "needsRecovery") return ui.notifications.warn("This Casting no longer requires recovery.");
+        const value = await requestCastingRecovery(); if (!value) return;
+        const result = await api().casting.execute({ schemaVersion: 1, commandId: createCommandId(), kind: "casting.recover", representedUserId: game.user.id, workflowMessageUuid: messageUuid, expectedWorkflowRevision: workflow.revision, actorUuid: workflow.casterActorUuid, tokenUuid: workflow.casterTokenUuid, itemUuid: workflow.sourceItemUuid, payload: value });
+        if (!result.ok) ui.notifications.error(result.error ?? "Casting recovery failed."); else { ui.notifications.info("Casting recovery step applied."); void this.render(true); }
       },
       async resolveMedicalRest(this: GmOperationsHub) {
         const actors = await requestMedicalTargets("Resolve Rest / Night");
@@ -179,6 +200,7 @@ export class GmOperationsHub extends Base {
       quarrels: "gm-hub-quarrels",
       harm: "gm-hub-harm-wear",
       world: "gm-hub-world",
+      casting: "gm-hub-casting",
       campaign: "gm-hub-campaign",
       history: "gm-hub-history",
     } as const)[this.clientState.activeTab];
@@ -199,6 +221,7 @@ export class GmOperationsHub extends Base {
         ["medicine", "Medicine", "fa-kit-medical"],
         ["quarrels", "Quarrels", "fa-scale-balanced"],
         ["harm", "Harm & Wear", "fa-burst"],
+        ["casting", "Casting", "fa-wand-sparkles"],
         ["world", "World", "fa-earth-americas"],
         ["campaign", "Campaign", "fa-calendar"],
         ["history", "History", "fa-clock-rotate-left"],
@@ -226,6 +249,7 @@ export class GmOperationsHub extends Base {
       })),
       canonicalTargets: canonicalTargetChoices(),
       history: this.history,
+      castingWorkflows: [...game.messages ?? []].map((message) => ({ messageUuid: message.uuid, workflow: (message as any).flags?.witchIron?.castingWorkflow })).filter((entry) => entry.workflow).map((entry) => ({ messageUuid: entry.messageUuid, casterTokenLabel: entry.workflow.casterTokenLabel, casterActorLabel: entry.workflow.casterActorLabel, powerName: entry.workflow.powerSnapshot.name, statusLabel: castingWorkflowStatusLabel(entry.workflow.status), revision: entry.workflow.revision, recoverable: entry.workflow.status === "needsRecovery", branchCount: entry.workflow.branches.length })),
       isCondition: this.providerId.startsWith("condition.") || this.providerId === "effect.reconcile",
       isConditionRating: this.providerId === "condition.apply" || this.providerId === "condition.reduce" || this.providerId === "condition.removeReversible",
       isContributionAction: this.providerId === "condition.removeContribution" || this.providerId === "condition.acknowledgeInstruction",
@@ -973,5 +997,32 @@ function armorAllocations(value: string): Record<string, Array<{ armorItemUuid: 
     (result[actorUuid] ??= []).push({ armorItemUuid, location, points: Number(rawPoints) });
   }
   return result;
+}
+async function requestCastingRecovery(): Promise<Record<string, unknown> | undefined> {
+  const DialogV2 = (foundry.applications.api as any).DialogV2;
+  const value = await DialogV2.wait({ classes: ["witch-iron", "wi-dialog"], position: { width: 500, height: "auto" }, window: { title: "Recover Casting", resizable: true }, content: `<section class="wi-app-body wi-staged-workflow"><label>Recovery plan<select name="plan"><option value="retry">Retry pending commit</option><option value="compensate">Compensate only if no consequence committed</option></select></label><label>Audit reason<textarea name="auditReason" required></textarea></label></section>`, buttons: [{ action: "recover", label: "Apply Recovery", icon: "fa-solid fa-rotate", default: true, callback: (_event: Event, button: HTMLButtonElement) => ({ plan: button.closest("form")?.querySelector<HTMLSelectElement>('[name="plan"]')?.value, auditReason: button.closest("form")?.querySelector<HTMLTextAreaElement>('[name="auditReason"]')?.value.trim() }) }, { action: "cancel", label: "Cancel" }] });
+  if (!value || typeof value !== "object") return undefined;
+  if (!String((value as any).auditReason ?? "")) { ui.notifications.warn("Enter an audit reason before recovery."); return undefined; }
+  return value as Record<string, unknown>;
+}
+function castingWorkflowStatusLabel(value: string): string {
+  return ({
+    configuring: "Configuring",
+    awaitingCastingRoll: "Awaiting Casting roll",
+    awaitingContinuation: "Awaiting continuation",
+    terminalRollFailure: "Casting roll failed",
+    awaitingBacklashChoice: "Awaiting backlash choice",
+    awaitingBacklashResolution: "Resolving backlash",
+    awaitingGmInput: "Awaiting GM ruling",
+    committingCosts: "Committing costs",
+    awaitingTargetResponses: "Awaiting target responses",
+    resolvingTargets: "Resolving targets",
+    completed: "Completed",
+    endedIncomplete: "Ended incomplete",
+    failedAllOnes: "Failed on all ones",
+    cancelled: "Cancelled",
+    compensated: "Compensated",
+    needsRecovery: "Recovery required",
+  } as Record<string, string>)[value] ?? label(value);
 }
 function label(value: string) { return value.replace(/([A-Z])/g, " $1").replace(/^./, (entry) => entry.toUpperCase()); }

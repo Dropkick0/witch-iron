@@ -1,6 +1,6 @@
 import { EQUIPMENT_SCHEMA_VERSION, type CatalogEntryV1 } from "@witch-iron/contracts";
 import { defaultWeaponUseState } from "@witch-iron/rules";
-import { ARMOR_QUALITY_DEFINITIONS, CANONICAL_TRAPPINGS_CATALOG, WEAPON_QUALITY_DEFINITIONS } from "@witch-iron/rules";
+import { ARMOR_QUALITY_DEFINITIONS, CANONICAL_TRAPPINGS_CATALOG, POWER_CONTENT_REGISTRY, WEAPON_QUALITY_DEFINITIONS } from "@witch-iron/rules";
 
 const AREA_SELF_CATALOG_IDS = new Set(["weapon.bomb", "weapon.fire-flask"]);
 
@@ -49,7 +49,7 @@ export function catalogItemSource(entry: CatalogEntryV1, quantity = entry.purcha
   return { name: entry.name, type: "trapping", system: { ...common, description: entry.description } };
 }
 
-export function catalogPackSources(): Readonly<{ trappings: readonly Record<string, unknown>[]; services: readonly Record<string, unknown>[]; qualities: readonly Record<string, unknown>[] }> {
+export function catalogPackSources(): Readonly<{ trappings: readonly Record<string, unknown>[]; services: readonly Record<string, unknown>[]; qualities: readonly Record<string, unknown>[]; spells: readonly Record<string, unknown>[]; miracles: readonly Record<string, unknown>[] }> {
   const trappings = CANONICAL_TRAPPINGS_CATALOG.filter((entry) => entry.type !== "service").map((entry) => catalogItemSource(entry));
   const services = CANONICAL_TRAPPINGS_CATALOG.filter((entry) => entry.type === "service").map((entry) => ({
     name: entry.name, type: "service", system: {
@@ -63,7 +63,8 @@ export function catalogPackSources(): Readonly<{ trappings: readonly Record<stri
   }));
   const qualityEntries = [...Object.entries(WEAPON_QUALITY_DEFINITIONS).map(([id, description]) => ({ name: title(id), type: "quality", system: { qualityType: "weapon", stableId: id, description } })),
     ...Object.entries(ARMOR_QUALITY_DEFINITIONS).map(([id, description]) => ({ name: title(id), type: "quality", system: { qualityType: "armor", stableId: id, description } }))];
-  return Object.freeze({ trappings: Object.freeze(trappings), services: Object.freeze(services), qualities: Object.freeze(qualityEntries) });
+  const powers = POWER_CONTENT_REGISTRY.map((power) => ({ name: power.name, type: power.kind, system: structuredClone(power) }));
+  return Object.freeze({ trappings: Object.freeze(trappings), services: Object.freeze(services), qualities: Object.freeze(qualityEntries), spells: Object.freeze(powers.filter((entry) => entry.type === "spell")), miracles: Object.freeze(powers.filter((entry) => entry.type === "miracle")) });
 }
 
 export function parseListedValue(value?: string): { bonus: "MB" | "QB" | "fixed"; value: number } {

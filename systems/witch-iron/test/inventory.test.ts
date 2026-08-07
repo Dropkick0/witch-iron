@@ -99,6 +99,18 @@ test("canonical ranged Weapons keep attack Check and listed Damage bonus stats i
   assert.equal(buildActorCombatProfile(f.actor, warbow.id).baseDamage, 7);
 });
 
+test("typed inventory consumption is revisioned and GM compensation restores the exact stack", async () => {
+  const f = fixture({ gm: true });
+  await f.execute({ type: "inventory.addCanonical", commandId: "add-lodestone", actorUuid: f.actor.uuid, expectedRevision: 0, catalogId: "trapping.lodestone-splinter", quantity: 2 });
+  const item = [...f.items.values()][0]!;
+  await f.execute({ type: "inventory.consume", commandId: "consume-lodestone", actorUuid: f.actor.uuid, expectedRevision: 1, itemId: item.id, quantity: 1, reason: "Casting provider" });
+  assert.equal(item.system.quantity, 1); assert.equal(f.actor.system.inventory.revision, 2);
+  assert.equal(f.actor.system.inventory.receipts.find((entry: any) => entry.commandId === "consume-lodestone").status, "completed");
+  await f.execute({ type: "inventory.consume.compensate", commandId: "restore-lodestone", actorUuid: f.actor.uuid, expectedRevision: 2, originalCommandId: "consume-lodestone", reason: "Casting prepare failed" });
+  assert.equal(item.system.quantity, 2); assert.equal(f.actor.system.inventory.revision, 3);
+  assert.equal(f.actor.system.inventory.receipts.find((entry: any) => entry.commandId === "consume-lodestone").status, "compensated");
+});
+
 test("ambiguous migrated Items require a GM to resolve configuration", async () => {
   const f = fixture();
   const [legacy] = await f.actor.createEmbeddedDocuments("Item", [{

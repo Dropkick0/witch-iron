@@ -11,6 +11,8 @@ import {
   type InjuryData,
   type RatedCondition,
   type WeaponData,
+  POWER_ITEM_SCHEMA_VERSION,
+  POWER_CONTENT_REGISTRY_VERSION,
 } from "@witch-iron/contracts";
 import { armorDurability, weaponDurability } from "@witch-iron/rules";
 import {
@@ -298,6 +300,38 @@ export class DiseaseDataModel extends foundry.abstract.TypeDataModel {
       revision: new NumberField({ required: true, nullable: false, integer: true, min: 0, initial: 0 }),
       receipts: new ArrayField(new ObjectField(), { initial: [] }),
       legacy: new ObjectField({ required: false, nullable: true, initial: null }),
+    };
+  }
+}
+
+export class PowerDataModel extends foundry.abstract.TypeDataModel {
+  static defineSchema(): Record<string, unknown> {
+    return {
+      schemaVersion: new NumberField({ required: true, nullable: false, integer: true, min: 1, max: POWER_ITEM_SCHEMA_VERSION, initial: POWER_ITEM_SCHEMA_VERSION }),
+      registryVersion: new StringField({ required: true, nullable: false, initial: POWER_CONTENT_REGISTRY_VERSION }),
+      kind: new StringField({ required: true, nullable: false, choices: ["spell", "miracle"], initial: "spell" }),
+      name: new StringField({ required: true, nullable: false, initial: "Unconfigured Power" }),
+      canonicalId: new StringField({ required: false, nullable: true, initial: null }),
+      configurationStatus: new StringField({ required: true, nullable: false, choices: ["configured", "needsConfiguration", "unsupported"], initial: "needsConfiguration" }),
+      mechanicsSource: new StringField({ required: true, nullable: false, choices: ["canonicalRegistry", "approvedPrecedent", "legacyEnvelope"], initial: "legacyEnvelope" }),
+      castingHits: new NumberField({ required: true, nullable: false, integer: true, min: 0, initial: 10 }),
+      windId: new StringField({ required: false, nullable: true, initial: null }),
+      faceId: new StringField({ required: false, nullable: true, initial: null }),
+      domains: idArrayField(),
+      offices: idArrayField(),
+      favoredAbilityId: new StringField({ required: false, nullable: true, initial: null }),
+      target: new ObjectField({ required: true, nullable: false, initial: { kind: "narrative" } }),
+      range: new ObjectField({ required: true, nullable: false, initial: { kind: "narrative" } }),
+      duration: new ObjectField({ required: true, nullable: false, initial: { kind: "instant" } }),
+      effects: new ArrayField(new ObjectField(), { initial: [] }),
+      costs: new ArrayField(new ObjectField(), { initial: [] }),
+      surgeOrTrialIds: idArrayField(),
+      sourceText: new StringField({ required: true, nullable: false, initial: "" }),
+      sourceCitation: new StringField({ required: true, nullable: false, initial: "" }),
+      sourceHash: new StringField({ required: true, nullable: false, initial: "" }),
+      legacy: new ObjectField({ required: false, nullable: true, initial: null }),
+      revision: new NumberField({ required: true, nullable: false, integer: true, min: 0, initial: 0 }),
+      commandReceipts: new ArrayField(new ObjectField(), { initial: [] }),
     };
   }
 }

@@ -14,7 +14,9 @@
     "Item": {
       "weapon": "Weapon",
       "armor": "Armor",
-      "injury": "Injury"
+      "injury": "Injury",
+      "spell": "Spell",
+      "miracle": "Miracle"
     }
   }
 }

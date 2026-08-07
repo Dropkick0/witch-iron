@@ -23,6 +23,10 @@ import { buildActorInventoryProjection } from "../inventory-state.ts";
 import { defaultDiseaseData } from "../medical-state.ts";
 import { openMonsterQuickInspect } from "../monster-quick-inspect.ts";
 import { bindContextualConditionLocations } from "../ui-interactions.ts";
+import { buildCastingProfile, canCastListedPower, castingMemorizationPolicy } from "../casting-profile.ts";
+import { openCastingDialog, openCastingProviderDialog, openLodestoneChunkDialog } from "../casting-dialog.ts";
+import { openPrecedentBrowser, openSpontaneousBuilder } from "../spontaneous-power-app.ts";
+import { castingAffiliationLabel, castingDisplayLabel, castingTimedEffectLabel } from "../casting-display.ts";
 
 const ActorSheetBase = foundry.applications.api.HandlebarsApplicationMixin(
   foundry.applications.sheets.ActorSheetV2,
@@ -233,6 +237,44 @@ async function openItem(
   const item = target.dataset.itemId ? this.actor.items.get(target.dataset.itemId) : undefined;
   if (!item) return ui.notifications.error("The embedded Item could not be found.");
   item.sheet.render(true);
+}
+
+async function castPowerFromSheet(this: WitchIronActorSheet, _event: PointerEvent, target: HTMLElement): Promise<void> {
+  const itemId = String(target.dataset.itemId ?? "");
+  if (!itemId) return;
+  await openCastingDialog(this.actor, itemId, target);
+}
+
+async function openSpontaneousBuilderFromSheet(this: WitchIronActorSheet): Promise<void> {
+  await openSpontaneousBuilder(this.actor);
+}
+
+async function openPrecedentBrowserFromSheet(this: WitchIronActorSheet): Promise<void> {
+  await openPrecedentBrowser(this.actor);
+}
+
+async function useLodestoneChunkFromSheet(this: WitchIronActorSheet): Promise<void> {
+  await openLodestoneChunkDialog(this.actor);
+}
+
+async function createCastingProviderFromSheet(this: WitchIronActorSheet, _event: PointerEvent, target: HTMLElement): Promise<void> {
+  const kind = target.dataset.providerKind;
+  if (kind !== "anointment" && kind !== "circleOfPower") return;
+  await openCastingProviderDialog(this.actor, kind);
+}
+
+async function proposeMemorizationFromSheet(this: WitchIronActorSheet, _event: PointerEvent, target: HTMLElement): Promise<void> {
+  const powerId = String(target.dataset.powerId ?? ""); if (!powerId) return;
+  const profile = await game.witchIron!.api.casting.getProfile(this.actor.uuid);
+  const result = await game.witchIron!.api.casting.execute({ schemaVersion: 1, commandId: createCommandId(), kind: "casting.memorization.propose", representedUserId: game.user.id, actorUuid: this.actor.uuid, expectedCastingStateRevision: profile.revision, payload: { powerId } });
+  if (!result.ok) ui.notifications.error(result.error ?? "The memorization proposal failed."); else ui.notifications.info("Memorization proposed for GM approval.");
+}
+
+async function approveMemorizationFromSheet(this: WitchIronActorSheet, _event: PointerEvent, target: HTMLElement): Promise<void> {
+  const memorizationId = String(target.dataset.memorizationId ?? ""); if (!memorizationId) return;
+  const profile = await game.witchIron!.api.casting.getProfile(this.actor.uuid);
+  const result = await game.witchIron!.api.casting.execute({ schemaVersion: 1, commandId: createCommandId(), kind: "casting.memorization.approve", representedUserId: game.user.id, actorUuid: this.actor.uuid, expectedCastingStateRevision: profile.revision, payload: { memorizationId, approved: true } });
+  if (!result.ok) ui.notifications.error(result.error ?? "The memorization approval failed."); else ui.notifications.info("Memorization approved.");
 }
 
 async function createItem(
@@ -1139,6 +1181,13 @@ abstract class WitchIronActorSheet extends ActorSheetBase {
       inventoryMove,
       inventoryInstantAccess,
       openCatalog,
+      castPower: castPowerFromSheet,
+      openSpontaneousBuilder: openSpontaneousBuilderFromSheet,
+      openPrecedentBrowser: openPrecedentBrowserFromSheet,
+      useLodestoneChunk: useLodestoneChunkFromSheet,
+      createCastingProvider: createCastingProviderFromSheet,
+      proposeMemorization: proposeMemorizationFromSheet,
+      approveMemorization: approveMemorizationFromSheet,
       openShop,
       startAttack,
       startMedicalTreatment,
@@ -1168,6 +1217,7 @@ abstract class WitchIronActorSheet extends ActorSheetBase {
         { id: "overview", icon: "fa-solid fa-user", label: "Overview" },
         { id: "equipment", icon: "fa-solid fa-shield-halved", label: "Combat & Equipment" },
         { id: "medicine", icon: "fa-solid fa-kit-medical", label: "Medicine" },
+        { id: "casting", icon: "fa-solid fa-wand-sparkles", label: "Magick & Faith" },
       ],
       initial: "overview",
     },
@@ -1182,6 +1232,15 @@ abstract class WitchIronActorSheet extends ActorSheetBase {
     requestAnimationFrame(() => {
       const element = (this as unknown as { element: HTMLElement }).element;
       bindContextualConditionLocations(element);
+      const activateInspector = (task: string) => {
+        for (const panel of element.querySelectorAll<HTMLElement>("[data-inspector-task]")) panel.hidden = panel.dataset.inspectorTask !== task;
+      };
+      const activeTab = element.querySelector<HTMLElement>('[data-action="tab"][aria-pressed="true"], [data-action="tab"].active, [data-tab].active');
+      activateInspector(activeTab?.dataset.tab ?? "overview");
+      element.querySelector(".wi-task-nav")?.addEventListener("click", (event) => {
+        const tab = (event.target as HTMLElement).closest<HTMLElement>("[data-tab]")?.dataset.tab;
+        if (tab) activateInspector(tab);
+      });
       element
         .querySelectorAll<HTMLButtonElement>('[data-action="openMonsterInspect"]')
         .forEach((button: HTMLButtonElement) => { button.disabled = false; });
@@ -1219,6 +1278,16 @@ abstract class WitchIronActorSheet extends ActorSheetBase {
     const injuryCount = profile.injuries.length;
     const diseaseCount = [...this.actor.items].filter((item) => item.type === "disease" && item.system.state === "active").length;
     const medicalProfile = await api().medical.getActorProfile(this.actor.uuid);
+    const castingProfile = buildCastingProfile(this.actor);
+    const memorizationPolicy = castingMemorizationPolicy(this.actor);
+    const castingMemorizationByPower = new Map(castingProfile.state.memorizedPowers.filter((entry) => entry.status === "proposed" || entry.status === "approved").map((entry) => [entry.powerId, entry]));
+    const castingTalentIds = new Set([...this.actor.items].filter((item) => item.type === "talent").map((item) => String(item.system.canonicalId ?? item.system.talentId ?? "")));
+    const powerItems = [...this.actor.items].filter((item) => item.type === "spell" || item.type === "miracle").map((item) => {
+      const power = item.system as import("@witch-iron/contracts").PowerItemDataV1;
+      const memorization = power.canonicalId ? castingMemorizationByPower.get(power.canonicalId) : undefined;
+      const learned = Boolean(power.canonicalId && castingProfile.state.learnedPowers.some((entry) => entry.powerId === power.canonicalId));
+      return { id: item.id, uuid: item.uuid, name: item.name, kind: power.kind, powerId: power.canonicalId, castingHits: power.castingHits, affiliationLabel: castingAffiliationLabel(power.windId ?? power.faceId), configured: power.configurationStatus === "configured", available: (game.user.isGM || learned) && canCastListedPower(this.actor, power), learned, memorization: memorization ? { ...memorization, statusLabel: castingDisplayLabel(memorization.status) } : undefined, canProposeMemorization: learned && !memorization && !(power.kind === "miracle" && memorizationPolicy.blocksAllMiracles), canApproveMemorization: game.user.isGM && memorization?.status === "proposed" };
+    });
     const medicine = {
       ...medicalProfile,
       injuries: medicalProfile.injuries.map((item: any) => ({
@@ -1297,6 +1366,25 @@ abstract class WitchIronActorSheet extends ActorSheetBase {
       survival,
       survivalNeeds,
       medicalGm: game.user.isGM,
+      casting: {
+        profile: castingProfile,
+        magick: castingProfile.magick,
+        faith: castingProfile.faith,
+        affinities: castingProfile.state.affinities.map(castingAffiliationLabel),
+        devotions: castingProfile.state.devotions.map(castingAffiliationLabel),
+        spells: powerItems.filter((item) => item.kind === "spell"),
+        miracles: powerItems.filter((item) => item.kind === "miracle"),
+        isNpc: this.actor.type === "npc",
+        lodestoneChunks: [...this.actor.items].filter((item) => item.system.catalogId === "trapping.lodestone-chunk" && item.system.inventoryLocation === "carried" && Number(item.system.quantity ?? 0) > 0).length,
+        hasAnointment: castingTalentIds.has("talent.anointment"),
+        hasCircleOfPower: castingTalentIds.has("talent.circle-of-power"),
+        memorizationPolicy,
+        activeEffects: castingProfile.state.activeEffects.filter((entry) => entry.status === "active").map((entry) => ({ ...entry, effectLabel: castingTimedEffectLabel(entry.effectNodeId) })),
+        activeRerollProviders: castingProfile.state.rerollProviders.filter((entry) => entry.usesRemaining > 0 && (entry.remainingRounds === undefined || entry.remainingRounds > 0)).map((provider) => ({
+          ...provider,
+          providerLabel: provider.providerKind === "circleOfPower" ? "Circle of Power" : "Anointment",
+        })),
+      },
       inspectorWeapon: equippedWeapon,
     };
   }
@@ -1325,6 +1413,7 @@ export class DescendantSheet extends WitchIronActorSheet {
     overview: { template: "systems/witch-iron/templates/actor/descendant.hbs", scrollable: [""] },
     equipment: { template: "systems/witch-iron/templates/actor/parts/equipment.hbs", scrollable: [""] },
     medicine: { template: "systems/witch-iron/templates/actor/parts/medicine.hbs", scrollable: [""] },
+    casting: { template: "systems/witch-iron/templates/actor/parts/casting.hbs", scrollable: [""] },
     inspector: { template: "systems/witch-iron/templates/actor/parts/context-inspector.hbs", scrollable: [""] },
   };
 
@@ -1352,6 +1441,7 @@ export class NpcSheet extends WitchIronActorSheet {
     overview: { template: "systems/witch-iron/templates/actor/npc.hbs", scrollable: [""] },
     equipment: { template: "systems/witch-iron/templates/actor/parts/equipment.hbs", scrollable: [""] },
     medicine: { template: "systems/witch-iron/templates/actor/parts/medicine.hbs", scrollable: [""] },
+    casting: { template: "systems/witch-iron/templates/actor/parts/casting.hbs", scrollable: [""] },
     inspector: { template: "systems/witch-iron/templates/actor/parts/context-inspector.hbs", scrollable: [""] },
   };
 

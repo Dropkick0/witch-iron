@@ -1,8 +1,10 @@
-import { ABILITY_IDS, HIT_LOCATIONS, type ArmorData, type HitLocation, type WeaponData } from "@witch-iron/contracts";
+import { ABILITY_IDS, HIT_LOCATIONS, type ArmorData, type HitLocation, type PowerDurationV1, type PowerItemDataV1, type PowerRangeV1, type PowerTargetPolicyV1, type WeaponData } from "@witch-iron/contracts";
 import { armorDurability, procedureForInjuryId, resolveWeaponQualities, weaponDurability } from "@witch-iron/rules";
 import { DISEASES } from "@witch-iron/rules";
 import { createCommandId } from "../ids.ts";
 import { startAttackWithWeapon } from "../weapon-use.ts";
+import { openCastingDialog } from "../casting-dialog.ts";
+import { castingAffiliationLabel, castingDisplayLabel, castingSourceLabel } from "../casting-display.ts";
 
 const ItemSheetBase = foundry.applications.api.HandlebarsApplicationMixin(
   foundry.applications.sheets.ItemSheetV2,
@@ -307,6 +309,37 @@ export class DiseaseSheet extends WitchIronItemSheet {
   }
 }
 
+export class PowerSheet extends WitchIronItemSheet {
+  static DEFAULT_OPTIONS = {
+    classes: ["witch-iron", "item-sheet", "wi-power-sheet"],
+    position: { width: 760, height: 680 }, window: { resizable: true }, tag: "form",
+    form: { closeOnSubmit: false, submitOnChange: true },
+    actions: {
+      async castPower(this: PowerSheet, _event: PointerEvent, target: HTMLElement) {
+        const parent = this.item.parent;
+        if (parent?.documentName !== "Actor") return ui.notifications.warn("Place this Power on an Actor before casting it.");
+        await openCastingDialog(parent, this.item.id, target);
+      },
+    },
+  };
+  static PARTS = { main: { template: "systems/witch-iron/templates/item/power.hbs" } };
+  async _prepareContext(options: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const power = this.item.system as PowerItemDataV1;
+    const parent = this.item.parent?.documentName === "Actor" ? this.item.parent : undefined;
+    const canCast = Boolean(parent && (game.user.isGM || parent.testUserPermission?.(game.user, "OWNER") === true) && power.configurationStatus === "configured");
+    return {
+      ...await super._prepareContext(options), power, canCast,
+      channelLabel: power.kind === "spell" ? "Magick" : "Faith",
+      affiliationLabel: castingAffiliationLabel(power.windId ?? power.faceId),
+      sourceCitationLabel: castingSourceLabel(power.sourceCitation),
+      targetLabel: describePowerTarget(power.target), rangeLabel: describePowerRange(power.range), durationLabel: describePowerDuration(power.duration),
+      effects: power.effects.map((entry) => ({ ...entry, label: castingDisplayLabel(entry.kind), automationLabel: castingDisplayLabel(entry.automation) })),
+      costs: power.costs.map((entry) => ({ ...entry, label: castingDisplayLabel(entry.kind), timingLabel: castingDisplayLabel(entry.timing) })),
+      legacyJson: JSON.stringify(power.legacy ?? {}, null, 2),
+    };
+  }
+}
+
 export function registerItemSheets(): void {
   foundry.documents.collections.Items.registerSheet("witch-iron", WeaponSheet, {
     types: ["weapon"],
@@ -331,4 +364,30 @@ export function registerItemSheets(): void {
   foundry.documents.collections.Items.registerSheet("witch-iron", DiseaseSheet, {
     types: ["disease"], makeDefault: true, label: "Witch Iron Disease",
   });
+  foundry.documents.collections.Items.registerSheet("witch-iron", PowerSheet, {
+    types: ["spell", "miracle"], makeDefault: true, label: "Witch Iron Power",
+  });
+}
+
+function describePowerTarget(value: PowerTargetPolicyV1): string {
+  if (value.kind === "self") return "Self";
+  if (value.kind === "singleToken") return "One Token";
+  if (value.kind === "multipleTokens") return `Up to ${value.maximum} Tokens`;
+  if (value.kind === "fixedTokenCount") return `${value.count} Tokens`;
+  if (value.kind === "formulaTokenCount") return "Variable Tokens";
+  if (value.kind === "area") return `${value.radiusFeet} ft radius${value.includesCasterToken ? " · includes caster" : ""}`;
+  return ({ mob: "One Mob", object: "One object", carriedItem: "One carried Item", location: "One location", corpse: "One corpse", gmChoice: "GM choice", narrative: "Narrative target" } as const)[value.kind];
+}
+
+function describePowerRange(value: PowerRangeV1): string {
+  if (value.kind === "feet") return `${value.feet} ft`;
+  if (value.kind === "miles") return `${value.miles} mile${value.miles === 1 ? "" : "s"}`;
+  return ({ self: "Self", touch: "Touch", knownLocation: "Known location", narrative: "Narrative range" } as const)[value.kind];
+}
+
+function describePowerDuration(value: PowerDurationV1): string {
+  if (value.kind === "fixedRounds") return `${value.rounds} round${value.rounds === 1 ? "" : "s"}`;
+  if (value.kind === "fixed") return `${value.amount} ${value.unit}`;
+  if (value.kind === "dice") return `${value.count}d${value.faces}${value.multiplier === 1 ? "" : ` × ${value.multiplier}`} ${value.unit}`;
+  return ({ instant: "Instant", permanent: "Permanent", concentration: "Concentration", untilUsed: "Until used", untilCondition: "Until its condition ends", narrative: "Narrative duration" } as const)[value.kind];
 }

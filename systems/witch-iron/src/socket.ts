@@ -1,5 +1,6 @@
-import type { CheckBuildPreviewV1, CheckIntentV1, CommandResult, WitchIronCommand } from "@witch-iron/contracts";
+import type { CastingCommandEnvelopeV1, CheckBuildPreviewV1, CheckIntentV1, CommandResult, WitchIronCommand } from "@witch-iron/contracts";
 import { createCommandExecutor } from "./commands.ts";
+import { createCastingCommandExecutor } from "./casting-commands.ts";
 import { createCommandId } from "./ids.ts";
 import { createFoundryGmHubService } from "./gm-hub-foundry.ts";
 import { buildCheckIntentPreview, projectCheckPreviewForViewer } from "./rules-context.ts";
@@ -27,6 +28,20 @@ interface SocketResponse {
   userId: string;
   result: CommandResult;
 }
+interface CastingSocketRequest {
+  kind: "castingCommandRequest";
+  requestId: string;
+  commandId: string;
+  userId: string;
+  gmUserId?: string;
+  command: CastingCommandEnvelopeV1;
+}
+interface CastingSocketResponse {
+  kind: "castingCommandResponse";
+  requestId: string;
+  userId: string;
+  result: CommandResult;
+}
 interface RulesPreviewRequest {
   kind: "rulesPreviewRequest";
   requestId: string;
@@ -42,7 +57,7 @@ interface RulesPreviewResponse {
   error?: string;
 }
 
-type SocketPayload = SocketRequest | SocketResponse | RulesPreviewRequest | RulesPreviewResponse;
+type SocketPayload = SocketRequest | SocketResponse | CastingSocketRequest | CastingSocketResponse | RulesPreviewRequest | RulesPreviewResponse;
 const pending = new Map<string, {
   resolve(value: CommandResult): void;
   timer: ReturnType<typeof setTimeout>;
@@ -96,6 +111,24 @@ export async function executeCombatThroughSocket(command: WitchIronCommand): Pro
   });
 }
 
+export async function executeCastingThroughSocket(command: CastingCommandEnvelopeV1): Promise<CommandResult> {
+  const activeGm = deterministicActiveGm();
+  const gmRecipients = [...game.users].filter((user) => user.isGM).sort((left, right) => left.id.localeCompare(right.id)).map((user) => user.id);
+  if (!gmRecipients.length) return castingFailure(command, "No GM account is available to execute this Casting action.");
+  const gmUserId = activeGm?.id ?? gmRecipients[0]!;
+  const requestId = createCommandId();
+  const request: CastingSocketRequest = { kind: "castingCommandRequest", requestId, commandId: command.commandId, userId: game.user.id, gmUserId, command: structuredClone(command) };
+  if (activeGm?.id === game.user.id) return executeRepresentedCastingCommand(request, game.user);
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      const waiting = pending.get(requestId); for (const retry of waiting?.retries ?? []) clearTimeout(retry); pending.delete(requestId);
+      resolve(castingFailure(command, "The active GM did not answer the Casting request in time."));
+    }, TIMEOUT_MS);
+    const retries = RETRY_DELAYS_MS.map((delay) => setTimeout(() => { if (pending.has(requestId)) game.socket.emit(CHANNEL, request); }, delay));
+    pending.set(requestId, { resolve, timer, retries }); game.socket.emit(CHANNEL, request);
+  });
+}
+
 export async function previewRulesThroughSocket(intent: CheckIntentV1): Promise<Readonly<CheckBuildPreviewV1>> {
   const activeGm = deterministicActiveGm();
   if (!activeGm) throw new Error("No active GM is available to prepare this Check.");
@@ -134,6 +167,18 @@ export function selectDeterministicActiveGm(users: readonly FoundryUser[]): Foun
 
 async function receive(payload: SocketPayload): Promise<void> {
   if (!payload || typeof payload !== "object") return;
+  if (payload.kind === "castingCommandResponse") {
+    if (payload.userId !== game.user.id) return;
+    const waiting = pending.get(payload.requestId); if (!waiting) return;
+    clearTimeout(waiting.timer); for (const retry of waiting.retries) clearTimeout(retry); pending.delete(payload.requestId); waiting.resolve(payload.result); return;
+  }
+  if (payload.kind === "castingCommandRequest") {
+    if (!isDesignatedCastingGmReceiver(payload)) return;
+    const represented = game.users.get(payload.userId);
+    const result = await deduplicateReceivedRequest(payload.requestId, () => executeRepresentedCastingCommand(payload, represented));
+    game.socket.emit(CHANNEL, { kind: "castingCommandResponse", requestId: payload.requestId, userId: payload.userId, result: socketSafeResult(result) } satisfies CastingSocketResponse);
+    return;
+  }
   if (payload.kind === "rulesPreviewResponse") {
     if (payload.userId !== game.user.id) return;
     const waiting = pendingPreviews.get(payload.requestId);
@@ -211,6 +256,11 @@ export function deduplicateReceivedRequest(
 }
 
 function respondToUnexpectedReceiveError(payload: SocketPayload, error: unknown): void {
+  if (payload?.kind === "castingCommandRequest") {
+    if (!isDesignatedCastingGmReceiver(payload)) return;
+    game.socket.emit(CHANNEL, { kind: "castingCommandResponse", requestId: payload.requestId, userId: payload.userId, result: castingFailure(payload.command, error instanceof Error ? error.message : String(error)) } satisfies CastingSocketResponse);
+    return;
+  }
   if (payload?.kind !== "combatCommandRequest") return;
   if (!isDesignatedGmReceiver(payload)) return;
   const result = failure(payload.command, error instanceof Error ? error.message : String(error));
@@ -218,6 +268,20 @@ function respondToUnexpectedReceiveError(payload: SocketPayload, error: unknown)
     CHANNEL,
     { kind: "combatCommandResponse", requestId: payload.requestId, userId: payload.userId, result } satisfies SocketResponse,
   );
+}
+
+function isDesignatedCastingGmReceiver(payload: CastingSocketRequest): boolean {
+  if (!game.user.isGM) return false;
+  if (payload.gmUserId) return payload.gmUserId === game.user.id;
+  return deterministicActiveGm()?.id === game.user.id;
+}
+
+export async function executeRepresentedCastingCommand(payload: CastingSocketRequest, represented: FoundryUser | undefined, factory: typeof createCastingCommandExecutor = createCastingCommandExecutor): Promise<CommandResult> {
+  if (!payload.command?.kind?.startsWith("casting.") && !payload.command?.kind?.startsWith("spontaneous.")) return castingFailure(payload.command, "The Witch Iron Casting socket accepts only validated Casting commands.");
+  if (!represented?.active || represented.id !== payload.userId) return castingFailure(payload.command, "The represented user is not active.");
+  if (payload.command.representedUserId !== payload.userId || payload.command.commandId !== payload.commandId) return castingFailure(payload.command, "Casting socket identity mismatch.");
+  try { return await factory({ user: () => represented })(payload.command); }
+  catch (error) { return castingFailure(payload.command, error instanceof Error ? error.message : String(error)); }
 }
 
 function isDesignatedGmReceiver(payload: SocketRequest): boolean {
@@ -251,4 +315,7 @@ export async function executeRepresentedSocketCommand(
 
 function failure(command: WitchIronCommand, error: string): CommandResult {
   return { ok: false, commandType: command.type, error, events: [] };
+}
+function castingFailure(command: CastingCommandEnvelopeV1, error: string): CommandResult {
+  return { ok: false, commandType: command.kind as CommandResult["commandType"], error, events: [] };
 }

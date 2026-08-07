@@ -1,0 +1,35 @@
+<div class="wi-app-body wi-power-sheet__body" data-wi-surface="power-item-sheet" data-power-kind="{{power.kind}}">
+  <header class="wi-power-hero">
+    <div><p class="wi-eyebrow">{{channelLabel}} · {{affiliationLabel}}</p><h1>{{item.name}}</h1><p>{{sourceCitationLabel}}</p></div>
+    <div class="wi-power-threshold"><span>Casting Hits</span><strong>{{power.castingHits}}</strong></div>
+  </header>
+
+  {{#if canCast}}<button type="button" class="wi-primary-action" data-action="castPower"><i class="fa-solid fa-wand-sparkles"></i> Cast {{item.name}}</button>{{/if}}
+  {{#unless (eq power.configurationStatus "configured")}}<div class="wi-callout is-warning"><strong>Not ready to cast.</strong> This legacy or unsupported Power requires bounded GM configuration.</div>{{/unless}}
+
+  <section class="wi-power-summary-grid">
+    <article><span>Target</span><strong>{{targetLabel}}</strong></article>
+    <article><span>Range</span><strong>{{rangeLabel}}</strong></article>
+    <article><span>Duration</span><strong>{{durationLabel}}</strong></article>
+  </section>
+
+  <section class="wi-power-copy"><h2>Effect</h2><p>{{power.sourceText}}</p></section>
+  <div class="wi-power-columns">
+    <section><header><p class="wi-eyebrow">Resolution</p><h2>What it does</h2></header>
+      <div class="wi-compact-list">{{#each effects}}<article><strong>{{label}}</strong><span>{{automationLabel}}</span></article>{{else}}<p class="wi-empty">No effect nodes.</p>{{/each}}</div>
+    </section>
+    <section><header><p class="wi-eyebrow">Use</p><h2>Costs</h2></header>
+      <div class="wi-compact-list">{{#each costs}}<article><strong>{{amount}} {{label}}</strong><span>{{timingLabel}}</span></article>{{else}}<p class="wi-empty">No additional costs.</p>{{/each}}</div>
+    </section>
+  </div>
+
+  <details class="wi-local-disclosure" data-wi-level="advanced"><summary>Advanced / Audit</summary>
+    <div class="wi-form-grid">
+      <label>Canonical ID<input value="{{power.canonicalId}}" readonly></label>
+      <label>Registry version<input value="{{power.registryVersion}}" readonly></label>
+      <label>Configuration<input value="{{power.configurationStatus}}" readonly></label>
+      <label>Source hash<input value="{{power.sourceHash}}" readonly></label>
+    </div>
+    {{#if power.legacy}}<label>Preserved legacy envelope<textarea rows="8" readonly>{{legacyJson}}</textarea></label>{{/if}}
+  </details>
+</div>

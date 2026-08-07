@@ -54,6 +54,11 @@
         </div>
         <p class="hint">Treatment, nightly resolution, rest, end-round hazards, and recovery execute through revisioned medical commands. Open the Actor Medicine tab for treatment, Condition care, and Disease actions.</p>
       </section>
+    {{else if (eq state.activeTab "casting")}}
+      <section class="gm-hub-casting" data-wi-surface="gm-hub-casting-inspection">
+        <header><div><p class="wi-eyebrow">Magick &amp; Faith authority</p><h2>Casting Operations</h2></div><button type="button" data-action="openCastingPrecedents"><i class="fa-solid fa-book-open"></i> Precedents</button></header>
+        <div class="wi-consequence-list">{{#each castingWorkflows}}<article><div><strong>{{powerName}}</strong><span>{{casterTokenLabel}}</span><small>{{casterActorLabel}} · {{branchCount}} target branch(es)</small></div><span class="wi-chip">{{statusLabel}}</span><div class="wi-row-actions"><button type="button" data-action="reviewCasting" data-message-uuid="{{messageUuid}}"><i class="fa-solid fa-message"></i> Review in Chat</button>{{#if recoverable}}<button type="button" class="wi-primary-action" data-action="recoverCasting" data-message-uuid="{{messageUuid}}"><i class="fa-solid fa-rotate"></i> Continue Recovery</button>{{/if}}</div><details class="wi-local-disclosure"><summary>Advanced / Audit</summary><code>{{messageUuid}}</code><span>Revision {{revision}}</span></details></article>{{else}}<p class="wi-empty-state">No Casting workflows exist yet.</p>{{/each}}</div>
+      </section>
     {{else if (eq state.activeTab "world")}}
       <section class="wi-world-command-center" data-wi-surface="gm-hub-world-stage">
         <header class="wi-task-masthead"><div><p class="wi-eyebrow">Authoritative world state</p><h2>World Operations</h2></div></header>

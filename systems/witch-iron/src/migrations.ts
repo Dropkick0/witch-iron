@@ -8,7 +8,7 @@ import {
   type ResolvedInjuryEffect,
   type MobStateV1,
 } from "@witch-iron/contracts";
-import { CANONICAL_INJURY_REGISTRY, CANONICAL_TRAPPINGS_CATALOG, HUMANOID_ANATOMY_PROFILE, defaultWeaponUseState, injurySeverity, resolveAnatomySelector } from "@witch-iron/rules";
+import { CANONICAL_INJURY_REGISTRY, CANONICAL_TRAPPINGS_CATALOG, HUMANOID_ANATOMY_PROFILE, POWER_CONTENT_REGISTRY, defaultWeaponUseState, getPowerContent, injurySeverity, resolveAnatomySelector } from "@witch-iron/rules";
 import { deterministicActiveGm } from "./socket.ts";
 import { emptyActorEffectState, hasCompleteAnatomyProjection, manualConditionContribution, persistReconciledEffectState, reconcileActorEffectState } from "./effect-state.ts";
 import { catalogWeaponMechanics } from "./weapon-catalog.ts";
@@ -22,12 +22,14 @@ import { MEDICAL_SETTING, defaultDiseaseData, defaultMedicalState, normalizeDise
 import { emptySituationalGrantLedger, normalizeSituationalGrantLedger, SITUATIONAL_GRANT_SETTING } from "./rules-state.ts";
 import { emptyResolutionIndex, normalizeResolutionIndex, RESOLUTION_INDEX_SETTING } from "./resolution-state.ts";
 import { normalizeSurvivalState } from "./survival-state.ts";
+import { CASTING_WORLD_SETTING, defaultActorCastingState, defaultCastingWorldState, defaultNpcCastingRatings, normalizeActorCastingState, normalizeCastingWorldState } from "./casting-state.ts";
 
 const SETTING = "worldSchemaVersion";
 
 export function registerMigrations(): void {
   game.settings.register("witch-iron", SETTING, { name: "Witch Iron data schema", scope: "world", config: false, type: Number, default: 0 });
   game.settings.register("witch-iron", "lineMigrationReview", { name: "Line migration review", scope: "world", config: false, type: Object, default: { itemUuids: [] } });
+  game.settings.register("witch-iron", CASTING_WORLD_SETTING, { name: "Witch Iron Casting state", scope: "world", config: false, type: Object, default: defaultCastingWorldState() });
   Hooks.once("ready", () => void runWorldMigrations());
 }
 
@@ -36,6 +38,7 @@ export async function runWorldMigrations(): Promise<void> {
   if (Number(game.settings.get("witch-iron", SETTING) ?? 0) >= WORLD_SCHEMA_VERSION) {
     await migrateMedicalFoundation();
     await migrateRulesFoundation();
+    await migrateCastingFoundation();
     return;
   }
   await migrateCampaignFoundation();
@@ -43,9 +46,65 @@ export async function runWorldMigrations(): Promise<void> {
   await migrateCommerceFoundation();
   await migrateMedicalFoundation();
   await migrateRulesFoundation();
+  await migrateCastingFoundation();
   await ensureGmHubStore(foundryGmHubStoreEnvironment());
   await game.settings.set("witch-iron", SETTING, WORLD_SCHEMA_VERSION);
   Hooks.callAll("witchIron.migrated", { worldSchemaVersion: WORLD_SCHEMA_VERSION });
+}
+
+export async function migrateCastingFoundation(): Promise<void> {
+  const rawWorld = game.settings.get("witch-iron", CASTING_WORLD_SETTING);
+  const world = normalizeCastingWorldState(rawWorld);
+  if (!world.migrationReceipts.some((entry) => entry.commandId === "migration:casting:1.9.0")) {
+    world.revision += 1;
+    world.migrationReceipts = [...world.migrationReceipts, {
+      receiptId: "migration:casting:1.9.0",
+      commandId: "migration:casting:1.9.0",
+      payloadHash: "casting-world-schema-1-registry-1.9.0",
+      status: "completed",
+      result: { worldSchemaVersion: WORLD_SCHEMA_VERSION, registryVersion: "1.9.0" },
+    }];
+  }
+  if (JSON.stringify(rawWorld ?? null) !== JSON.stringify(world)) await game.settings.set("witch-iron", CASTING_WORLD_SETTING, structuredClone(world));
+  for (const actor of collectMigratableActors(game.actors ?? [], game.scenes ?? [])) await migrateActorCasting(actor);
+  for (const item of game.items ?? []) await migratePowerItem(item);
+  for (const actor of collectMigratableActors(game.actors ?? [], game.scenes ?? [])) for (const item of actor.items) await migratePowerItem(item);
+}
+
+export async function migrateActorCasting(actor: FoundryActorDocument): Promise<void> {
+  if (actor.type === "line") return;
+  const casting = normalizeActorCastingState(actor.system.casting);
+  const patch: Record<string, unknown> = {};
+  if (JSON.stringify(actor.system.casting ?? null) !== JSON.stringify(casting)) patch["system.casting"] = structuredClone(casting);
+  if (actor.type === "npc") {
+    const current = actor.system.castingRatings;
+    const ratings = current && typeof current === "object"
+      ? { magick: nonNegativeInteger((current as Record<string, unknown>).magick, 0), faith: nonNegativeInteger((current as Record<string, unknown>).faith, 0) }
+      : defaultNpcCastingRatings();
+    if (JSON.stringify(current ?? null) !== JSON.stringify(ratings)) patch["system.castingRatings"] = ratings;
+  }
+  if (Object.keys(patch).length) {
+    await actor.update(patch);
+    for (const [key, value] of Object.entries(patch)) actor.system[key.replace(/^system\./, "")] = structuredClone(value);
+  }
+}
+
+export async function migratePowerItem(item: FoundryItemDocument): Promise<void> {
+  if (item.type !== "spell" && item.type !== "miracle") return;
+  if (Number(item.system.schemaVersion) === 1 && item.system.registryVersion === "1.9.0" && ["configured", "unsupported", "needsConfiguration"].includes(item.system.configurationStatus)) return;
+  const expectedKind = item.type as "spell" | "miracle";
+  const direct = typeof item.system.canonicalId === "string" ? getPowerContent(item.system.canonicalId) : undefined;
+  const nameMatches = POWER_CONTENT_REGISTRY.filter((entry) => entry.kind === expectedKind && normalizeName(entry.name) === normalizeName(item.name));
+  const match = direct?.kind === expectedKind ? direct : nameMatches.length === 1 ? nameMatches[0] : undefined;
+  const migrated = match ? { ...structuredClone(match), revision: nonNegativeInteger(item.system.revision, 0), commandReceipts: Array.isArray(item.system.commandReceipts) ? structuredClone(item.system.commandReceipts) : [] } : {
+    schemaVersion: 1, registryVersion: "1.9.0", kind: expectedKind, name: item.name, canonicalId: null,
+    configurationStatus: "needsConfiguration", mechanicsSource: "legacyEnvelope", castingHits: nonNegativeInteger(item.system.castingHits, 10),
+    target: { kind: "narrative" }, range: { kind: "narrative" }, duration: { kind: "instant" }, effects: [], costs: [], surgeOrTrialIds: [],
+    sourceText: "", sourceCitation: "Legacy migration", sourceHash: "", revision: nonNegativeInteger(item.system.revision, 0), commandReceipts: [],
+    legacy: { original: structuredClone(item.system), warnings: ["No unique structured canonical Power match was established."] },
+  };
+  await item.update(systemUpdate(migrated));
+  Object.assign(item.system, structuredClone(migrated));
 }
 
 export async function migrateRulesFoundation(): Promise<void> {
@@ -123,6 +182,10 @@ export async function migrateActorFrom060(actor: FoundryActorDocument): Promise<
   if (JSON.stringify(actor.system.survival ?? null) !== JSON.stringify(survival)) {
     await actor.update({ "system.survival": structuredClone(survival) }); actor.system.survival = structuredClone(survival);
   }
+  const casting = normalizeActorCastingState(actor.system.casting ?? defaultActorCastingState());
+  if (JSON.stringify(actor.system.casting ?? null) !== JSON.stringify(casting)) {
+    await actor.update({ "system.casting": structuredClone(casting) }); actor.system.casting = structuredClone(casting);
+  }
   if (actor.system.stats?.score !== undefined) {
     const current = actor.system.combatInstincts;
     const migrated = current ? normalizeCombatInstinctProfile(current) : defaultCombatInstinctProfile();
@@ -167,6 +230,7 @@ export async function migrateActorFrom060(actor: FoundryActorDocument): Promise<
     }
   }
   for (const item of actor.items) await migrateDiseaseItem(item);
+  for (const item of actor.items) await migratePowerItem(item);
   await migrateInventoryFoundation(actor);
   const existing = actor.system.effects;
   const priorEffectSchema = Number((existing as { schemaVersion?: number } | undefined)?.schemaVersion ?? 0);

@@ -15,7 +15,7 @@ export const GM_HUB_PROVIDER_SCHEMA_VERSION = 1 as const;
 export const DIRECT_HARM_SCHEMA_VERSION = 1 as const;
 export const EQUIPMENT_COMMAND_RECEIPT_VERSION = 1 as const;
 
-export type GmHubTabId = "conditions" | "medicine" | "quarrels" | "harm" | "world" | "campaign" | "history";
+export type GmHubTabId = "conditions" | "medicine" | "quarrels" | "harm" | "casting" | "world" | "campaign" | "history";
 export type GmHubProviderId =
   | "condition.apply" | "condition.reduce" | "condition.removeContribution" | "condition.removeReversible"
   | "condition.acknowledgeInstruction" | "effect.reconcile"
@@ -255,7 +255,7 @@ export interface GmHubWorldStateV1 {
 }
 export interface GmHubProviderDescriptorV1 {
   id: GmHubProviderId; version: 1; tab: GmHubTabId; label: string; targetKinds: Array<"actor" | "mob">;
-  availability: { enabled: boolean; reason?: string }; inputSchemaId: string; requiredApiVersion: "1.8.0";
+  availability: { enabled: boolean; reason?: string }; inputSchemaId: string; requiredApiVersion: "1.9.0";
   supportsAtomicBatch: boolean; supportsGmOverride: boolean;
 }
 

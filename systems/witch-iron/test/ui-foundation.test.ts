@@ -101,7 +101,23 @@ test("system stylesheet order establishes tokens, themes, then components", asyn
     "styles/components/foundation.css",
     "styles/components/prototypes.css",
     "styles/components/rollout.css",
+    "styles/components/casting.css",
   ]);
+});
+
+test("Casting surfaces keep compact cards, two-channel ratings, and separated GM workflow identity", async () => {
+  const [styles, itemSheets, gmHub] = await Promise.all([
+    "../styles/components/casting.css",
+    "../src/sheets/item-sheets.ts",
+    "../src/gm-hub-app.ts",
+  ].map((path) => readFile(new URL(path, import.meta.url), "utf8")));
+  assert.match(styles, /\.wi-casting-card\s*\{[^}]*container-type:\s*inline-size;/u);
+  assert.match(styles, /\.wi-casting-ratings\s*\{\s*grid-template-columns:\s*repeat\(2,/u);
+  assert.match(styles, /\.gm-hub-casting \.wi-consequence-list article > div:first-child\s*\{[^}]*display:\s*grid;/u);
+  assert.match(styles, /\.gm-hub-casting \.wi-consequence-list article > div:first-child :is\(strong, span, small\)\s*\{[^}]*display:\s*block;/u);
+  assert.match(itemSheets, /describePowerTarget\(power\.target\)[\s\S]*describePowerRange\(power\.range\)[\s\S]*describePowerDuration\(power\.duration\)/u);
+  assert.match(itemSheets, /singleToken"\) return "One Token"/u);
+  assert.match(gmHub, /awaitingTargetResponses:\s*"Awaiting target responses"/u);
 });
 
 test("corrected prototypes expose task, disclosure, semantic-location, projection, and responsive contracts", async () => {
@@ -152,6 +168,7 @@ test("corrected prototypes expose task, disclosure, semantic-location, projectio
   assert.match(hud, /\{\{#if responsePromptOpen\}\}[\s\S]*\{\{else\}\}\{\{#each responseRows\}\}[\s\S]*data-response-message/);
   assert.match(combatActions, /isResponsePromptOpen[\s\S]*witchIron\.responsePromptChanged/);
   assert.match(hud, /data-drawer="actions"[\s\S]*data-drawer="readiness"[\s\S]*data-drawer="anatomy"[\s\S]*data-drawer="effects"[\s\S]*data-drawer="gear"[\s\S]*data-drawer="record"/);
+  assert.match(css, /data-active-drawer="casting"\] \[data-drawer-panel="casting"\]/);
   assert.match(shop, /data-task="buy"[\s\S]*data-task="sell"[\s\S]*data-task="trade"/);
   assert.match(css, /@container wi-weapon/);
   assert.match(css, /@container wi-actor-task/);
@@ -213,11 +230,12 @@ test("grouped response prompts preserve every request as an ordered queue", asyn
 
 test("visual candidate audit enforces complete, correctly sized, non-duplicate triads and neutral proofs", async () => {
   const audit = await readFile(new URL("../../../scripts/visual-candidate-audit.mjs", import.meta.url), "utf8");
-  assert.match(audit, /expectedScreenshots = worldCandidate \? 60 : exchangeCandidate \? 42 : 135/);
-  assert.match(audit, /expectedTriads = worldCandidate \? 20 : exchangeCandidate \? 14 : 45/);
+  assert.match(audit, /expectedScreenshots = focusedCastingCorrection \? 42 : castingCandidate \? 72 : worldCandidate \? 60 : exchangeCandidate \? 42 : 135/);
+  assert.match(audit, /expectedTriads = focusedCastingCorrection \? 14 : castingCandidate \? 24 : worldCandidate \? 20 : exchangeCandidate \? 14 : 45/);
   assert.match(audit, /CANONICAL_SURFACE_IDS/);
   assert.match(audit, /EXCHANGE_SURFACE_IDS/);
   assert.match(audit, /WORLD_SURFACE_IDS/);
+  assert.match(audit, /CASTING_FOCUSED_CORRECTION_SURFACE_IDS/);
   assert.match(audit, /item-weapon-area-setting/);
   assert.match(audit, /review crop surface identity mismatch/);
   assert.match(audit, /review SHA-256 mismatch/);

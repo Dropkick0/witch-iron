@@ -10,6 +10,7 @@ import {
   StringField,
 } from "./fields.ts";
 import { defaultSurvivalState } from "../survival-state.ts";
+import { defaultActorCastingState } from "../casting-state.ts";
 
 type AbilityData = { value: number; bonus: number };
 
@@ -20,6 +21,7 @@ export class DescendantDataModel extends foundry.abstract.TypeDataModel {
   declare effects: ActorEffectState;
   declare inventory: import("@witch-iron/contracts").InventoryStateV1;
   declare survival: import("@witch-iron/contracts").ActorSurvivalStateV1;
+  declare casting: import("@witch-iron/contracts").ActorCastingStateV1;
 
   static defineSchema(): Record<string, unknown> {
     return {
@@ -46,6 +48,7 @@ export class DescendantDataModel extends foundry.abstract.TypeDataModel {
       effects: new ObjectField({ required: true, nullable: false, initial: emptyEffectState() }),
       inventory: new ObjectField({ required: true, nullable: false, initial: emptyInventoryState() }),
       survival: new ObjectField({ required: true, nullable: false, initial: defaultSurvivalState("", "descendant", 0) }),
+      casting: new ObjectField({ required: true, nullable: false, initial: defaultActorCastingState() }),
       encumbrance: new SchemaField({
         carried: new NumberField({ required: true, nullable: false, min: 0, initial: 0 }),
         capacity: new NumberField({ required: true, nullable: false, min: 0, initial: 0 }),

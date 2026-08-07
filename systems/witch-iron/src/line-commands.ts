@@ -1,5 +1,5 @@
 import {
-  LINEAGE_IDS, PROJECT_IDS,
+  LINEAGE_IDS, PROJECT_IDS, WITCH_IRON_API_VERSION,
   type CampaignStateV1, type CommandResult, type LineCommandReceiptV1, type LineEventV1,
   type LineProjectStateV1, type LineStateV1, type LineageId, type ProjectId, type WitchIronCommand,
 } from "@witch-iron/contracts";
@@ -66,7 +66,7 @@ export async function executeLineCommand(command: LineCommand, env: LineCommandE
     await actor.update({ "system.state": structuredClone(next) });
     actor.system.state = structuredClone(next);
     env.emit(event);
-    return { ok: true, commandType: command.type, data: result, events: [freeze({ id: event.eventId, type: event.type, timestamp: now, contractVersion: "1.8.0", revision: revisionAfter, actingUserId: user.id, payload: event.payload })] };
+    return { ok: true, commandType: command.type, data: result, events: [freeze({ id: event.eventId, type: event.type, timestamp: now, contractVersion: WITCH_IRON_API_VERSION, revision: revisionAfter, actingUserId: user.id, payload: event.payload })] };
   } catch (error) {
     return { ok: false, commandType: command.type, error: error instanceof Error ? error.message : String(error), events: [] };
   }
@@ -101,7 +101,7 @@ async function createLine(command: Extract<LineCommand, { type: "line.create" }>
     system: { state: structuredClone(state) },
   });
   env.emit(createdEvent);
-  return { ok: true, commandType: command.type, data: { lineActorUuid: actor.uuid, lineId, revision: 0 }, events: [freeze({ id: eventId, type: "line.created", timestamp: now, contractVersion: "1.8.0", revision: 0, actingUserId: user.id, payload: freeze({ lineActorUuid: actor.uuid, ownerUserIds: [...owners] }) })] };
+  return { ok: true, commandType: command.type, data: { lineActorUuid: actor.uuid, lineId, revision: 0 }, events: [freeze({ id: eventId, type: "line.created", timestamp: now, contractVersion: WITCH_IRON_API_VERSION, revision: 0, actingUserId: user.id, payload: freeze({ lineActorUuid: actor.uuid, ownerUserIds: [...owners] }) })] };
 }
 
 function mutate(command: Exclude<LineCommand, { type: "line.create" }>, state: LineStateV1, userId: string, confirmingUserId: string, now: number, createId: () => string, campaign: CampaignStateV1): string {

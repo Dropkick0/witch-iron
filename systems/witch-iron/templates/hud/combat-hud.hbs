@@ -40,6 +40,31 @@
       <div data-drawer-panel="record" data-wi-surface="drawer-combat-record">
         <div class="wi-dock-readiness"><strong>{{exchangeLabel}}</strong><span>{{#if hasRecord}}Current combat workflow{{else}}No active combat workflow{{/if}}</span></div>
       </div>
+      <div data-drawer-panel="casting" data-wi-surface="drawer-casting">
+        <h3 class="sr-only">Casting Powers</h3>
+        <div class="wi-dock-readiness"><span><strong>Magick</strong> {{castingProfile.magick.effectiveMaximum}} dice</span><span><strong>Faith</strong> {{castingProfile.faith.effectiveMaximum}} dice</span></div>
+        {{#if activeCastings.length}}<section class="wi-dock-active-castings" aria-label="Active listed Castings">
+          <header><strong>Active Castings</strong><span>Bound to this Token</span></header>
+          {{#each activeCastings}}<article data-casting-instance-id="{{castingInstanceId}}" data-message-uuid="{{messageUuid}}" data-workflow-revision="{{revision}}" data-actor-uuid="{{actorUuid}}" data-token-uuid="{{tokenUuid}}" data-item-uuid="{{itemUuid}}">
+            <span class="wi-dock-active-castings__identity"><strong>{{powerName}}</strong><small>{{tokenLabel}}{{#if actorLabel}} · {{actorLabel}}{{/if}}</small></span>
+            <span class="wi-dock-active-castings__progress"><strong>{{progress}} / {{castingHits}} Hits</strong><small>{{statusLabel}}</small></span>
+            <span class="wi-inline-controls">
+              {{#if canChannel}}<button type="button" data-action="progressCasting" data-casting-kind="casting.channel">Channel</button>{{/if}}
+              <button type="button" class="wi-primary-action" data-action="progressCasting" data-casting-kind="{{primaryKind}}">{{primaryLabel}}</button>
+              <button type="button" data-action="progressCasting" data-casting-kind="{{stopKind}}">Cancel Cast</button>
+            </span>
+          </article>{{/each}}
+        </section>{{/if}}
+        {{#unless activeCastings.length}}{{#if recentCasting}}<section class="wi-dock-recent-casting" aria-label="Most recent listed Casting">
+          <header><strong>Recent Casting</strong><span>Bound to this Token</span></header>
+          <article data-casting-instance-id="{{recentCasting.castingInstanceId}}" data-message-uuid="{{recentCasting.messageUuid}}" data-workflow-revision="{{recentCasting.revision}}" data-actor-uuid="{{recentCasting.actorUuid}}" data-token-uuid="{{recentCasting.tokenUuid}}" data-casting-terminal>
+            <span class="wi-dock-active-castings__identity"><strong>{{recentCasting.powerName}}</strong><small>{{recentCasting.tokenLabel}}{{#if recentCasting.actorLabel}} · {{recentCasting.actorLabel}}{{/if}}</small></span>
+            <span class="wi-dock-active-castings__progress"><strong>{{recentCasting.progress}} / {{recentCasting.castingHits}} Hits</strong><small>Final result</small></span>
+            <span class="wi-chip" data-state="{{recentCasting.statusTone}}">{{recentCasting.statusLabel}}</span>
+          </article>
+        </section>{{/if}}{{/unless}}
+        <div class="wi-dock-casting-list">{{#each castingPowers}}<button type="button" data-action="castPower" data-item-id="{{itemId}}" {{#unless available}}disabled title="This Power is not currently learned or approved."{{/unless}}><span>{{name}}</span><small>{{kind}} · CH {{castingHits}}</small></button>{{else}}<p class="wi-empty-state">No configured Powers are available.</p>{{/each}}</div>
+      </div>
       <div data-drawer-panel="needs"><div class="wi-dock-readiness wi-dock-needs">{{#each needSummary}}<span><strong>{{label}}</strong> Stage {{stage}}{{#if pending}} · Choice required{{/if}}<span class="wi-inline-controls"><button type="button" data-action="updateNeed" data-need-action="advance" data-need-id="{{id}}" {{#unless canAdvance}}disabled{{/unless}}>Increase Stage</button><button type="button" data-action="updateNeed" data-need-action="fulfill" data-need-id="{{id}}" {{#unless canFulfill}}disabled{{/unless}}>Fulfill</button></span></span>{{/each}}</div><button type="button" data-action="openWorld" data-mode="needs">Open Full Needs</button></div>
       <div data-drawer-panel="journey"><div class="wi-dock-readiness">{{#if journey}}<strong>{{journey.destination}}</strong><span>{{journey.mode}} · {{journey.status}}</span>{{else}}<span>No active Journey</span>{{/if}}</div><button type="button" data-action="openWorld" data-mode="travel">Open Travel</button></div>
       <div data-drawer-panel="storm"><div class="wi-dock-readiness">{{#if storm}}<strong>{{storm.name}}</strong><span>{{storm.status}}</span>{{else}}<span>No active Storm action</span>{{/if}}</div><button type="button" data-action="openWorld" data-mode="storm">Open Storms</button></div>
@@ -55,6 +80,7 @@
       <button type="button" data-dock-drawer data-drawer="gear" aria-pressed="{{eq activeDrawer "gear"}}"><i class="fa-solid fa-toolbox"></i><span>Gear</span></button>
       {{#if pendingResponses}}<button type="button" data-dock-drawer data-drawer="responses" aria-pressed="{{eq activeDrawer "responses"}}"><i class="fa-solid fa-reply"></i><span>Responses</span><b>{{pendingResponses}}</b></button>{{/if}}
       <button type="button" data-dock-drawer data-drawer="record" aria-pressed="{{eq activeDrawer "record"}}"><i class="fa-solid fa-scroll"></i><span>Record</span></button>
+      {{#if hasCasting}}<button type="button" data-dock-drawer data-drawer="casting" aria-pressed="{{eq activeDrawer "casting"}}"><i class="fa-solid fa-wand-sparkles"></i><span>Powers</span>{{#if activeCastings.length}}<b>{{activeCastings.length}}</b>{{/if}}</button>{{/if}}
       {{#if hasNeeds}}<button type="button" data-dock-drawer data-drawer="needs" aria-pressed="{{eq activeDrawer "needs"}}"><i class="fa-solid fa-bowl-food"></i><span>Needs</span>{{#if needWarnings}}<b>{{needWarnings}}</b>{{/if}}</button>{{/if}}
       {{#if hasJourney}}<button type="button" data-dock-drawer data-drawer="journey" aria-pressed="{{eq activeDrawer "journey"}}"><i class="fa-solid fa-route"></i><span>Journey</span></button>{{/if}}
       {{#if hasStorm}}<button type="button" data-dock-drawer data-drawer="storm" aria-pressed="{{eq activeDrawer "storm"}}"><i class="fa-solid fa-cloud-bolt"></i><span>Storm</span></button>{{/if}}

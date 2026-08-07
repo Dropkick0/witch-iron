@@ -81,8 +81,51 @@ export const WORLD_SURFACE_IDS = Object.freeze([
   "seasonal-event-card",
   "gm-hub-world",
 ]);
+export const CASTING_SURFACE_IDS = Object.freeze([
+  "spell-item-sheet",
+  "miracle-item-sheet",
+  "actor-casting-workspace",
+  "casting-workflow-dialog",
+  "chat-casting-extended",
+  "chat-casting-backlash",
+  "chat-casting-gm-input",
+  "chat-casting-target-response",
+  "spontaneous-builder",
+  "precedent-browser",
+  "gm-hub-casting-inspection",
+  "drawer-casting",
+]);
+export const CASTING_FOCUSED_CORRECTION_SURFACE_IDS = Object.freeze([
+  "spell-item-sheet",
+  "miracle-item-sheet",
+  "actor-casting-workspace",
+  "casting-workflow-dialog",
+  "spontaneous-builder",
+  "precedent-browser",
+  "gm-hub-casting-inspection",
+]);
 const EXCHANGE_THEMES = Object.freeze(["witch-iron", "neutral-proof"]);
 const MAX_REPORTED_FAILURES = 100;
+
+const VISUAL_LEAK_PATTERNS = Object.freeze([
+  ["localization key", /\b(?:TYPES|WITCHIRON|WI)\.[A-Za-z0-9_.-]+\b/g],
+  ["stable affiliation ID", /\b(?:blue\.crosswind|brown\.howler|yellow\.cairn|green\.briar|gray\.murk|purple\.toll|red\.brand|white\.lye|foul\.miasma|first\.aether|bygorr|corvis|dominus|furnos|minera|nox|thonjun|ynir)\b/g],
+  ["stable content ID", /\b(?:spell|miracle|power|precedent|effect|provider|talent)\.[a-z0-9][a-z0-9._-]*\b/g],
+  ["Foundry document ID", /\b(?:Actor|Token|ChatMessage|Item|Scene)\.[A-Za-z0-9]{8,}(?:\.[A-Za-z0-9.]+)?\b/g],
+  ["Markdown heading", /(?:^|\s)#{1,6}\s+\S+/gm],
+  ["internal enum", /\b(?:RatedCondition|QuarrelRequest|Automatic)\b/g],
+  ["implementation label", /\b(?:Typed Execution|Authoritative Timing|Quarrel Request|Rated Condition)\b/gi],
+]);
+
+export function findVisualImplementationLeaks(value) {
+  const text = String(value ?? "");
+  const leaks = [];
+  for (const [kind, pattern] of VISUAL_LEAK_PATTERNS) {
+    pattern.lastIndex = 0;
+    for (const match of text.matchAll(pattern)) leaks.push(`${kind}: ${match[0].trim()}`);
+  }
+  return [...new Set(leaks)];
+}
 
 function invariant(condition, message, failures) {
   if (!condition) failures.push(message);
@@ -151,12 +194,14 @@ export async function auditVisualCandidate(candidateRoot) {
   invariant(manifest.capture?.foundryVersion === "14 build 365", "Foundry capture version must be 14 build 365", failures);
   const exchangeCandidate = manifest.capture?.systemVersion === "1.7.0";
   const worldCandidate = manifest.capture?.systemVersion === "1.8.0";
-  invariant(exchangeCandidate || worldCandidate || manifest.capture?.systemVersion === "1.6.0", "system capture version must be 1.6.0, 1.7.0, or 1.8.0", failures);
+  const castingCandidate = manifest.capture?.systemVersion === "1.9.0";
+  const focusedCastingCorrection = castingCandidate && manifest.capture?.focusedCorrection === true;
+  invariant(exchangeCandidate || worldCandidate || castingCandidate || manifest.capture?.systemVersion === "1.6.0", "system capture version must be 1.6.0, 1.7.0, 1.8.0, or 1.9.0", failures);
   invariant(manifest.capture?.browserZoom === "100%", "browser zoom must be 100%", failures);
   invariant(manifest.capture?.devicePixelRatio === 1, "devicePixelRatio must be 1", failures);
-  const expectedSurfaces = worldCandidate ? WORLD_SURFACE_IDS : exchangeCandidate ? EXCHANGE_SURFACE_IDS : CANONICAL_SURFACE_IDS;
-  const expectedTriads = worldCandidate ? 20 : exchangeCandidate ? 14 : 45;
-  const expectedScreenshots = worldCandidate ? 60 : exchangeCandidate ? 42 : 135;
+  const expectedSurfaces = focusedCastingCorrection ? CASTING_FOCUSED_CORRECTION_SURFACE_IDS : castingCandidate ? CASTING_SURFACE_IDS : worldCandidate ? WORLD_SURFACE_IDS : exchangeCandidate ? EXCHANGE_SURFACE_IDS : CANONICAL_SURFACE_IDS;
+  const expectedTriads = focusedCastingCorrection ? 14 : castingCandidate ? 24 : worldCandidate ? 20 : exchangeCandidate ? 14 : 45;
+  const expectedScreenshots = focusedCastingCorrection ? 42 : castingCandidate ? 72 : worldCandidate ? 60 : exchangeCandidate ? 42 : 135;
   invariant(Array.isArray(manifest.surfaces) && manifest.surfaces.length === expectedSurfaces.length, `exactly ${expectedSurfaces.length} surfaces are required`, failures);
   invariant(Array.isArray(manifest.triads) && manifest.triads.length === expectedTriads, `exactly ${expectedTriads} triads are required`, failures);
   invariant(Array.isArray(manifest.screenshots) && manifest.screenshots.length === expectedScreenshots, `exactly ${expectedScreenshots} primary screenshots are required`, failures);
@@ -190,8 +235,8 @@ export async function auditVisualCandidate(candidateRoot) {
     invariant(typeof entry.state === "string" && entry.state.length > 0, `${label}: missing state`, failures);
     invariant(["normal", "advanced", "debug"].includes(entry.disclosureLevel), `${label}: invalid disclosure level`, failures);
     invariant(typeof entry.sourceRevision === "string" && entry.sourceRevision.length > 0, `${label}: missing source revision`, failures);
-    if (exchangeCandidate || worldCandidate) invariant(EXCHANGE_THEMES.includes(entry.themeId), `${label}: invalid or missing themeId`, failures);
-    const themedCandidate = exchangeCandidate || worldCandidate;
+    if (exchangeCandidate || worldCandidate || castingCandidate) invariant(EXCHANGE_THEMES.includes(entry.themeId), `${label}: invalid or missing themeId`, failures);
+    const themedCandidate = exchangeCandidate || worldCandidate || castingCandidate;
     const key = `${entry.surfaceId}:${themedCandidate ? `${entry.themeId}:` : ""}${entry.variant}`;
     invariant(!screenshotKeys.has(key), `${label}: duplicate manifest entry`, failures);
     screenshotKeys.add(key);
@@ -204,8 +249,18 @@ export async function auditVisualCandidate(candidateRoot) {
       triadHashes.set(triadKey, hashes);
     }
     invariant(typeof entry.reviewRelativePath === "string", `${label}: missing cropped review image`, failures);
+    invariant(entry.reviewCapture === "application", `${label}: review crop must contain the complete application`, failures);
+    invariant(entry.uiAudit?.applicationActionCount > 0, `${label}: complete review application has no visible action`, failures);
     invariant(entry.reviewSurfaceId === entry.surfaceId, `${label}: review crop surface identity mismatch`, failures);
     invariant(typeof entry.reviewHeading === "string" && entry.reviewHeading.trim().length > 0, `${label}: review crop has no identifying heading`, failures);
+    if (castingCandidate) {
+      invariant(Array.isArray(entry.uiAudit?.rawImplementationTokens), `${label}: missing implementation-language audit`, failures);
+      invariant((entry.uiAudit?.rawImplementationTokens?.length ?? 1) === 0, `${label}: player-facing raw implementation language (${entry.uiAudit?.rawImplementationTokens?.join(", ") ?? "audit missing"})`, failures);
+      invariant(entry.uiAudit?.rawIdVisible === false, `${label}: ordinary content exposes a raw stable ID`, failures);
+      if (entry.surfaceId === "actor-casting-workspace") invariant(entry.uiAudit?.actorCastingReachable === true, `${label}: Casting content or compact inspector summary is not reachable`, failures);
+      invariant(findVisualImplementationLeaks(entry.reviewHeading).length === 0, `${label}: review heading exposes implementation language`, failures);
+      invariant(findVisualImplementationLeaks(entry.windowTitle ?? "").length === 0, `${label}: application title exposes implementation language`, failures);
+    }
     if (worldCandidate) {
       invariant(Array.isArray(entry.uiAudit?.rawImplementationTokens) && entry.uiAudit.rawImplementationTokens.length === 0, `${label}: player-facing raw implementation language`, failures);
       invariant(entry.uiAudit?.unexplainedDisabledPrimaries === 0, `${label}: disabled primary action lacks guidance`, failures);
@@ -257,23 +312,23 @@ export async function auditVisualCandidate(candidateRoot) {
   }
 
   for (const surfaceId of surfaceIds) {
-    const themes = exchangeCandidate || worldCandidate ? EXCHANGE_THEMES : ["default"];
+    const themes = exchangeCandidate || worldCandidate || castingCandidate ? EXCHANGE_THEMES : ["default"];
     for (const theme of themes) for (const variant of Object.keys(VARIANTS)) {
-      invariant(screenshotKeys.has(`${surfaceId}:${exchangeCandidate || worldCandidate ? `${theme}:` : ""}${variant}`), `${surfaceId}/${theme}: missing ${variant} capture`, failures);
+      invariant(screenshotKeys.has(`${surfaceId}:${exchangeCandidate || worldCandidate || castingCandidate ? `${theme}:` : ""}${variant}`), `${surfaceId}/${theme}: missing ${variant} capture`, failures);
     }
     for (const theme of themes) invariant(triadHashes.get(`${surfaceId}:${theme}`)?.size === 3, `${surfaceId}/${theme}: triad does not contain three distinct captures`, failures);
   }
 
-  const triads = new Map((manifest.triads ?? []).map((triad) => [`${triad.surfaceId}:${exchangeCandidate || worldCandidate ? triad.themeId : "default"}`, triad]));
+  const triads = new Map((manifest.triads ?? []).map((triad) => [`${triad.surfaceId}:${exchangeCandidate || worldCandidate || castingCandidate ? triad.themeId : "default"}`, triad]));
   invariant(triads.size === expectedTriads, "triad surface/theme IDs must be unique", failures);
-  for (const surfaceId of surfaceIds) for (const theme of exchangeCandidate || worldCandidate ? EXCHANGE_THEMES : ["default"]) {
+  for (const surfaceId of surfaceIds) for (const theme of exchangeCandidate || worldCandidate || castingCandidate ? EXCHANGE_THEMES : ["default"]) {
     const triad = triads.get(`${surfaceId}:${theme}`);
     invariant(triad?.complete === true, `${surfaceId}/${theme}: triad is not marked complete`, failures);
     invariant(JSON.stringify(triad?.variants) === JSON.stringify(Object.keys(VARIANTS)), `${surfaceId}/${theme}: triad variants are incomplete or out of order`, failures);
   }
 
   const neutralProofs = manifest.neutralProofs ?? [];
-  if (!exchangeCandidate && !worldCandidate) invariant(neutralProofs.length >= 4, "neutralProofs must include the showroom and three proof surfaces", failures);
+  if (!exchangeCandidate && !worldCandidate && !castingCandidate) invariant(neutralProofs.length >= 4, "neutralProofs must include the showroom and three proof surfaces", failures);
   const neutralIds = new Set();
   for (const entry of neutralProofs) {
     const label = `neutral/${entry.surfaceId ?? "unknown"}`;
@@ -283,7 +338,7 @@ export async function auditVisualCandidate(candidateRoot) {
     neutralIds.add(entry.surfaceId);
     await inspectCapture(root, entry, failures, label);
   }
-  for (const surfaceId of exchangeCandidate || worldCandidate ? [] : PROOF_SURFACES) {
+  for (const surfaceId of exchangeCandidate || worldCandidate || castingCandidate ? [] : PROOF_SURFACES) {
     invariant(neutralIds.has(surfaceId), `neutral/${surfaceId}: missing required neutral proof`, failures);
   }
 

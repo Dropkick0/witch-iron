@@ -37,13 +37,23 @@ export async function executeInventoryCommand(command: InventoryCommand, environ
   const prepared = previous ?? makePrepared(command, state, environment.now());
   if (!previous) await actor.update({ "system.inventory.receipts": [...state.receipts, prepared] });
 
+  const compensableItem = command.type === "inventory.consume"
+    ? actor.items.get(command.itemId)
+    : command.type === "inventory.consume.compensate"
+      ? actor.items.get(String(state.receipts.find((entry) => entry.commandId === command.originalCommandId)?.result?.itemId ?? ""))
+      : undefined;
+  const itemSnapshot = compensableItem ? { item: compensableItem, quantity: compensableItem.system.quantity, revision: compensableItem.system.revision } : undefined;
+
   try {
     const data = await applyCommand(command, actor, state, environment);
     const event = makeEvent(command, state.revision, environment, data);
     const completed = { ...prepared, status: "completed" as const, resultingRevision: state.revision + 1, completedAt: environment.now(), eventIds: [event.eventId], result: freezeDeep(structuredClone(data)) };
+    const priorReceipts = command.type === "inventory.consume.compensate"
+      ? state.receipts.map((entry) => entry.commandId === command.originalCommandId ? { ...entry, status: "compensated" as const, compensationResult: freezeDeep({ compensationCommandId: command.commandId, reason: command.reason }) } : entry)
+      : state.receipts;
     const next: InventoryStateV1 = {
       ...state, schemaVersion: INVENTORY_SCHEMA_VERSION, revision: state.revision + 1,
-      receipts: [...state.receipts.filter((receipt) => receipt.commandId !== command.commandId), completed],
+      receipts: [...priorReceipts.filter((receipt) => receipt.commandId !== command.commandId), completed],
       events: [...state.events, event],
       ...(command.type === "inventory.silver.correct" ? { silver: command.silver } : {}),
       ...(command.type === "inventory.correct" ? inventoryCorrection(command.patch) : {}),
@@ -54,6 +64,7 @@ export async function executeInventoryCommand(command: InventoryCommand, environ
     environment.emit(publicEvent);
     return { ok: true, commandType: command.type, data, events: [publicEvent] };
   } catch (error) {
+    if (itemSnapshot) await itemSnapshot.item.update({ "system.quantity": itemSnapshot.quantity, "system.revision": itemSnapshot.revision }).catch(() => undefined);
     const compensated: InventoryCommandReceiptV1 = {
       ...prepared, status: "compensated", resultingRevision: state.revision, completedAt: environment.now(), eventIds: [],
       compensationResult: { error: error instanceof Error ? error.message : String(error), mutation: "No authoritative inventory revision committed." },
@@ -117,6 +128,24 @@ async function applyCommand(command: InventoryCommand, actor: FoundryActorDocume
       if (command.enabled && current >= capacity) throw new Error("INSTANT_ACCESS_CAPACITY_EXCEEDED");
       await item.update({ "system.instantAccess": command.enabled, "system.revision": data.revision + 1 });
       return { actorUuid: actor.uuid, itemId: item.id, instantAccess: command.enabled, used: current + (command.enabled ? 1 : 0), capacity, declaredMinutes: 10 };
+    }
+    case "inventory.consume": {
+      const item = requireItem(actor, command.itemId);
+      const data = normalizeInventoryItemData(item);
+      if (!command.reason.trim()) throw new Error("Inventory consumption requires a reason.");
+      if (!Number.isSafeInteger(command.quantity) || command.quantity < 1 || command.quantity > data.quantity) throw new Error("INVENTORY_CONSUME_QUANTITY_INVALID");
+      if (data.inventoryLocation !== "carried") throw new Error("INVENTORY_CONSUME_REQUIRES_CARRIED_ITEM");
+      await item.update({ "system.quantity": data.quantity - command.quantity, "system.revision": data.revision + 1 });
+      return { actorUuid: actor.uuid, itemId: item.id, itemUuid: item.uuid, catalogId: data.catalogId, quantity: command.quantity, remaining: data.quantity - command.quantity, reason: command.reason };
+    }
+    case "inventory.consume.compensate": {
+      if (!command.reason.trim()) throw new Error("Inventory compensation requires a reason.");
+      const original = state.receipts.find((entry) => entry.commandId === command.originalCommandId && entry.commandType === "inventory.consume" && entry.status === "completed");
+      if (!original?.result) throw new Error("INVENTORY_CONSUMPTION_RECEIPT_NOT_FOUND");
+      const itemId = String(original.result.itemId ?? ""); const quantity = Number(original.result.quantity ?? 0); const item = requireItem(actor, itemId); const data = normalizeInventoryItemData(item);
+      if (!Number.isSafeInteger(quantity) || quantity < 1) throw new Error("INVENTORY_COMPENSATION_RECEIPT_INVALID");
+      await item.update({ "system.quantity": data.quantity + quantity, "system.revision": data.revision + 1 });
+      return { actorUuid: actor.uuid, itemId, quantity, restored: true, originalCommandId: command.originalCommandId, reason: command.reason };
     }
     case "inventory.split": {
       const item = requireItem(actor, command.itemId);

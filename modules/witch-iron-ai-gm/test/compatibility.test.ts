@@ -13,7 +13,7 @@ test("missing Groq credentials fail before any network request", async () => {
   } finally { globalThis.fetch = previous; }
 });
 
-test("compatible 1.8.0 contracts enable the isolated AI boundary", async () => {
+test("compatible 1.9.0 contracts enable the isolated AI boundary", async () => {
   const hooks = new Map<string, (...args: any[]) => unknown>();
   const sourceCover = { phase: "awaitingCoverReview", proposals: [{ proposalId: "proposal-1" }] };
   const sourceProfile = { executionMode: "propose", coverPolicy: { mode: "none" } };
@@ -24,7 +24,7 @@ test("compatible 1.8.0 contracts enable the isolated AI boundary", async () => {
   const sourceLine = { actorUuid: "Actor.line", state: { heirs: 2, unlockedLineages: [{ lineageId: "witch", gmAuditNote: "secret" }] }, legalActions: [] };
   const sourceShop = { actorUuid: "Actor.pc", valid: true, lines: [{ lineId: "buy", gmAuditNote: "secret" }] };
   const api: any = {
-    version: "1.8.0",
+    version: "1.9.0",
     combat: { workflowForMessage() {}, legalActionsForWorkflow() {}, async coverViewForWorkflow() { return sourceCover; } },
     combatInstincts: { async profileForActor() { return sourceProfile; }, async proposalForWorkflow() { return sourceProposal; } },
     anatomy: { profileForActor() {}, legalActionsForActor() {} },
@@ -66,7 +66,7 @@ test("compatible 1.8.0 contracts enable the isolated AI boundary", async () => {
   await import(`../src/main.ts?compatible=${Date.now()}`);
   hooks.get("ready")?.();
   const boundary: any = (globalThis as any).game.witchIronAiGm;
-  assert.equal(boundary.version, "1.8.0"); assert.equal(boundary.compatible, true);
+  assert.equal(boundary.version, "1.9.0"); assert.equal(boundary.compatible, true);
   assert.equal(boundary.mutationToolsEnabled, true); assert.notEqual(boundary.system, api);
   assert.equal(boundary.system.commands, undefined);
   assert.equal(typeof boundary.system.combat.workflowForMessage, "function");
@@ -122,6 +122,6 @@ test("incompatible contracts expose a clear error with mutation tools disabled",
     hooks.get("ready")?.();
     const boundary: any = (globalThis as any).game.witchIronAiGm;
     assert.equal(boundary.compatible, false); assert.equal(boundary.mutationToolsEnabled, false);
-    assert.match(boundary.compatibilityError, /requires API 1.8.0/); assert.equal(errors.length, 1);
+    assert.match(boundary.compatibilityError, /requires API 1.9.0/); assert.equal(errors.length, 1);
   } finally { console.error = previous; }
 });

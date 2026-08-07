@@ -12,7 +12,7 @@ Object.assign(globalThis, {
   canvas: { scene: { id: "scene" }, tokens: { controlled: [] } },
 });
 
-const { CombatHud, assignedHudActor, buildCombatHudView, buildHudResponseRows, clampHudRect, computeHudUsableHorizontalRect, eligibleHudActors, parseCombatHudTokenRef, pendingHudResponses, registerCombatHud, tokenHudActors } = await import("../src/hud/combat-hud.ts");
+const { CombatHud, assignedHudActor, buildCombatHudView, buildHudCastingControls, buildHudRecentCasting, buildHudResponseRows, clampHudRect, computeHudUsableHorizontalRect, eligibleHudActors, parseCombatHudTokenRef, pendingHudResponses, registerCombatHud, tokenHudActors } = await import("../src/hud/combat-hud.ts");
 const { buildActorCombatProfile } = await import("../src/combat-profile.ts");
 const { emptyActorEffectState } = await import("../src/effect-state.ts");
 const zeroWear = { head: 0, torso: 0, leftArm: 0, rightArm: 0, leftLeg: 0, rightLeg: 0 };
@@ -69,6 +69,75 @@ test("dock Token references are stable scene/token identifiers and malformed val
   assert.deepEqual(parseCombatHudTokenRef('{"sceneId":"scene","tokenId":"token"}'), { sceneId: "scene", tokenId: "token" });
   assert.equal(parseCombatHudTokenRef('{"sceneId":"scene"}'), undefined);
   assert.equal(parseCombatHudTokenRef("not-json"), undefined);
+});
+
+test("listed Casting dock controls are uniquely bound to the initiating Token and exclude spontaneous Castings", () => {
+  const base = {
+    schemaVersion: 1,
+    workflowId: "cast-a",
+    revision: 2,
+    status: "awaitingContinuation",
+    castingMode: "listedExtended",
+    casterActorUuid: "Actor.caster",
+    casterTokenUuid: "Scene.scene.Token.caster-a",
+    casterActorLabel: "Aether Adept",
+    casterTokenLabel: "North Adept",
+    sourceItemUuid: "Actor.caster.Item.spell",
+    powerSnapshot: { name: "Loathsome Squall", kind: "spell" },
+    accumulatedTotal: 12,
+    castingHits: 25,
+    backlashSteps: 1,
+    rollReceipts: [{}],
+  } as any;
+  const rows: any[] = buildHudCastingControls([
+    { messageUuid: "ChatMessage.a", record: base },
+    { messageUuid: "ChatMessage.b", record: { ...base, workflowId: "cast-b", casterTokenUuid: "Scene.scene.Token.caster-b", casterTokenLabel: "South Adept" } },
+    { messageUuid: "ChatMessage.spontaneous", record: { ...base, workflowId: "cast-s", castingMode: "spontaneousSingle" } },
+    { messageUuid: "ChatMessage.done", record: { ...base, workflowId: "cast-done", status: "completed" } },
+  ], "Actor.caster", "Scene.scene.Token.caster-a") as any[];
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].castingInstanceId, "Scene.scene.Token.caster-a:cast-a");
+  assert.equal(rows[0].messageUuid, "ChatMessage.a");
+  assert.equal(rows[0].primaryKind, "casting.continue");
+  assert.equal(rows[0].stopKind, "casting.endIncomplete");
+  assert.equal(rows[0].canChannel, true);
+});
+
+test("listed Casting dock projects every distinct active workflow for an assigned-Actor fallback", () => {
+  const workflow = (id: string, status: string, receipts: unknown[] = []) => ({
+    schemaVersion: 1, workflowId: id, revision: 0, status, castingMode: "listedExtended",
+    casterActorUuid: "Actor.caster", casterTokenUuid: `Scene.scene.Token.${id}`,
+    casterActorLabel: "Aether Adept", casterTokenLabel: id, sourceItemUuid: "Actor.caster.Item.power",
+    powerSnapshot: { name: id, kind: "miracle" }, accumulatedTotal: 0, castingHits: 15,
+    backlashSteps: 0, rollReceipts: receipts,
+  } as any);
+  const rows: any[] = buildHudCastingControls([
+    { messageUuid: "ChatMessage.first", record: workflow("first", "awaitingCastingRoll") },
+    { messageUuid: "ChatMessage.second", record: workflow("second", "awaitingContinuation", [{}]) },
+  ], "Actor.caster") as any[];
+  assert.deepEqual(rows.map((entry) => [entry.workflowId, entry.primaryKind, entry.stopKind]), [
+    ["first", "casting.roll", "casting.cancel"],
+    ["second", "casting.continue", "casting.endIncomplete"],
+  ]);
+});
+
+test("listed Casting dock exposes one Token-bound terminal summary without restoring controls", () => {
+  const record = (workflowId: string, tokenUuid: string, status: string) => ({
+    schemaVersion: 1, workflowId, revision: 4, status, castingMode: "listedExtended",
+    casterActorUuid: "Actor.caster", casterTokenUuid: tokenUuid,
+    casterActorLabel: "Aether Adept", casterTokenLabel: tokenUuid.endsWith("north") ? "North Adept" : "South Adept",
+    sourceItemUuid: "Actor.caster.Item.power", powerSnapshot: { name: "Howler's Maw", kind: "spell" },
+    accumulatedTotal: 18, castingHits: 15, backlashSteps: 0, rollReceipts: [{}],
+  } as any);
+  const recent: any = buildHudRecentCasting([
+    { messageUuid: "ChatMessage.north", record: record("cast-north", "Scene.scene.Token.north", "completed") },
+    { messageUuid: "ChatMessage.south", record: record("cast-south", "Scene.scene.Token.south", "cancelled") },
+  ], "Actor.caster", "Scene.scene.Token.north");
+  assert.equal(recent.castingInstanceId, "Scene.scene.Token.north:cast-north");
+  assert.equal(recent.statusLabel, "Casting Complete");
+  assert.equal(recent.statusTone, "success");
+  assert.equal("primaryKind" in recent, false);
+  assert.equal("stopKind" in recent, false);
 });
 
 test("Responses tab counts every pending workflow the current user can legally answer", async () => {
@@ -402,6 +471,13 @@ test("no-Actor dock stays one thin row while Foundry's real hotbar remains indep
   assert.match(template, /wi-action-dock__core\{\{#if empty\}\} is-empty\{\{\/if\}\}/);
   assert.match(styles, /\.wi-action-dock__core\.is-empty\s*\{[^}]*min-height:\s*2\.5rem/s);
   assert.match(styles, /body\.wi-integrated-hotbar #hotbar/);
+});
+
+test("compact integrated dock keeps Foundry's sidebar in the visible ui-right row", () => {
+  const styles = readFileSync(new URL("../styles/components/prototypes.css", import.meta.url), "utf8");
+  assert.match(styles, /@media \(max-width: 680px\)[\s\S]*body\.wi-integrated-hotbar #ui-right \{ flex-wrap: nowrap; \}/);
+  assert.match(styles, /body\.wi-integrated-hotbar #ui-right > #ui-right-column-1 \{ min-width: 0; \}/);
+  assert.match(styles, /body\.wi-integrated-hotbar #sidebar \{ max-width: calc\(100vw - 2\.25rem\); \}/);
 });
 
 test("drawer tabs delegate from the stable Application shell across part replacement", () => {

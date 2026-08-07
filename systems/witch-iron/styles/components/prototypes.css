@@ -440,6 +440,7 @@
 .wi-action-dock[data-active-drawer="gear"] [data-drawer-panel="gear"],
 .wi-action-dock[data-active-drawer="responses"] [data-drawer-panel="responses"],
 .wi-action-dock[data-active-drawer="record"] [data-drawer-panel="record"],
+.wi-action-dock[data-active-drawer="casting"] [data-drawer-panel="casting"],
 .wi-action-dock[data-active-drawer="needs"] [data-drawer-panel="needs"],
 .wi-action-dock[data-active-drawer="journey"] [data-drawer-panel="journey"],
 .wi-action-dock[data-active-drawer="storm"] [data-drawer-panel="storm"],
@@ -927,6 +928,14 @@ body.wi-integrated-hotbar #ui-bottom #hotbar { pointer-events: auto; }
   }
 }
 @media (max-width: 680px) {
+  /* Foundry's generic .flexrow helper wraps by default. At compact viewport
+     widths that sends the entire sidebar below #ui-right-column-1, leaving
+     Actors, Items, Chat, and Compendiums outside the visible canvas. Keep the
+     two Foundry columns on one row; the flexible canvas column yields the room
+     required by the sidebar. */
+  body.wi-integrated-hotbar #ui-right { flex-wrap: nowrap; }
+  body.wi-integrated-hotbar #ui-right > #ui-right-column-1 { min-width: 0; }
+  body.wi-integrated-hotbar #sidebar { max-width: calc(100vw - 2.25rem); }
   .witch-iron .wi-anatomy-map {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     grid-template-areas: "head torso" "leftArm rightArm" "leftLeg rightLeg";

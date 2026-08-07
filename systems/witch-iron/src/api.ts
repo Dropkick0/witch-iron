@@ -20,7 +20,7 @@ import { createCommandExecutor } from "./commands.ts";
 import { buildActorCombatProfile } from "./combat-profile.ts";
 import { coverViewForWorkflow, legalActionsForWorkflow, legalPreviewsForWorkflow, legalResponseWeaponIdsForWorkflow, previewDamageForWorkflow, workflowForMessage } from "./combat-workflow.ts";
 import { publicExchangeView } from "./combat-exchange-v4.ts";
-import { deterministicActiveGm, executeCombatThroughSocket, previewRulesThroughSocket } from "./socket.ts";
+import { deterministicActiveGm, executeCastingThroughSocket, executeCombatThroughSocket, previewRulesThroughSocket } from "./socket.ts";
 import { previewCheck } from "./check-builder.ts";
 import { buildActorAnatomyProfile, legalAnatomyActionsForActor } from "./anatomy-profile.ts";
 import { normalizeCombatInstinctProfile } from "./combat-instincts.ts";
@@ -54,9 +54,15 @@ import {
 import { normalizeSurvivalState } from "./survival-state.ts";
 import { projectCampaign, projectSeason, projectStorm, projectSurvival, projectTerrain, projectTravel, projectWorldTime } from "./world-projections.ts";
 import { durationSeconds, enumerateTimeCheckpoints, worldTimeAt } from "./world-time.ts";
+import { buildCastingProfile, legalCastingActions } from "./casting-profile.ts";
+import { POWER_CONTENT_REGISTRY, POWER_REFERENCE_CONTENT } from "@witch-iron/rules";
+import { createCastingCommandExecutor } from "./casting-commands.ts";
+import { CASTING_WORLD_SETTING, normalizeCastingWorldState } from "./casting-state.ts";
+import { CASTING_PROVIDER_REGISTRY } from "./casting-provider-registry.ts";
 
 export function createSystemApi(): WitchIronSystemApi {
   const executeLocal = createCommandExecutor();
+  const executeCastingLocal = createCastingCommandExecutor();
   const gmHub = createFoundryGmHubService(executeLocal);
   const execute: WitchIronSystemApi["commands"]["execute"] = (command) =>
     command.type.startsWith("gmHub.")
@@ -570,6 +576,74 @@ export function createSystemApi(): WitchIronSystemApi {
           .filter((entry) => user.isGM || entry.actorUuids.some((uuid) => owned.includes(uuid)))
           .filter((entry) => !actorUuid || entry.actorUuids.includes(actorUuid))
           .map((entry) => ({ id: entry.eventId, type: entry.type, timestamp: entry.timestamp, contractVersion: WITCH_IRON_API_VERSION, revision: entry.revisionAfter, actingUserId: entry.actingUserId, payload: structuredClone(entry.payload) })));
+      },
+    }),
+    casting: Object.freeze({
+      async getProfile(actorUuid: string) {
+        const document = await fromUuid(actorUuid);
+        if (!document || document.documentName !== "Actor") throw new Error(`Actor not found: ${actorUuid}`);
+        if (!game.user.isGM && !document.isOwner) throw new Error("CASTING_PERMISSION_DENIED");
+        return buildCastingProfile(document);
+      },
+      async getPower(itemUuid: string) {
+        const document = await fromUuid(itemUuid);
+        if (!document || document.documentName !== "Item" || (document.type !== "spell" && document.type !== "miracle")) return undefined;
+        if (!game.user.isGM && !document.isOwner && document.parent && !document.parent.isOwner) throw new Error("CASTING_PERMISSION_DENIED");
+        return freezeDeep(structuredClone(document.system as import("@witch-iron/contracts").PowerItemDataV1));
+      },
+      async getWorkflow(messageUuid: string) {
+        const document = await fromUuid(messageUuid);
+        if (!document || document.documentName !== "ChatMessage") return undefined;
+        const workflow = (document as any).flags?.witchIron?.castingWorkflow;
+        if (!workflow) return undefined;
+        if (game.user.isGM || workflow.representedUserId === game.user.id) return freezeDeep(structuredClone(workflow));
+        const visibleBranches = [];
+        for (const branch of workflow.branches ?? []) {
+          const actor = await fromUuid(branch.actorUuid);
+          if (branch.representedOwnerUserId === game.user.id || actor?.documentName === "Actor" && actor.isOwner) visibleBranches.push(structuredClone(branch));
+        }
+        if (!visibleBranches.length) return undefined;
+        const projection = structuredClone({ ...workflow, branches: visibleBranches });
+        projection.events = []; projection.receipts = []; projection.recovery = undefined;
+        return freezeDeep(projection);
+      },
+      async getLegalActions(actorUuid: string) {
+        const document = await fromUuid(actorUuid);
+        if (!document || document.documentName !== "Actor") throw new Error(`Actor not found: ${actorUuid}`);
+        if (!game.user.isGM && !document.isOwner) throw new Error("CASTING_PERMISSION_DENIED");
+        return legalCastingActions(buildCastingProfile(document));
+      },
+      async preview(command: import("@witch-iron/contracts").CastingCommandEnvelopeV1) {
+        const actorUuid = String(command.actorUuid ?? "");
+        const profile = actorUuid ? await this.getProfile(actorUuid) : undefined;
+        return freezeDeep({ kind: command.kind, expectedWorkflowRevision: command.expectedWorkflowRevision, expectedActorRevision: command.expectedActorRevision, actorUuid, profile });
+      },
+      async execute(command: import("@witch-iron/contracts").CastingCommandEnvelopeV1): Promise<import("@witch-iron/contracts").CommandResult> {
+        return game.user.isGM ? executeCastingLocal(command) : executeCastingThroughSocket(command);
+      },
+      async getWorldState() {
+        const state = normalizeCastingWorldState(game.settings.get("witch-iron", CASTING_WORLD_SETTING));
+        const visible = state.precedents.filter((entry) => game.user.isGM || entry.status === "approved" || entry.authorUserId === game.user.id);
+        const projection = structuredClone({ ...state, precedents: visible, precedentIds: visible.map((entry) => entry.precedentId) });
+        if (!game.user.isGM) {
+          projection.events = [];
+          projection.receipts = [];
+          projection.migrationReceipts = [];
+          for (const entry of projection.precedents) delete (entry as any).approvedByUserId;
+        }
+        return freezeDeep(projection);
+      },
+      async listPrecedents() {
+        const state = normalizeCastingWorldState(game.settings.get("witch-iron", CASTING_WORLD_SETTING));
+        const visible = state.precedents.filter((entry) => game.user.isGM || entry.status === "approved" || entry.authorUserId === game.user.id);
+        return freezeDeep(visible.map((entry) => {
+          const copy = structuredClone(entry);
+          if (!game.user.isGM) delete (copy as any).approvedByUserId;
+          return copy;
+        }));
+      },
+      async listReferenceContent() {
+        return freezeDeep({ powers: structuredClone(POWER_CONTENT_REGISTRY), reference: structuredClone(POWER_REFERENCE_CONTENT), providers: structuredClone(CASTING_PROVIDER_REGISTRY) });
       },
     }),
     gmHub: Object.freeze({

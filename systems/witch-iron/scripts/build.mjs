@@ -72,13 +72,16 @@ try {
       ["witch-iron-trappings", sources.trappings],
       ["witch-iron-services", sources.services],
       ["witch-iron-qualities", sources.qualities],
+      ["witch-iron-spells", sources.spells],
+      ["witch-iron-miracles", sources.miracles],
     ];
     for (const [name, documents] of packs) {
       const sourceDirectory = resolve(temporaryRoot, name);
       const outputDirectory = resolve(out, "packs", name);
       await mkdir(sourceDirectory, { recursive: true });
       for (const source of documents) {
-        const idSource = source.system?.catalogId
+        const idSource = source.system?.canonicalId
+          || source.system?.catalogId
           || (source.system?.stableId ? `${source.system.qualityType}:${source.system.stableId}` : undefined)
           || `${source.type}:${source.name}`;
         const id = createHash("sha256").update(String(idSource)).digest("hex").slice(0, 16);
@@ -87,7 +90,7 @@ try {
           _id: id,
           name: source.name,
           type: source.type,
-          img: "icons/svg/item-bag.svg",
+          img: source.type === "spell" ? "icons/svg/explosion.svg" : source.type === "miracle" ? "icons/svg/angel.svg" : "icons/svg/item-bag.svg",
           system: source.system,
           effects: [],
           folder: null,

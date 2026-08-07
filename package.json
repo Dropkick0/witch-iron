@@ -1,6 +1,6 @@
 {
   "name": "witch-iron",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "private": true,
   "type": "module",
   "workspaces": [
@@ -14,6 +14,7 @@
     "test": "npm run test --workspaces --if-present",
     "smoke": "npm run smoke -w @witch-iron/foundry-system",
     "audit:ui-interactions": "node scripts/audit-ui-interaction-contracts.mjs",
+    "audit:magick-faith": "tsx scripts/audit-magick-faith.ts",
     "audit:ui-interactions:standalone": "node scripts/audit-ui-interactions.mjs",
     "audit:visual-candidate": "node scripts/visual-candidate-audit.mjs",
     "cert:live": "node scripts/live-foundry-cert.mjs",
