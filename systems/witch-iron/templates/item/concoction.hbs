@@ -1,0 +1,13 @@
+<div class="wi-concoction-sheet wi-app-body" data-wi-surface="concoction-item-sheet">
+  <header class="wi-power-hero"><div><p class="wi-eyebrow">Alchemy Concoction</p><h1><textarea class="wi-concoction-title" name="name" rows="2" {{#unless editable}}disabled{{/unless}}>{{item.name}}</textarea></h1><p>{{automationLabel}}</p></div><div class="wi-power-threshold"><span>Toxicity</span><strong>{{system.toxicity}}</strong></div></header>
+  <div class="wi-concoction-sheet__body">
+    {{#if configured}}
+    <section class="wi-power-summary-grid"><article><span>Doses</span><strong>{{system.quantity}}</strong></article><article><span>Delivery methods</span><strong>{{deliveries.length}}</strong></article><article><span>Batch</span><strong>{{#if batch}}Crafted{{else}}Canonical{{/if}}</strong></article>{{#if rangeFeet}}<article><span>Range</span><strong>{{rangeFeet}} ft.</strong></article>{{/if}}{{#if areaRadiusFeet}}<article><span>Area</span><strong>{{areaRadiusFeet}} ft.{{#if includesSourceToken}} · includes source{{/if}}</strong></article>{{/if}}</section>
+    <section><header><p class="wi-eyebrow">How it is used</p><h2>Delivery</h2></header><div class="wi-chip-list">{{#each deliveries}}<span class="wi-chip {{#if default}}is-active{{/if}}">{{label}}{{#if default}} · Default{{/if}}</span>{{/each}}</div></section>
+    <section><header><p class="wi-eyebrow">Authoritative outcomes</p><h2>Effects</h2></header><div class="wi-consequence-list">{{#each effects}}<article><div><strong>{{kindLabel}}</strong><span>{{publicText}}</span><small>{{durationLabel}}</small></div></article>{{else}}<p class="wi-empty">No automatic Effect is configured.</p>{{/each}}</div></section>
+    {{#if batch}}<section class="wi-alchemy-summary"><h2>Batch provenance</h2><dl><div><dt>Final Toxicity</dt><dd>{{batch.finalToxicity}}</dd></div><div><dt>Original doses</dt><dd>{{batch.doseCount}}</dd></div></dl></section>{{/if}}
+    {{else}}<section class="wi-warning"><h2>Needs configuration</h2><p>This legacy or homebrew Concoction has no exact typed Alchemy definition. It remains inert until a GM configures it.</p></section>{{/if}}
+    <details class="wi-local-disclosure"><summary>Advanced / Audit</summary><textarea readonly rows="12">{{advancedJson}}</textarea></details>
+  </div>
+  <footer class="wi-sheet-actions">{{#if canUse}}<button type="button" class="wi-primary-action" data-action="useConcoction"><i class="fa-solid fa-hand-holding-droplet"></i> Use Concoction</button>{{/if}}{{#if canOpenRecipe}}<button type="button" data-action="openSourceRecipe"><i class="fa-solid fa-book-open"></i> Open Recipe</button>{{/if}}</footer>
+</div>

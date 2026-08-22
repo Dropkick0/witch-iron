@@ -72,6 +72,7 @@ import {
 import { buildRuleEvaluationContext } from "./rules-context.ts";
 import { assertEffectRevision, contributionsFromInjury, manualConditionContribution, persistReconciledEffectState, readActorEffectState, reconcileActorEffectState } from "./effect-state.ts";
 import { buildActorCombatProfile } from "./combat-profile.ts";
+import { alchemyWeaponHitEffects } from "./alchemy-effects.ts";
 import { renderCombatWorkflowCard } from "./chat/combat-card.ts";
 import { attackManeuverDefinition, responseManeuverDefinition } from "./combat-maneuvers.ts";
 import { assembleCheck, legacySnapshotEvaluation } from "./check-builder.ts";
@@ -1383,7 +1384,14 @@ async function resolveWorkflow(
     ? resolveInjury(finalLocation!, damage.finalDamage, { specificLocationRoll, quantityRolls }, env.random)
     : undefined;
   const injury = baseInjury ? applyWeaponQualityConditions(baseInjury, attackerQualities, finalLocation!) : undefined;
-  const attackConditions = weaponAttackConditions(attackerQualities);
+  const alchemyHitEffects = weapon ? alchemyWeaponHitEffects(attacker, weapon.uuid, record.attack?.mode ?? "melee") : [];
+  const attackConditions = [
+    ...weaponAttackConditions(attackerQualities),
+    ...alchemyHitEffects.filter((entry) => entry.rating > 0).map((entry) => ({
+      id: entry.conditionId as RatedCondition["id"], rating: entry.rating, source: `alchemy:${entry.receiptId}`,
+    })),
+  ];
+  const consumedAlchemyEffectIds = new Set(alchemyHitEffects.filter((entry) => entry.consumeOnHit).map((entry) => entry.receiptId));
   const exhaustConditions: RatedCondition[] = attackerQualities.exhaust > 0 && !record.attack?.maneuvers?.includes("charge")
     ? [{ id: "fatigue", rating: attackerQualities.exhaust, ...(weapon ? { source: weapon.uuid } : {}) }]
     : [];
@@ -1416,6 +1424,7 @@ async function resolveWorkflow(
     effects: structuredClone(defender.system.effects),
     attackerConditions: structuredClone(attacker.system.conditions ?? []),
     attackerEffects: structuredClone(attacker.system.effects),
+    attackerAlchemyEffects: structuredClone((attacker.system as any).alchemyEffects ?? []),
     injuryItemId: undefined as string | undefined,
     injuryItemUuid: undefined as string | undefined,
     mob: mobStateBefore ? structuredClone(mobStateBefore) : undefined,
@@ -1464,6 +1473,12 @@ async function resolveWorkflow(
         manualConditionContribution(`combat:${record.workflowId}:${command.commandId}:attacker:${index}`, condition, "manual", env.now(),
           { kind: "gmManual", label: `${weapon?.name ?? "Attack"} Exhaust` }, env.user().id)));
       await persistReconciledEffectState(attacker, reconcileActorEffectState(attacker, attackerState, true));
+    }
+    if (consumedAlchemyEffectIds.size) {
+      const ledger = Array.isArray((attacker.system as any).alchemyEffects) ? structuredClone((attacker.system as any).alchemyEffects) : [];
+      await attacker.update({ "system.alchemyEffects": ledger.map((entry: any) => consumedAlchemyEffectIds.has(String(entry.receiptId))
+        ? { ...entry, active: false, consumedByCombatWorkflowId: record.workflowId, consumedAt: env.now() }
+        : entry) });
     }
     const committedWeaponUse = weapon?.system.weaponUse;
     if (weapon && record.attack?.exchangeSharedCosts !== "skip" && committedWeaponUse?.shotCapacity > 0) {
@@ -1529,6 +1544,7 @@ async function resolveWorkflow(
     if (snapshots.injuryItemId) try { await defender.deleteEmbeddedDocuments?.("Item", [snapshots.injuryItemId], { witchIronEffectCommand: true }); } catch (value) { failures.push(messageFor(value)); }
     try { await defender.update({ "system.conditions": snapshots.conditions, "system.effects": snapshots.effects }); } catch (value) { failures.push(messageFor(value)); }
     if (attacker.uuid !== defender.uuid) try { await attacker.update({ "system.conditions": snapshots.attackerConditions, "system.effects": snapshots.attackerEffects }); } catch (value) { failures.push(messageFor(value)); }
+    try { await attacker.update({ "system.alchemyEffects": snapshots.attackerAlchemyEffects }); } catch (value) { failures.push(messageFor(value)); }
     for (const snapshotValue of [...snapshots.armorWear].reverse()) try {
       await snapshotValue.item.update({ [`system.wearByLocation.${finalLocation}`]: snapshotValue.wear });
     } catch (value) { failures.push(messageFor(value)); }

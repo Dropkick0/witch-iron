@@ -16,7 +16,8 @@
       "armor": "Armor",
       "injury": "Injury",
       "spell": "Spell",
-      "miracle": "Miracle"
+      "miracle": "Miracle",
+      "concoction": "Concoction"
     }
   }
 }

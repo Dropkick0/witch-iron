@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { collectMigratableActors, migrateActorCasting, migrateActorFrom060, migrateCampaignFoundation, migrateInventoryFoundation, migrateLegacyInjuryData, migrateLegacyMobState, migrateLegacyWeaponData, migrateMedicalFoundation, migratePowerItem, migrateRulesFoundation } from "../src/migrations.ts";
+import { collectMigratableActors, migrateActorCasting, migrateActorFrom060, migrateAlchemyFoundation, migrateCampaignFoundation, migrateConcoctionItem, migrateInventoryFoundation, migrateLegacyInjuryData, migrateLegacyMobState, migrateLegacyWeaponData, migrateMedicalFoundation, migratePowerItem, migrateRulesFoundation } from "../src/migrations.ts";
+import { defaultCraftingWorldState } from "../src/alchemy-state.ts";
 import { emptyActorEffectState, manualConditionContribution } from "../src/effect-state.ts";
 import { defaultCombatInstinctProfile, normalizeCombatInstinctProfile } from "../src/combat-instincts.ts";
 import { defaultCommerceState, normalizeCommerceState } from "../src/commerce-state.ts";
@@ -476,4 +477,41 @@ test("1.9 Power migration maps one exact canonical name and preserves unmatched 
   await migratePowerItem(canonical); assert.equal(canonical.system.configurationStatus, "configured"); assert.equal(canonical.system.canonicalId, "blue.crosswind.thunderstrike");
   const legacy: any = { uuid: "Item.legacy", type: "miracle", name: "Homebrew Prayer", system: { description: "Do not parse me", arbitrary: 9 }, async update(changes: Record<string, unknown>) { for (const [key, value] of Object.entries(changes)) if (key.startsWith("system.")) legacy.system[key.slice(7)] = structuredClone(value); } };
   await migratePowerItem(legacy); assert.equal(legacy.system.configurationStatus, "needsConfiguration"); assert.deepEqual(legacy.system.legacy.original, { description: "Do not parse me", arbitrary: 9 }); assert.deepEqual(legacy.system.effects, []);
+});
+
+test("2.0 Concoction migration uses exact catalog IDs, never names, and is idempotent", async () => {
+  const update = async function(this: any, changes: Record<string, unknown>) { for (const [key, value] of Object.entries(changes)) if (key.startsWith("system.")) this.system[key.slice(7)] = structuredClone(value); };
+  const canonical: any = { uuid: "Item.canonical-concoction", type: "concoction", name: "Completely Renamed", parent: null, system: { catalogId: "concoction.feral-fury", quantity: 2, toxicity: 99 }, update };
+  const lookalike: any = { uuid: "Item.lookalike", type: "concoction", name: "Feral Fury", parent: null, system: { catalogId: "", quantity: 1, toxicity: 7, description: "Legacy prose remains inert." }, update };
+  await migrateConcoctionItem(canonical); await migrateConcoctionItem(lookalike);
+  assert.equal(canonical.system.alchemy.configurationStatus, "configured"); assert.equal(canonical.system.alchemy.recipeId, "concoction.feral-fury"); assert.equal(canonical.system.toxicity, 2);
+  assert.equal(lookalike.system.alchemy.configurationStatus, "needsConfiguration"); assert.equal(lookalike.system.configurationStatus, "needsConfiguration"); assert.deepEqual(lookalike.system.alchemy.effects, []); assert.equal(lookalike.system.toxicity, 7);
+  const first = structuredClone({ canonical: canonical.system, lookalike: lookalike.system }); await migrateConcoctionItem(canonical); await migrateConcoctionItem(lookalike); assert.deepEqual({ canonical: canonical.system, lookalike: lookalike.system }, first);
+});
+
+test("2.0 Concoction migration upgrades canonical possessive catalog IDs that already have the inert default envelope", async () => {
+  const updates: Record<string, unknown>[] = [];
+  const item: any = { uuid: "Actor.alchemist.Item.venom", type: "concoction", name: "Renamed by user", parent: { uuid: "Actor.alchemist" }, system: {
+    catalogId: "concoction.venom-s-bane", quantity: 1, toxicity: 2,
+    alchemy: { alchemySchemaVersion: 1, registryVersion: "2.0.0", configurationStatus: "needsConfiguration", deliveryIds: [], automation: "needsGmRuling", effects: [], useNotes: [] },
+  }, async update(changes: Record<string, unknown>) { updates.push(structuredClone(changes)); for (const [key, value] of Object.entries(changes)) if (key.startsWith("system.")) item.system[key.slice(7)] = structuredClone(value); } };
+  await migrateConcoctionItem(item);
+  assert.equal(item.system.alchemy.configurationStatus, "configured");
+  assert.equal(item.system.alchemy.recipeId, "concoction.venoms-bane");
+  assert.deepEqual(item.system.alchemy.deliveryIds, ["ingestSelf", "ingestTarget"]);
+  assert.equal(updates.length, 1);
+  await migrateConcoctionItem(item);
+  assert.equal(updates.length, 1);
+});
+
+test("2.0 Alchemy foundation initializes one world ledger and upgrades embedded Items without duplication", async () => {
+  const priorGame = (globalThis as any).game; const values = new Map<string, unknown>([["craftingWorldState", defaultCraftingWorldState()]]); const updates: unknown[] = [];
+  const item: any = { uuid: "Actor.alchemist.Item.serum", id: "serum", type: "concoction", name: "Scar Serum", parent: { uuid: "Actor.alchemist" }, system: { catalogId: "concoction.scar-serum", quantity: 1 }, async update(changes: Record<string, unknown>) { updates.push(structuredClone(changes)); for (const [key, value] of Object.entries(changes)) if (key.startsWith("system.")) item.system[key.slice(7)] = structuredClone(value); } };
+  const actor: any = { documentName: "Actor", uuid: "Actor.alchemist", system: {}, items: [item], async update(changes: Record<string, unknown>) { for (const [key, value] of Object.entries(changes)) if (key.startsWith("system.")) actor.system[key.slice(7)] = structuredClone(value); } };
+  (globalThis as any).game = { settings: { get: (_scope: string, key: string) => values.get(key), set: async (_scope: string, key: string, value: unknown) => { values.set(key, structuredClone(value)); } }, items: [], actors: [actor], scenes: [] };
+  try {
+    await migrateAlchemyFoundation(); const firstWorld: any = structuredClone(values.get("craftingWorldState")); const firstItem = structuredClone(item.system); const itemCount = actor.items.length;
+    assert.equal(firstWorld.migrationReceipts.filter((entry: any) => entry.commandId === "migration:alchemy:2.0.0").length, 1); assert.equal(firstWorld.revision, 1); assert.equal(firstItem.alchemy.configurationStatus, "configured"); assert.deepEqual(actor.system.alchemyEffects, []); assert.equal(actor.system.alchemyEligibility.eligible, false);
+    await migrateAlchemyFoundation(); assert.deepEqual(values.get("craftingWorldState"), firstWorld); assert.deepEqual(item.system, firstItem); assert.equal(actor.items.length, itemCount); assert.equal(updates.length, 1);
+  } finally { (globalThis as any).game = priorGame; }
 });

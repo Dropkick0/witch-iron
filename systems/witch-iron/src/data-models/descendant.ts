@@ -49,6 +49,8 @@ export class DescendantDataModel extends foundry.abstract.TypeDataModel {
       inventory: new ObjectField({ required: true, nullable: false, initial: emptyInventoryState() }),
       survival: new ObjectField({ required: true, nullable: false, initial: defaultSurvivalState("", "descendant", 0) }),
       casting: new ObjectField({ required: true, nullable: false, initial: defaultActorCastingState() }),
+      alchemyEligibility: new ObjectField({ required: true, nullable: false, initial: { eligible: false, sourceId: "", grantIds: [] } }),
+      alchemyEffects: new ArrayField(new ObjectField({ required: true, nullable: false }), { initial: [] }),
       encumbrance: new SchemaField({
         carried: new NumberField({ required: true, nullable: false, min: 0, initial: 0 }),
         capacity: new NumberField({ required: true, nullable: false, min: 0, initial: 0 }),

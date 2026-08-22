@@ -14,12 +14,18 @@ import {
 } from "@witch-iron/contracts";
 import {
   evaluateDeclarativeRules,
+  conditionEncumbrance,
+  inventoryCapacity,
+  itemStackEncumbrance,
   ruleContextDigest,
   resolveWeaponQualities,
+  silverEncumbrance,
   stableRuleDigest,
   unsupportedWeaponQualityIds,
 } from "@witch-iron/rules";
+import { normalizeInventoryItemData, normalizeInventoryState } from "./inventory-state.ts";
 import { normalizeSituationalGrantLedger } from "./rules-state.ts";
+import { alchemyActorAdjustments, alchemyCheckAdjustments } from "./alchemy-effects.ts";
 
 const PREVIEW_TTL = 5 * 60_000;
 const previewCache = new Map<string, { expiresAt: number; preview: CheckBuildPreviewV1; context: RuleEvaluationContextV1 }>();
@@ -133,15 +139,42 @@ export function buildRuleEvaluationContext(
   }
   const options = optionsFor(intent, actor);
   const sources: RuleSourceInstanceV1[] = [];
+  const alchemyAdjustments = alchemyActorAdjustments(actor);
   const pain = (actor.system.conditions ?? []).filter((entry) => entry.id === "pain")
     .reduce((total, entry) => total + entry.rating, 0);
-  if (pain > 0) sources.push({
+  if (pain > 0 && !alchemyAdjustments.suppressedConditionPenalties.includes("pain")) sources.push({
     sourceInstanceId: `condition:pain:${actor.uuid}`, kind: "condition", role: "activeCondition",
     ruleKey: evaluationKind === "effectReconciliation"
       ? "condition.pain.helplessThreshold" : "condition.pain.checkTarget",
     actorUuid: actor.uuid, stableSourceId: "condition.pain", sourceRevision: painRevision(actor),
     rating: pain, label: `Pain ${pain}`,
   });
+
+  if (evaluationKind === "check" && actor.type === "descendant") {
+    const inventory = normalizeInventoryState(actor.system.inventory);
+    const carried = [...actor.items]
+      .filter((item) => ["weapon", "ammunition", "armor", "concoction", "trapping"].includes(item.type))
+      .map(normalizeInventoryItemData)
+      .filter((item) => item.inventoryLocation === "carried")
+      .reduce((total, item) => total + itemStackEncumbrance(item), 0);
+    const total = carried + silverEncumbrance(inventory.silver)
+      + inventory.legacyManualEncumbrance + conditionEncumbrance(actor.system.conditions ?? []);
+    const capacity = inventoryCapacity(
+      actor.system.abilities?.muscle?.bonus ?? 0,
+      actor.system.abilities?.robustness?.bonus ?? 0,
+    );
+    if (total > capacity) sources.push({
+      sourceInstanceId: `inventory:over-capacity:${actor.uuid}`,
+      kind: "legacyAdapter",
+      role: "activeCondition",
+      ruleKey: "inventory.overCapacity.checkTarget",
+      actorUuid: actor.uuid,
+      stableSourceId: "inventory.over-capacity",
+      sourceRevision: actorRevision(actor),
+      rating: 4,
+      label: "Over Capacity",
+    });
+  }
 
   const weapon = intent.weaponItemId ? actor.items.get(intent.weaponItemId)
     ?? [...actor.items].find((entry) => entry.uuid === intent.weaponItemId) : undefined;
@@ -190,6 +223,25 @@ export function buildRuleEvaluationContext(
       ruleKey: "maneuver.charge.attackHits", actorUuid: actor.uuid,
       stableSourceId: "charge", sourceRevision: `maneuver:charge:1`, rating: 1, label: "Charge",
     });
+  }
+
+  if (evaluationKind === "check") {
+    for (const adjustment of alchemyCheckAdjustments(actor, options)) {
+      if (adjustment.percentDelta) sources.push({
+        sourceInstanceId: `alchemy:${adjustment.receiptId}:${adjustment.nodeId}:target`,
+        kind: "legacyAdapter", role: "situationalGrant", ruleKey: "grant.situational.checkTarget",
+        actorUuid: actor.uuid, stableSourceId: `alchemy:${adjustment.nodeId}:target`,
+        sourceRevision: adjustment.receiptId, rating: 1, numericValue: adjustment.percentDelta,
+        label: adjustment.label,
+      });
+      if (adjustment.hitsDelta) sources.push({
+        sourceInstanceId: `alchemy:${adjustment.receiptId}:${adjustment.nodeId}:hits`,
+        kind: "legacyAdapter", role: "situationalGrant", ruleKey: "grant.situational.checkHits",
+        actorUuid: actor.uuid, stableSourceId: `alchemy:${adjustment.nodeId}:hits`,
+        sourceRevision: adjustment.receiptId, rating: 1, numericValue: adjustment.hitsDelta,
+        label: adjustment.label,
+      });
+    }
   }
 
   if (evaluationKind === "check" && intent.actionId === "medical.surgery") {
@@ -250,6 +302,7 @@ export function intentFromLegacyContext(
   const normalizedManeuvers = maneuverIds.map((entry) => entry === "lightFoot" ? "dodge" : entry) as NonNullable<CheckIntentV1["maneuverIds"]>;
   return {
     schemaVersion: 1, actorUuid: context.actorUuid, actionId, statId: context.statId,
+    ...(context.skillContextId ? { skillContextId: context.skillContextId } : {}),
     ...(context.targetActorUuid ? { targetActorUuid: context.targetActorUuid } : {}),
     ...(context.workflowMessageUuid ? { workflowMessageUuid: context.workflowMessageUuid } : {}),
     ...(context.weaponItemId ? { weaponItemId: context.weaponItemId } : {}),
@@ -342,7 +395,7 @@ function validateIntent(actor: FoundryActorDocument, value: CheckIntentV1): Chec
     "quarrel.side", "mob.routSteel", "mob.routLeadership",
   ];
   if (!actions.includes(value.actionId)) throw new Error("CHECK_INTENT_ACTION_INVALID");
-  if (value.skillContextId && (value.actionId !== "general.ability" || !["navigation", "hardship"].includes(value.skillContextId))) throw new Error("CHECK_INTENT_SKILL_CONTEXT_INVALID");
+  if (value.skillContextId && (value.actionId !== "general.ability" || !["navigation", "hardship", "research", "trade", "imbibe"].includes(value.skillContextId))) throw new Error("CHECK_INTENT_SKILL_CONTEXT_INVALID");
   for (const list of [value.maneuverIds, value.generalTagChoices, value.commitmentIds, value.situationalGrantIds]) {
     if (list && (list.length > 64 || new Set(list).size !== list.length)) throw new Error("CHECK_INTENT_SELECTIONS_INVALID");
   }

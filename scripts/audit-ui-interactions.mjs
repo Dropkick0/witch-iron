@@ -14,10 +14,10 @@ const config = {
   gmPassword: args.gmPassword ?? process.env.FOUNDRY_GM_PASSWORD ?? "",
   playerPassword: args.playerPassword ?? process.env.FOUNDRY_PLAYER_PASSWORD ?? "",
   browser: args.browser ?? process.env.CHROME_PATH ?? "C:/Program Files/Google/Chrome/Application/chrome.exe",
-  evidence: path.resolve(args.evidence ?? process.env.WI_UI_AUDIT_DIR ?? path.join(ROOT, "..", "Witch-Iron-1.9.0-Interaction-Audit")),
-  version: "1.9.0",
+  evidence: path.resolve(args.evidence ?? process.env.WI_UI_AUDIT_DIR ?? path.join(ROOT, "..", "Witch-Iron-2.0.0-Interaction-Audit")),
+  version: "2.0.0",
 };
-const runId = `wi-190-${Date.now()}-${randomUUID().slice(0, 8)}`;
+const runId = `wi-200-${Date.now()}-${randomUUID().slice(0, 8)}`;
 const commitSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: ROOT, encoding: "utf8" }).trim();
 const report = new UiInteractionReport({ outputDirectory: config.evidence, runId, commitSha });
 await report.initialize();
@@ -434,8 +434,8 @@ async function auditWorldOutcomeTransitions(gmPage, playerPage, runIdValue) {
     fingerprintBeforeReload = await worldOutcomeFingerprint(gmPage, prepared.ids);
     await Promise.all([gmPage.reload({ waitUntil: "domcontentloaded" }), playerPage.reload({ waitUntil: "domcontentloaded" })]);
     await Promise.all([
-      gmPage.waitForFunction(() => game?.ready === true && game.witchIron?.api?.version === "1.9.0"),
-      playerPage.waitForFunction(() => game?.ready === true && game.witchIron?.api?.version === "1.9.0"),
+      gmPage.waitForFunction((expectedVersion) => game?.ready === true && game.witchIron?.api?.version === expectedVersion, config.version),
+      playerPage.waitForFunction((expectedVersion) => game?.ready === true && game.witchIron?.api?.version === expectedVersion, config.version),
     ]);
     [gmFingerprint, playerFingerprint] = await Promise.all([
       worldOutcomeFingerprint(gmPage, prepared.ids), worldOutcomeFingerprint(playerPage, prepared.ids),
@@ -453,8 +453,8 @@ async function auditWorldOutcomeTransitions(gmPage, playerPage, runIdValue) {
     }, prepared.snapshot);
     await Promise.all([gmPage.reload({ waitUntil: "domcontentloaded" }), playerPage.reload({ waitUntil: "domcontentloaded" })]);
     await Promise.all([
-      gmPage.waitForFunction(() => game?.ready === true && game.witchIron?.api?.version === "1.9.0"),
-      playerPage.waitForFunction(() => game?.ready === true && game.witchIron?.api?.version === "1.9.0"),
+      gmPage.waitForFunction((expectedVersion) => game?.ready === true && game.witchIron?.api?.version === expectedVersion, config.version),
+      playerPage.waitForFunction((expectedVersion) => game?.ready === true && game.witchIron?.api?.version === expectedVersion, config.version),
     ]);
   }
   const restored = await gmPage.evaluate(async (snapshot) => {

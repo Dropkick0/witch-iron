@@ -14,6 +14,7 @@ export const RULE_REGISTRY_VERSION = "1.8.0" as const;
 
 export const RULE_KEYS = Object.freeze([
   "condition.pain.checkTarget",
+  "inventory.overCapacity.checkTarget",
   "condition.pain.helplessThreshold",
   "weapon.accurate.attackHits",
   "weapon.inaccurate.attackHits",
@@ -91,7 +92,7 @@ export type CheckActionId =
   | "mob.routSteel"
   | "mob.routLeadership";
 
-export type CheckSkillContextId = "navigation" | "hardship";
+export type CheckSkillContextId = "navigation" | "hardship" | "research" | "trade" | "imbibe";
 
 export interface CheckIntentV1 {
   schemaVersion: 1;

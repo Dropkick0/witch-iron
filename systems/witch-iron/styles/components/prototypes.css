@@ -441,6 +441,7 @@
 .wi-action-dock[data-active-drawer="responses"] [data-drawer-panel="responses"],
 .wi-action-dock[data-active-drawer="record"] [data-drawer-panel="record"],
 .wi-action-dock[data-active-drawer="casting"] [data-drawer-panel="casting"],
+.wi-action-dock[data-active-drawer="alchemy"] [data-drawer-panel="alchemy"],
 .wi-action-dock[data-active-drawer="needs"] [data-drawer-panel="needs"],
 .wi-action-dock[data-active-drawer="journey"] [data-drawer-panel="journey"],
 .wi-action-dock[data-active-drawer="storm"] [data-drawer-panel="storm"],

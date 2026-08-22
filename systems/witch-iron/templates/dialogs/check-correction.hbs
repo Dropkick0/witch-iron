@@ -1,0 +1,16 @@
+<form class="wi-check-correction-form">
+  <p><strong>Right-click to Modify Roll</strong></p>
+  <p>{{actorName}} · Available Luck {{availableLuck}}</p>
+  <section class="wi-form-grid">
+    {{#if canSetRoll}}
+      <label>Manual d100<input name="roll" type="number" min="1" max="100" step="1" value="{{roll}}" {{#if busy}}disabled{{/if}}></label>
+      <button type="button" data-action="applyManualRoll" {{#if busy}}disabled{{/if}}>Apply Roll</button>
+    {{/if}}
+    <label class="wi-check-inline-toggle"><strong>Reverse digits</strong><input name="reverse" type="checkbox" {{checked reverse}} {{#if busy}}disabled{{/if}}></label>
+    <button type="button" data-action="applyReverse" {{#if busy}}disabled{{/if}}>Apply Reverse</button>
+    <label>Luck +/−<input name="luckModifier" type="number" min="-{{availableLuck}}" max="{{availableLuck}}" step="1" value="{{luckModifier}}" {{#if busy}}disabled{{/if}}></label>
+    <button type="button" data-action="applyLuck" {{#if busy}}disabled{{/if}}>Apply Luck</button>
+  </section>
+  <details class="wi-local-disclosure"><summary>Advanced</summary><button type="button" data-action="rerollCheck" {{#if busy}}disabled{{/if}}>Reroll</button>{{#if resettable}}<button type="button" data-action="resetOriginal" {{#if busy}}disabled{{/if}}>Reset Original</button>{{/if}}</details>
+  <footer><button type="button" data-action="closeDialog">Cancel</button></footer>
+</form>

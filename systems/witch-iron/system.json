@@ -2,7 +2,7 @@
   "id": "witch-iron",
   "title": "Witch Iron",
   "description": "The official Foundry VTT system for Witch Iron.",
-  "version": "1.9.0",
+  "version": "2.0.0",
   "compatibility": {
     "minimum": "14",
     "verified": "14.365"
@@ -22,7 +22,8 @@
     "styles/components/foundation.css",
     "styles/components/prototypes.css",
     "styles/components/rollout.css"
-    ,"styles/components/casting.css"
+    ,"styles/components/casting.css",
+    "styles/components/alchemy.css"
   ],
   "languages": [
     {

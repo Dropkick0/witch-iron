@@ -255,7 +255,7 @@ export interface GmHubWorldStateV1 {
 }
 export interface GmHubProviderDescriptorV1 {
   id: GmHubProviderId; version: 1; tab: GmHubTabId; label: string; targetKinds: Array<"actor" | "mob">;
-  availability: { enabled: boolean; reason?: string }; inputSchemaId: string; requiredApiVersion: "1.9.0";
+  availability: { enabled: boolean; reason?: string }; inputSchemaId: string; requiredApiVersion: "2.0.0";
   supportsAtomicBatch: boolean; supportsGmOverride: boolean;
 }
 

@@ -331,6 +331,39 @@ test("world Skill context is persisted as semantic Check provenance without inve
   if (record.outputSnapshot?.kind === "check") assert.equal(record.outputSnapshot.hits, 3);
 });
 
+test("check.rollV2 persists a 00 zero-target Alchemy Research Fumble", async () => {
+  clearCheckPreviewCache();
+  const f = fixture();
+  f.actor.system.abilities.intelligence.value = 20;
+  f.actor.system.conditions = [{ id: "pain", rating: 6 }];
+  const preview = f.preview({
+    actionId: "general.ability",
+    statId: "intelligence",
+    skillContextId: "research",
+    weaponItemId: undefined,
+    maneuverIds: undefined,
+  });
+  assert.equal(preview.finalTarget, 0);
+  const rolled = await f.executor({
+    type: "check.rollV2",
+    commandId: "alchemy-research-zero-target",
+    previewId: preview.previewId,
+    sourceRevision: preview.sourceRevision,
+    contextDigest: preview.contextDigest,
+    selectedIds: preview.legalSelections.map((entry) => entry.selectionId),
+    roll: 100,
+  });
+  assert.equal(rolled.ok, true, rolled.error);
+  const record = [...f.records.values()][0]!.record;
+  assert.equal(record.outputSnapshot?.kind, "check");
+  if (record.outputSnapshot?.kind === "check") {
+    assert.equal(record.outputSnapshot.modifiedTarget, 0);
+    assert.equal(record.outputSnapshot.naturalHits, -10);
+    assert.equal(record.outputSnapshot.hits, -10);
+    assert.equal(record.outputSnapshot.outcome, "fumble");
+  }
+});
+
 test("check.rollV2 rejects caller-supplied targets, Hits, rule data, and evaluator phases", async () => {
   clearCheckPreviewCache();
   const f = fixture();

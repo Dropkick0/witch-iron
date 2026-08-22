@@ -1,6 +1,6 @@
 import { EQUIPMENT_SCHEMA_VERSION, type CatalogEntryV1 } from "@witch-iron/contracts";
 import { defaultWeaponUseState } from "@witch-iron/rules";
-import { ARMOR_QUALITY_DEFINITIONS, CANONICAL_TRAPPINGS_CATALOG, POWER_CONTENT_REGISTRY, WEAPON_QUALITY_DEFINITIONS } from "@witch-iron/rules";
+import { ARMOR_QUALITY_DEFINITIONS, CANONICAL_TRAPPINGS_CATALOG, POWER_CONTENT_REGISTRY, WEAPON_QUALITY_DEFINITIONS, alchemyCommonConcoction } from "@witch-iron/rules";
 
 const AREA_SELF_CATALOG_IDS = new Set(["weapon.bomb", "weapon.fire-flask"]);
 
@@ -45,7 +45,14 @@ export function catalogItemSource(entry: CatalogEntryV1, quantity = entry.purcha
     };
   }
   if (entry.type === "ammunition") return { name: entry.name, type: "ammunition", system: { ...common, ammunitionType: entry.ammunitionType ?? "", description: entry.description } };
-  if (entry.type === "concoction") return { name: entry.name, type: "concoction", system: { ...common, toxicity: entry.toxicity ?? 0, description: entry.description } };
+  if (entry.type === "concoction") {
+    const alchemy = alchemyCommonConcoction(entry.id);
+    return { name: entry.name, type: "concoction", system: { ...common, toxicity: entry.toxicity ?? 0, description: entry.description,
+      alchemy: alchemy ? { alchemySchemaVersion: 1, registryVersion: "2.0.0", configurationStatus: "configured", recipeId: alchemy.id, recipeRevision: 0,
+        batch: { batchId: `catalog:${alchemy.id}`, recipeId: alchemy.id, recipeRevision: 0, workflowId: "catalog:common-concoction", craftingReceiptId: `catalog:${alchemy.id}`, crafterActorUuid: "catalog", createdAt: 0, finalToxicity: alchemy.toxicity, doseCount: quantity },
+        deliveryIds: [...alchemy.deliveryIds], defaultDeliveryId: alchemy.deliveryIds[0], automation: alchemy.automation, effects: structuredClone(alchemy.effects), useNotes: [alchemy.description] }
+        : { alchemySchemaVersion: 1, registryVersion: "2.0.0", configurationStatus: "needsConfiguration", deliveryIds: [], automation: "needsGmRuling", effects: [], useNotes: [] } } };
+  }
   return { name: entry.name, type: "trapping", system: { ...common, description: entry.description } };
 }
 

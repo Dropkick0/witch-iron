@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import type {
   CheckIntentV1,
   ResolutionRecordV1,
   SituationalGrantLedgerV1,
 } from "@witch-iron/contracts";
+import { RATED_CONDITION_IDS } from "@witch-iron/contracts";
 import {
   appendResolutionLocator,
   emptyResolutionIndex,
@@ -31,6 +33,7 @@ import {
 import {
   emptyActorEffectState,
   manualConditionContribution,
+  persistReconciledEffectState,
   reconcileActorEffectState,
 } from "../src/effect-state.ts";
 
@@ -86,6 +89,28 @@ test("server-built previews apply converted mechanics, are frozen, cached only i
   assert.equal(rebuilt.preview.finalTarget, 30);
   assert.notEqual(rebuilt.preview.sourceRevision, preview.sourceRevision);
   assert.notEqual(rebuilt.preview.contextDigest, preview.contextDigest);
+});
+
+test("owner previews apply authoritative over-capacity penalties without a GM situational grant", () => {
+  const target = actor();
+  target.system.inventory = { revision: 4, silver: 10_000, legacyManualEncumbrance: 0 };
+  const preview = buildCheckIntentPreview(target, {
+    schemaVersion: 1,
+    actorUuid: target.uuid,
+    actionId: "general.ability",
+    statId: "muscle",
+  }, {
+    user: { id: "player", isGM: false },
+    now: () => 100,
+    createId: () => "over-capacity-preview",
+    grantLedger: emptySituationalGrantLedger(),
+  });
+  const trace = preview.evaluation.traces.find((entry) => entry.ruleKey === "inventory.overCapacity.checkTarget");
+  assert.equal(trace?.numericContribution, -40);
+  assert.equal(trace?.source.label, "Over Capacity");
+  assert.equal(trace?.source.role, "activeCondition");
+  assert.equal(preview.finalTarget, 0);
+  assert.equal(preview.legalSelections.length, 0);
 });
 
 test("new declarative document data fails closed while the legacy quality resolver remains outside this context", () => {
@@ -338,4 +363,36 @@ test("aggregate Pain reconciles exactly one derived Helpless contribution and pr
   assert.equal(third.conditions.find((entry) => entry.id === "pain")?.rating, 3);
   assert.equal(third.conditions.find((entry) => entry.id === "helpless")?.rating, 2);
   assert.equal(third.state.manualContributions.find((entry) => entry.id.startsWith("derived:pain:helpless"))?.lifecycle, "inactive");
+});
+
+test("synthetic Token Actors atomically persist the effect ledger and projected Conditions", async () => {
+  const actorUpdates: Record<string, unknown>[] = [];
+  const deltaUpdates: Record<string, unknown>[] = [];
+  const target: any = {
+    uuid: "Scene.scene.Token.token.Actor.actor",
+    update: async (changes: Record<string, unknown>) => {
+      actorUpdates.push(structuredClone(changes));
+    },
+    token: { delta: { update: async (changes: Record<string, unknown>) => { deltaUpdates.push(structuredClone(changes)); } } },
+  };
+  const state = emptyActorEffectState();
+  state.manualContributions.push(manualConditionContribution("toxicity", { id: "corruption", rating: 1 }, "manual", 1));
+  const reconciled = {
+    state,
+    conditions: [{ id: "corruption" as const, rating: 1 }],
+  };
+
+  await persistReconciledEffectState(target, reconciled);
+
+  assert.deepEqual(actorUpdates, []);
+  assert.deepEqual(deltaUpdates, [{
+    "system.effects": state,
+    "system.conditions": [{ id: "corruption", rating: 1 }],
+  }]);
+});
+
+test("the canonical rated Condition contract includes the Disease contagion rating", async () => {
+  const source = await readFile(new URL("../src/data-models/fields.ts", import.meta.url), "utf8");
+  assert.match(source, /choices: RATED_CONDITION_IDS/);
+  assert.equal(RATED_CONDITION_IDS.includes("infect"), true);
 });

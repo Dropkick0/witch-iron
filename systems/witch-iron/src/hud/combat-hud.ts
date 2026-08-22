@@ -10,6 +10,8 @@ import { openWorldSurface, type WorldSurfaceMode } from "../world-ui.ts";
 import { openCampaignClock } from "../campaign-clock.ts";
 import { openCastingDialog } from "../casting-dialog.ts";
 import { buildCastingProfile } from "../casting-profile.ts";
+import { openAlchemyUseDialog, openAlchemyWorkspace } from "../alchemy-app.ts";
+import { alchemyStatusLabel } from "../alchemy-display.ts";
 
 const ApplicationBase = foundry.applications.api.HandlebarsApplicationMixin(foundry.applications.api.ApplicationV2);
 const CONDITION_DETAILS: Record<string, { icon: string; tooltip: string }> = {
@@ -504,21 +506,32 @@ export class CombatHud extends ApplicationBase {
     window: { frame: false, positioned: false },
     actions: {
       selectActor(this: CombatHud, _event: PointerEvent, target: HTMLElement) { this.selectedActorUuid = target.dataset.actorUuid; void this.render(true); },
-      openActor(this: CombatHud) { this.selectedActor?.sheet?.render(true); },
-      openInjury(this: CombatHud, _event: PointerEvent, target: HTMLElement) {
-        const item = this.selectedActor?.items.get(String(target.dataset.itemId ?? ""));
+      async openActor(this: CombatHud, _event: PointerEvent, target: HTMLElement) {
+        const actor = await this.resolveActionActor(target);
+        actor?.sheet?.render(true);
+      },
+      async openInjury(this: CombatHud, _event: PointerEvent, target: HTMLElement) {
+        const actor = await this.resolveActionActor(target);
+        const item = actor?.items.get(String(target.dataset.itemId ?? ""));
         if (!item || item.type !== "injury") return ui.notifications.error("That Injury is no longer available on the selected Actor.");
         item.sheet?.render(true);
       },
       async startAttack(this: CombatHud, _event: PointerEvent, target: HTMLElement) {
-        const actor = this.selectedActor;
+        const actor = await this.resolveActionActor(target);
         const itemId = target.dataset.itemId;
         if (actor && itemId) await startAttackWithWeapon(actor, itemId);
       },
       async castPower(this: CombatHud, _event: PointerEvent, target: HTMLElement) {
-        const actor = this.selectedActor; const item = actor?.items.get(String(target.dataset.itemId ?? ""));
+        const actor = await this.resolveActionActor(target); const item = actor?.items.get(String(target.dataset.itemId ?? ""));
         if (actor && item && (item.type === "spell" || item.type === "miracle")) await openCastingDialog(actor, item.id, target);
       },
+      async openAlchemy(this: CombatHud, _event: PointerEvent, target: HTMLElement) {
+        const actor = await this.resolveActionActor(target); if (!actor) return;
+        const projection = await game.witchIron?.api.crafting.getActorAlchemy(actor.uuid);
+        const active = projection?.activeWork[0];
+        await openAlchemyWorkspace(actor, active ? { workflowId: active.workflowId, recipeId: active.recipeId } : {});
+      },
+      async useAlchemy(this: CombatHud, _event: PointerEvent, target: HTMLElement) { const actor = await this.resolveActionActor(target); const itemId = target.dataset.itemId; if (actor && itemId) await openAlchemyUseDialog(actor, itemId, target); },
       async progressCasting(this: CombatHud, _event: PointerEvent, target: HTMLElement) {
         const row = target.closest<HTMLElement>("[data-casting-instance-id]");
         const kind = target.dataset.castingKind as CastingCommandEnvelopeV1["kind"] | undefined;
@@ -556,7 +569,7 @@ export class CombatHud extends ApplicationBase {
         }
       },
       async progressWeapon(this: CombatHud, _event: PointerEvent, target: HTMLElement) {
-        const actor = this.selectedActor;
+        const actor = await this.resolveActionActor(target);
         const itemId = target.dataset.itemId;
         if (!actor || !itemId) return;
         const kind = target.dataset.kind === "ready" ? "ready" : "reload";
@@ -585,7 +598,7 @@ export class CombatHud extends ApplicationBase {
       },
       openCampaignClock() { openCampaignClock(); },
       async updateNeed(this: CombatHud, _event: PointerEvent, target: HTMLElement) {
-        const actor = this.selectedActor; if (!actor) return;
+        const actor = await this.resolveActionActor(target); if (!actor) return;
         const state = await game.witchIron!.api.needs.get(actor.uuid);
         const action = target.dataset.needAction === "fulfill" ? "needs.fulfill" : "needs.advance";
         const result = await game.witchIron!.api.commands.execute({
@@ -601,8 +614,8 @@ export class CombatHud extends ApplicationBase {
         await this.render(true);
       },
       resetHud(this: CombatHud) { void Promise.all([game.settings.set("witch-iron", "combatHudPosition", ""), game.settings.set("witch-iron", "combatHudSize", "")]); },
-      async startMobAttack(this: CombatHud) {
-        const actor = this.selectedActor;
+      async startMobAttack(this: CombatHud, _event: PointerEvent, target: HTMLElement) {
+        const actor = await this.resolveActionActor(target);
         if (!actor) return;
         const profile = buildActorCombatProfile(actor);
         const weapon = profile.equippedWeapons.length === 1 ? profile.equippedWeapons[0] : undefined;
@@ -619,8 +632,8 @@ export class CombatHud extends ApplicationBase {
         });
         if (!result.ok) ui.notifications.error(result.error ?? "The Mob Attack could not begin.");
       },
-      async cycleMobFormation(this: CombatHud) {
-        const actor = this.selectedActor;
+      async cycleMobFormation(this: CombatHud, _event: PointerEvent, target: HTMLElement) {
+        const actor = await this.resolveActionActor(target);
         if (!actor) return;
         const state = normalizeMobState(actor.system.mob, actor.uuid);
         const layouts = ["cluster", "line", "column", "wedge", "ring"] as const;
@@ -643,6 +656,32 @@ export class CombatHud extends ApplicationBase {
   candidates: readonly CombatHudActorCandidate[] = [];
 
   get selectedActor(): FoundryActorDocument | undefined { return this.candidates.find((candidate) => candidate.uuid === this.selectedActorUuid)?.actor ?? this.candidates[0]?.actor; }
+
+  /**
+   * Resolve the Actor named by the rendered dock instead of trusting the
+   * transient candidate cache. Assigned-character fallback can render before
+   * Foundry finishes hydrating token control and ownership; actions must still
+   * bind to the same permission-safe Actor projection the user can see.
+   */
+  async resolveActionActor(target?: HTMLElement): Promise<FoundryActorDocument | undefined> {
+    const renderedUuid = target?.closest<HTMLElement>("[data-hud-actor-uuid]")?.dataset.hudActorUuid;
+    let actor = this.selectedActor;
+    if (renderedUuid && actor?.uuid !== renderedUuid) {
+      const document = await fromUuid(renderedUuid).catch(() => null);
+      actor = document?.documentName === "Actor" ? document as FoundryActorDocument : undefined;
+    }
+    if (!actor || (renderedUuid && actor.uuid !== renderedUuid)) return undefined;
+    if (game.user.isGM) return actor;
+    const assigned = assignedHudActor(game.user, game.actors);
+    const permitted = actor.isOwner
+      || actor.testUserPermission?.(game.user, "OWNER") === true
+      || assigned?.uuid === actor.uuid;
+    if (!permitted) {
+      ui.notifications.error("That Actor is no longer available to you.");
+      return undefined;
+    }
+    return actor;
+  }
 
   async _prepareContext(): Promise<Record<string, unknown>> {
     const controlled = canvas?.tokens?.controlled ?? [];
@@ -712,6 +751,10 @@ export class CombatHud extends ApplicationBase {
       .filter((entry): entry is HudCastingWorkflowEntry => Boolean(entry.record));
     const activeCastings = actor ? buildHudCastingControls(castingWorkflowMessages, actor.uuid, castingTokenUuid) : [];
     const recentCasting = actor ? buildHudRecentCasting(castingWorkflowMessages, actor.uuid, castingTokenUuid) : undefined;
+    let alchemy: import("@witch-iron/contracts").AlchemyActorProjectionV1 | undefined;
+    if (actor && worldApi) { try { alchemy = await worldApi.crafting.getActorAlchemy(actor.uuid) as import("@witch-iron/contracts").AlchemyActorProjectionV1; } catch { /* permission-safe */ } }
+    const alchemyReady = alchemy?.readyToUse.map((entry) => ({ ...entry })) ?? [];
+    const alchemyWork = alchemy?.activeWork.map((entry) => ({ ...entry, statusLabel: alchemyStatusLabel(entry.status) })) ?? [];
     return {
       empty: !actor, scale: game.settings.get("witch-iron", "combatHudScale") === "compact" ? "compact" : "normal",
       isGm: game.user.isGM,
@@ -726,6 +769,7 @@ export class CombatHud extends ApplicationBase {
       hasRecord: Boolean(activeWorkflow),
       hasNeeds: Boolean(actor), needWarnings,
       hasCasting: castingPowers.length > 0 || activeCastings.length > 0 || Boolean(recentCasting), castingPowers, castingProfile, activeCastings, recentCasting,
+      hasAlchemy: Boolean(actor), alchemyReady, alchemyWork, alchemyEffectCount: alchemy?.activeEffects.length ?? 0,
       needSummary: survival ? Object.values(survival.needs).map((entry) => ({ id: entry.needId, label: label(entry.needId), stage: entry.currentStage, pending: Boolean(entry.pendingChoiceId), canAdvance: entry.currentStage < 3, canFulfill: entry.currentStage > 0 })) : [],
       hasJourney: Boolean(journey), journey: journey ? { destination: journey.destination, status: label(journey.status), mode: label(journey.modeId) } : undefined,
       hasStorm: Boolean(storm), storm: storm ? { name: worldApi?.storms.registry().find((entry) => entry.id === storm.canonicalId)?.label ?? "Storm", status: label(storm.status) } : undefined,

@@ -267,7 +267,10 @@ test("HUD Injury links open the selected Actor's embedded Injury sheet", async (
   (globalThis as any).game.user.character = null;
   const application = new CombatHud();
   await application._prepareContext();
-  (CombatHud as any).DEFAULT_OPTIONS.actions.openInjury.call(application, {}, { dataset: { itemId: "scar" } });
+  await (CombatHud as any).DEFAULT_OPTIONS.actions.openInjury.call(application, {}, {
+    dataset: { itemId: "scar" },
+    closest() { return null; },
+  });
   assert.equal(opened, 1);
 });
 

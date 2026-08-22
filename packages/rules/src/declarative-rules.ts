@@ -37,6 +37,9 @@ const definitions: RuleDefinitionV1[] = [
   numeric("condition.pain.checkTarget", "check", "checkTarget",
     { kind: "checkTarget", field: "percent" }, role("activeCondition"),
     { kind: "sourceRating", multiplier: -10 }, "uniqueBySource"),
+  numeric("inventory.overCapacity.checkTarget", "check", "checkTarget",
+    { kind: "checkTarget", field: "percent" }, role("activeCondition"),
+    { kind: "sourceRating", multiplier: -10 }, "uniqueBySource"),
   {
     schemaVersion: 1, key: "condition.pain.helplessThreshold", kind: "consequence",
     evaluationKind: "effectReconciliation", phase: "consequence", priority: 0,
@@ -406,6 +409,7 @@ function applySuppressions(traces: RuleEvaluationTraceV1[]): void {
 
 function expectedSourceRole(key: RuleKey): RuleSourceInstanceV1["role"] {
   if (key.startsWith("condition.")) return "activeCondition";
+  if (key.startsWith("inventory.")) return "activeCondition";
   if (key.startsWith("weapon.shield.")) return "selectedResponseWeapon";
   if (key.startsWith("weapon.")) return "selectedAttackWeapon";
   if (key.startsWith("maneuver.")) return "selectedManeuver";

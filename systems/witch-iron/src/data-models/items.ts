@@ -182,6 +182,7 @@ export class ConcoctionDataModel extends foundry.abstract.TypeDataModel {
       ...inventoryFields(),
       schemaVersion: schemaVersionField(),
       toxicity: new NumberField({ required: true, nullable: false, integer: true, min: 0, initial: 0 }),
+      alchemy: new ObjectField({ required: true, nullable: false, initial: { alchemySchemaVersion: 1, registryVersion: "2.0.0", configurationStatus: "needsConfiguration", deliveryIds: [], automation: "needsGmRuling", effects: [], useNotes: [] } }),
       description: new StringField({ required: true, nullable: false, initial: "" }),
     };
   }

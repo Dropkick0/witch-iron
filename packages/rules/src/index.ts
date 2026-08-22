@@ -84,3 +84,4 @@ export * from "./medical.ts";
 export * from "./world.ts";
 export * from "./casting.ts";
 export * from "./power-content.generated.ts";
+export * from "./alchemy.ts";

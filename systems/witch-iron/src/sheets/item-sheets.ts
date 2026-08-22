@@ -1,10 +1,12 @@
-import { ABILITY_IDS, HIT_LOCATIONS, type ArmorData, type HitLocation, type PowerDurationV1, type PowerItemDataV1, type PowerRangeV1, type PowerTargetPolicyV1, type WeaponData } from "@witch-iron/contracts";
+import { ABILITY_IDS, HIT_LOCATIONS, type AlchemyConcoctionItemDataV1, type ArmorData, type HitLocation, type PowerDurationV1, type PowerItemDataV1, type PowerRangeV1, type PowerTargetPolicyV1, type WeaponData } from "@witch-iron/contracts";
 import { armorDurability, procedureForInjuryId, resolveWeaponQualities, weaponDurability } from "@witch-iron/rules";
 import { DISEASES } from "@witch-iron/rules";
 import { createCommandId } from "../ids.ts";
 import { startAttackWithWeapon } from "../weapon-use.ts";
 import { openCastingDialog } from "../casting-dialog.ts";
 import { castingAffiliationLabel, castingDisplayLabel, castingSourceLabel } from "../casting-display.ts";
+import { openAlchemyUseDialog, openAlchemyWorkspace } from "../alchemy-app.ts";
+import { alchemyAutomationLabel, alchemyDeliveryLabel, alchemyDurationLabel, alchemyEffectKindLabel, humanize } from "../alchemy-display.ts";
 
 const ItemSheetBase = foundry.applications.api.HandlebarsApplicationMixin(
   foundry.applications.sheets.ItemSheetV2,
@@ -250,6 +252,22 @@ export class TrappingSheet extends WitchIronItemSheet {
   static PARTS = { main: { template: "systems/witch-iron/templates/item/trapping.hbs" } };
 }
 
+export class ConcoctionSheet extends WitchIronItemSheet {
+  static DEFAULT_OPTIONS = {
+    classes: ["witch-iron", "item-sheet", "wi-concoction-sheet"], position: { width: 700, height: "auto" as const },
+    tag: "form", form: { closeOnSubmit: false, submitOnChange: true }, window: { resizable: true },
+    actions: {
+      async useConcoction(this: ConcoctionSheet, _event: PointerEvent, target: HTMLElement) { const actor = this.item.parent; if (actor?.documentName !== "Actor") return ui.notifications.warn("Place this Concoction on an Actor before using it."); await openAlchemyUseDialog(actor, this.item.id, target); },
+      async openSourceRecipe(this: ConcoctionSheet) { const actor = this.item.parent; const recipeId = (this.item.system.alchemy as AlchemyConcoctionItemDataV1 | undefined)?.recipeId; if (actor?.documentName !== "Actor" || !recipeId) return; await openAlchemyWorkspace(actor, { recipeId }); },
+    },
+  };
+  static PARTS = { main: { template: "systems/witch-iron/templates/item/concoction.hbs", scrollable: [".wi-concoction-sheet__body"] } };
+  async _prepareContext(options: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const alchemy = this.item.system.alchemy as AlchemyConcoctionItemDataV1 | undefined; const actor = this.item.parent?.documentName === "Actor" ? this.item.parent : undefined; const defaultDeliveryId = alchemy?.defaultDeliveryId;
+    return { ...await super._prepareContext(options), alchemy, configured: alchemy?.configurationStatus === "configured", canUse: Boolean(actor && (game.user.isGM || actor.isOwner) && alchemy?.configurationStatus === "configured" && Number(this.item.system.quantity ?? 0) > 0), canOpenRecipe: Boolean(actor && alchemy?.recipeId), automationLabel: alchemy ? alchemyAutomationLabel(alchemy.automation) : "Needs configuration", deliveries: (alchemy?.deliveryIds ?? []).map((id) => ({ id, label: alchemyDeliveryLabel(id), default: id === defaultDeliveryId })), effects: (alchemy?.effects ?? []).map((entry) => ({ ...entry, kindLabel: alchemyEffectKindLabel(entry.kind), durationLabel: alchemyDurationLabel(entry.duration) })), rangeFeet: alchemy?.rangeFeet, areaRadiusFeet: alchemy?.areaRadiusFeet, includesSourceToken: alchemy?.includesSourceToken === true, batch: alchemy?.batch, advancedJson: JSON.stringify(alchemy ?? {}, null, 2) };
+  }
+}
+
 export class DiseaseSheet extends WitchIronItemSheet {
   static DEFAULT_OPTIONS = {
     classes: ["witch-iron", "item-sheet"],
@@ -357,9 +375,12 @@ export function registerItemSheets(): void {
     label: "Witch Iron Injury",
   });
   foundry.documents.collections.Items.registerSheet("witch-iron", TrappingSheet, {
-    types: ["ammunition", "concoction", "trapping", "service"],
+    types: ["ammunition", "trapping", "service"],
     makeDefault: true,
     label: "Witch Iron Trapping",
+  });
+  foundry.documents.collections.Items.registerSheet("witch-iron", ConcoctionSheet, {
+    types: ["concoction"], makeDefault: true, label: "Witch Iron Concoction",
   });
   foundry.documents.collections.Items.registerSheet("witch-iron", DiseaseSheet, {
     types: ["disease"], makeDefault: true, label: "Witch Iron Disease",

@@ -1,6 +1,7 @@
 declare const Hooks: {
-  once(event: string, callback: (...args: unknown[]) => unknown): void;
-  on(event: string, callback: (...args: any[]) => unknown): void;
+  once(event: string, callback: (...args: unknown[]) => unknown): number;
+  on(event: string, callback: (...args: any[]) => unknown): number;
+  off(event: string, hookId: number): void;
   callAll(event: string, ...args: unknown[]): void;
 };
 

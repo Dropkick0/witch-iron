@@ -3,6 +3,8 @@ import { canonicalCalledShotOptions } from "./check-builder.ts";
 
 const ApplicationBase = foundry.applications.api.HandlebarsApplicationMixin(foundry.applications.api.ApplicationV2);
 type Confirm = (context: CheckContext, selection: CheckSetupSelection) => Promise<void> | void;
+type StillValid = () => Promise<boolean>;
+const INVALIDATION_EVENTS = ["updateSetting", "updateActor", "updateItem", "createChatMessage", "updateChatMessage"] as const;
 
 export class CheckBuilderDialog extends ApplicationBase {
   static DEFAULT_OPTIONS = {
@@ -19,9 +21,18 @@ export class CheckBuilderDialog extends ApplicationBase {
   selectedManeuverIds = new Set<string>();
   initialModifierIds = new Set<string>();
   selectedCalledShotValue = "head:1";
+  private invalidationHookIds: Array<{ event: string; id: number }> = [];
+  private validatingExternalState = false;
 
-  constructor(readonly checkContext: CheckContext, readonly checkLabel: string, initialManeuverIds: readonly string[], readonly onConfirm: Confirm, initialModifierIds: readonly string[] = []) {
+  constructor(readonly checkContext: CheckContext, readonly checkLabel: string, initialManeuverIds: readonly string[], readonly onConfirm: Confirm, initialModifierIds: readonly string[] = [], readonly stillValid?: StillValid) {
     super({}); this.selectedManeuverIds = new Set(initialManeuverIds); this.initialModifierIds = new Set(initialModifierIds);
+    if (stillValid) for (const event of INVALIDATION_EVENTS) this.invalidationHookIds.push({ event, id: Hooks.on(event, () => { void this.validateExternalState(); }) });
+  }
+
+  async close(): Promise<this> {
+    for (const hook of this.invalidationHookIds.splice(0)) Hooks.off(hook.event, hook.id);
+    await super.close();
+    return this;
   }
 
   async _prepareContext(): Promise<Record<string, unknown>> {
@@ -74,10 +85,22 @@ export class CheckBuilderDialog extends ApplicationBase {
       this.rolling = false; await this.render(true); ui.notifications.error(error instanceof Error ? error.message : String(error));
     }
   }
+
+  private async validateExternalState(): Promise<void> {
+    if (!this.stillValid || this.rolling || this.validatingExternalState) return;
+    this.validatingExternalState = true;
+    try {
+      if (!(await this.stillValid())) {
+        ui.notifications.info("This Check was resolved in another client.");
+        await this.close();
+      }
+    } catch { /* a transient socket/update race will be checked again on the next document event */ }
+    finally { this.validatingExternalState = false; }
+  }
 }
 
-export function openCheckBuilder(context: CheckContext, label: string, maneuverIds: string | readonly string[] | undefined, onConfirm: Confirm, initialModifierIds: readonly string[] = []): CheckBuilderDialog {
-  const dialog = new CheckBuilderDialog(context, label, typeof maneuverIds === "string" ? [maneuverIds] : maneuverIds ?? [], onConfirm, initialModifierIds); void dialog.render(true); return dialog;
+export function openCheckBuilder(context: CheckContext, label: string, maneuverIds: string | readonly string[] | undefined, onConfirm: Confirm, initialModifierIds: readonly string[] = [], stillValid?: StillValid): CheckBuilderDialog {
+  const dialog = new CheckBuilderDialog(context, label, typeof maneuverIds === "string" ? [maneuverIds] : maneuverIds ?? [], onConfirm, initialModifierIds, stillValid); void dialog.render(true); return dialog;
 }
 function api(): WitchIronSystemApi { const value = game.witchIron?.api; if (!value) throw new Error("Witch Iron API is not ready."); return value; }
 function signed(value: number): string { return value >= 0 ? `+${value}` : String(value); }

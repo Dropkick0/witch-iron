@@ -15,6 +15,9 @@ import {
   STORM_REGISTRY,
   SEASONAL_ACTION_REGISTRY,
   SEASONAL_EVENT_REGISTRY,
+  ALCHEMY_CONTENT_REGISTRY,
+  ALCHEMY_RANKED_EFFECTS,
+  alchemyRecipePreview,
 } from "@witch-iron/rules";
 import { createCommandExecutor } from "./commands.ts";
 import { buildActorCombatProfile } from "./combat-profile.ts";
@@ -59,16 +62,22 @@ import { POWER_CONTENT_REGISTRY, POWER_REFERENCE_CONTENT } from "@witch-iron/rul
 import { createCastingCommandExecutor } from "./casting-commands.ts";
 import { CASTING_WORLD_SETTING, normalizeCastingWorldState } from "./casting-state.ts";
 import { CASTING_PROVIDER_REGISTRY } from "./casting-provider-registry.ts";
+import { createAlchemyCommandExecutor, resolveAlchemyActor } from "./alchemy-commands.ts";
+import { CRAFTING_WORLD_SETTING, normalizeCraftingWorldState } from "./alchemy-state.ts";
+import { resolveCraftingCheckLocator } from "./alchemy-workflow.ts";
 
 export function createSystemApi(): WitchIronSystemApi {
   const executeLocal = createCommandExecutor();
   const executeCastingLocal = createCastingCommandExecutor();
+  const executeAlchemyLocal = createAlchemyCommandExecutor();
   const gmHub = createFoundryGmHubService(executeLocal);
   const execute: WitchIronSystemApi["commands"]["execute"] = (command) =>
     command.type.startsWith("gmHub.")
       ? (game.user.isGM && deterministicActiveGm()?.id !== game.user.id
         ? executeCombatThroughSocket(command)
         : gmHub.executeCommand(command as import("@witch-iron/contracts").GmHubCommand))
+      : (command.type.startsWith("crafting.") || command.type.startsWith("alchemy."))
+        ? (!game.user.isGM ? executeCombatThroughSocket(command) : executeAlchemyLocal(command as import("@witch-iron/contracts").CraftingCommandEnvelopeV1).then((receipt) => ({ ok: true, commandType: command.type, data: receipt, events: [] })))
       : (command.type.startsWith("combat.") || command.type.startsWith("mob.") || command.type.startsWith("line.") || command.type.startsWith("campaign.") || command.type.startsWith("commerce.") || command.type.startsWith("medical.")
         || command.type.startsWith("campaign.time.") || command.type.startsWith("worldTime.") || command.type.startsWith("needs.") || command.type.startsWith("travel.") || command.type.startsWith("terrain.") || command.type.startsWith("storm.") || command.type.startsWith("season.")
         || command.type.startsWith("rules.") || command.type.startsWith("resolution.") || command.type === "check.rollV2" || command.type === "check.correct" || command.type === "check.resetOriginal"
@@ -350,6 +359,60 @@ export function createSystemApi(): WitchIronSystemApi {
       getLedger: () => { const value = normalizeCampaignState(game.settings.get("witch-iron", CAMPAIGN_SETTING)).seasonLedger; return value ? projectSeason(value, game.user) : undefined; },
       preview: () => { const value = normalizeCampaignState(game.settings.get("witch-iron", CAMPAIGN_SETTING)).seasonLedger; return value ? projectSeason(value, game.user) : undefined; },
       legalActions: () => { const ledger = normalizeCampaignState(game.settings.get("witch-iron", CAMPAIGN_SETTING)).seasonLedger; const gm = game.user.isGM && deterministicActiveGm()?.id === game.user.id; const owner = ledger?.actorBudgets.some((entry) => entry.representedOwnerUserId === game.user.id); return freezeDeep([...(owner || gm ? ["season.action.declare", "season.action.linkProvider", "season.action.cancel", "season.turn.complete"] : []), ...(gm ? ["season.batch.advance", "season.action.attestManual", "season.transition.prepare", "season.transition.continue", "season.event.roll", "season.event.choose", "season.event.resolveStormMode", "season.transition.recover"] : [])]); },
+    }),
+    crafting: Object.freeze({
+      getRegistry: () => freezeDeep(structuredClone(ALCHEMY_CONTENT_REGISTRY)),
+      async getLegalActions(subject: Readonly<{ actorUuid?: string; recipeId?: string; workflowId?: string; useWorkflowId?: string }>) {
+        const state = normalizeCraftingWorldState(game.settings.get("witch-iron", CRAFTING_WORLD_SETTING)); const actions: string[] = [];
+        if (subject.actorUuid) {
+          const actor = await fromUuid(subject.actorUuid); const owner = actor?.documentName === "Actor" && (game.user.isGM || actor.isOwner || actor.testUserPermission?.(game.user, "OWNER") === true);
+          if (owner) actions.push("crafting.alchemy.recipe.create", "alchemy.use.start");
+        }
+        const recipe = state.recipes.find((entry) => entry.recipeId === subject.recipeId); if (recipe && await canViewAlchemyActor(recipe.ownerActorUuid)) actions.push(...recipe.status === "draft" ? ["crafting.alchemy.recipe.amend", "crafting.alchemy.recipe.submit", "crafting.alchemy.workflow.start"] : recipe.status === "rejected" ? ["crafting.alchemy.recipe.amend", "crafting.alchemy.recipe.submit"] : recipe.status === "approved" ? ["crafting.alchemy.workflow.start", "crafting.alchemy.recipe.archive"] : []);
+        const workflow = state.workflows.find((entry) => entry.workflowId === subject.workflowId); if (workflow && await canViewAlchemyActor(workflow.crafterActorUuid)) actions.push(...alchemyWorkflowActions(workflow.status));
+        const use = state.useWorkflows.find((entry) => entry.workflowId === subject.useWorkflowId); if (use && await canViewAlchemyUse(use)) actions.push(...alchemyUseActions(use.status));
+        if (game.user.isGM) actions.push("crafting.alchemy.recipe.approve", "crafting.alchemy.recipe.reject", "crafting.alchemy.workflow.recover", "alchemy.use.recover", "alchemy.effect.expire", "alchemy.gm.correct");
+        return freezeDeep([...new Set(actions)]);
+      },
+      async getRecipes(actorUuid?: string) {
+        const state = normalizeCraftingWorldState(game.settings.get("witch-iron", CRAFTING_WORLD_SETTING)); const values = state.recipes.filter((entry) => (!actorUuid || entry.ownerActorUuid === actorUuid || entry.status === "approved") && (entry.status === "approved" || game.user.isGM || game.user.id === entry.createdByUserId));
+        const visible = [] as import("@witch-iron/contracts").AlchemyRecipeV1[];
+        for (const recipe of values) if (recipe.status === "approved" || await canViewAlchemyActor(recipe.ownerActorUuid)) visible.push(redactAlchemyRecipe(recipe, game.user.isGM));
+        return freezeDeep(visible);
+      },
+      async getWorkflow(workflowId: string) {
+        const state = normalizeCraftingWorldState(game.settings.get("witch-iron", CRAFTING_WORLD_SETTING));
+        const workflow = state.workflows.find((entry) => entry.workflowId === workflowId); if (workflow) return await canViewAlchemyActor(workflow.crafterActorUuid) ? await projectEffectiveAlchemyWorkflow(workflow, game.user.isGM) : undefined;
+        const use = state.useWorkflows.find((entry) => entry.workflowId === workflowId); return use && await canViewAlchemyUse(use) ? await projectAlchemyUseWorkflow(use, game.user.isGM) : undefined;
+      },
+      async getActorAlchemy(actorUuid: string) {
+        const actor = await resolveAlchemyActor(actorUuid); if (!actor) throw new Error("ALCHEMY_ACTOR_NOT_FOUND"); if (!await canViewAlchemyActor(actorUuid)) throw new Error("ALCHEMY_ACCESS_DENIED");
+        const state = normalizeCraftingWorldState(game.settings.get("witch-iron", CRAFTING_WORLD_SETTING));
+        const readyToUse = [...actor.items].filter((item) => item.type === "concoction" && Number(item.system.quantity ?? 0) > 0).map((item) => ({ itemId: item.id, name: item.name, quantity: Number(item.system.quantity ?? 0), toxicity: Number(item.system.toxicity ?? 0), ...((item.system.alchemy as any)?.batch?.batchId ? { batchId: String((item.system.alchemy as any).batch.batchId) } : {}), legalActions: (item.system.alchemy as any)?.configurationStatus === "configured" ? ["alchemy.use.start"] : [] }));
+        const activeWork = await Promise.all(state.workflows.filter((entry) => entry.crafterActorUuid === actorUuid && !["completed", "cancelled", "compensated"].includes(entry.status)).map((entry) => projectEffectiveAlchemyWorkflow(entry, game.user.isGM)));
+        const activeUses = await Promise.all(state.useWorkflows.filter((entry) => entry.sourceActorUuid === actorUuid && !["resolved", "cancelled", "compensated"].includes(entry.status)).map((entry) => projectAlchemyUseWorkflow(entry, game.user.isGM)));
+        const activeEffects = (Array.isArray((actor.system as any).alchemyEffects) ? (actor.system as any).alchemyEffects : []).filter((entry: any) => entry?.active === true).map((entry: any) => ({ receiptId: String(entry.receiptId ?? ""), label: String(entry.node?.publicText ?? "Alchemy effect"), status: "active" as const, createdAt: Number(entry.createdAt ?? 0), legalActions: game.user.isGM ? ["alchemy.effect.expire"] : [] }));
+        const recipes = (await this.getRecipes(actorUuid)) as readonly import("@witch-iron/contracts").AlchemyRecipeV1[];
+        const history = state.events.filter((entry) => entry.payload.actorUuid === actorUuid || entry.payload.crafterActorUuid === actorUuid || state.workflows.some((workflow) => workflow.crafterActorUuid === actorUuid && workflow.workflowId === entry.payload.workflowId)).map((entry) => ({ id: entry.eventId, label: alchemyEventLabel(entry.type), status: String(entry.payload.status ?? "recorded"), timestamp: entry.timestamp }));
+        return freezeDeep({ actorUuid, worldRevision: state.revision, readyToUse, activeWork: structuredClone(activeWork), activeUses: structuredClone(activeUses), activeEffects: structuredClone(activeEffects), recipes: structuredClone(recipes), history, legalActions: ["crafting.alchemy.recipe.create", ...(readyToUse.some((entry) => entry.legalActions.includes("alchemy.use.start")) ? ["alchemy.use.start"] : [])] });
+      },
+      async previewRecipe(input: Readonly<Record<string, unknown>>) {
+        const actorUuid = String(input.actorUuid ?? ""); const actor = await resolveAlchemyActor(actorUuid); if (!actor) throw new Error("ALCHEMY_ACTOR_NOT_FOUND"); if (!await canViewAlchemyActor(actorUuid)) throw new Error("ALCHEMY_ACCESS_DENIED");
+        const tier = (actor.system as any).tier;
+        return freezeDeep(alchemyRecipePreview({ actorTier: Math.max(1, Number(typeof tier === "object" ? tier?.value ?? 1 : tier ?? 1)), effectRank: Number(input.effectRank) as any, rankedEffectId: String(input.rankedEffectId ?? ""), deliveryId: String(input.deliveryId ?? "") as any, generalEffects: structuredClone(input.generalEffects ?? {}) as any }));
+      },
+      async previewUse(input: Readonly<Record<string, unknown>>) {
+        const actorUuid = String(input.actorUuid ?? ""); const actor = await resolveAlchemyActor(actorUuid); if (!actor) throw new Error("ALCHEMY_ACTOR_NOT_FOUND"); if (!await canViewAlchemyActor(actorUuid)) throw new Error("ALCHEMY_ACCESS_DENIED");
+        const item = actor.items.get(String(input.itemId ?? "")); const alchemy = item?.system.alchemy as any; const deliveryId = String(input.deliveryId ?? alchemy?.defaultDeliveryId ?? "") as import("@witch-iron/contracts").AlchemyDeliveryIdV1; const reasons: string[] = [];
+        if (!item || item.type !== "concoction") reasons.push("Choose a Concoction."); if (alchemy?.configurationStatus !== "configured") reasons.push("This Concoction needs configuration."); if (!alchemy?.deliveryIds?.includes(deliveryId)) reasons.push("Choose a legal delivery method.");
+        const targets = await Promise.all((Array.isArray(input.targetTokenUuids) ? input.targetTokenUuids : []).map(async (uuid) => { const token = await fromUuid(String(uuid)) as any; const hidden = Boolean(token?.hidden) && !game.user.isGM; return { tokenUuid: hidden ? undefined : token?.uuid, actorUuid: hidden ? undefined : token?.actor?.uuid, label: hidden ? "Hidden target" : token?.name ?? "Target", redacted: hidden }; }));
+        const toxicity = Number(alchemy?.batch?.finalToxicity ?? item?.system.toxicity ?? 0); return freezeDeep({ valid: reasons.length === 0, reasons, toxicity, requiresToxicityQuarrel: ["ingestSelf", "ingestTarget", "feedCreature"].includes(deliveryId) && toxicity > 0, deliveryId, targets, legalActions: reasons.length ? [] : ["alchemy.use.start"] });
+      },
+      async execute(command: import("@witch-iron/contracts").CraftingCommandEnvelopeV1) {
+        if (command.userId !== game.user.id) throw new Error("ALCHEMY_USER_MISMATCH");
+        if (game.user.isGM) return freezeDeep(structuredClone(await executeAlchemyLocal(command)));
+        const result = await executeCombatThroughSocket(command); if (!result.ok || !result.data) throw new Error(result.error ?? "ALCHEMY_COMMAND_FAILED"); return freezeDeep(structuredClone(result.data as import("@witch-iron/contracts").CraftingCommandReceiptV1));
+      },
     }),
     lines: Object.freeze({
       async listVisible() {
@@ -719,4 +782,74 @@ function hiddenGrantIds(): ReadonlySet<string> {
     .filter((grant) => grant.visibility === "gmOnly")
     .map((grant) => grant.grantId));
 }
+async function canViewAlchemyActor(actorUuid: string): Promise<boolean> {
+  const actor = await resolveAlchemyActor(actorUuid);
+  return Boolean(actor && (game.user.isGM || actor.isOwner || actor.testUserPermission?.(game.user, "OWNER") === true));
+}
+async function canViewAlchemyUse(use: import("@witch-iron/contracts").AlchemyUseWorkflowV1): Promise<boolean> {
+  if (await canViewAlchemyActor(use.sourceActorUuid)) return true;
+  for (const branch of use.targetBranches) if (branch.actorUuid && await canViewAlchemyActor(branch.actorUuid)) return true;
+  return false;
+}
+export function projectAlchemyWorkflow(workflow: import("@witch-iron/contracts").CraftingWorkflowV1, gm: boolean): Readonly<import("@witch-iron/contracts").CraftingWorkflowV1> {
+  const value = structuredClone(workflow);
+  if (!gm) {
+    delete (value as any).startedByUserId;
+    delete (value as any).recoveryReason;
+    if (value.ingredientCommit) delete (value.ingredientCommit as any).inventoryReceiptIds;
+    value.workAttestations = value.workAttestations.map((entry) => {
+      const projected = structuredClone(entry) as any; delete projected.userId; delete projected.sourceId; return projected;
+    });
+  }
+  return freezeDeep(value);
+}
+async function projectEffectiveAlchemyWorkflow(workflow: import("@witch-iron/contracts").CraftingWorkflowV1, gm: boolean): Promise<Readonly<import("@witch-iron/contracts").CraftingWorkflowV1>> {
+  const value = structuredClone(projectAlchemyWorkflow(workflow, gm));
+  const resolutionEnvironment = {
+    resolveResolution: async (resolutionId: string) => findResolutionInDomains(resolutionId),
+    findSupersedingResolutionIds: async (resolutionId: string) => normalizeResolutionIndex(game.settings.get("witch-iron", RESOLUTION_INDEX_SETTING)).locators
+      .filter((locator) => locator.links.some((link) => link.relation === "superseded" && link.resolutionId === resolutionId))
+      .sort((left, right) => right.updatedAt - left.updatedAt || left.resolutionId.localeCompare(right.resolutionId))
+      .map((locator) => locator.resolutionId),
+  };
+  const researchResolution = value.researchResolution ? await resolveCraftingCheckLocator(value.researchResolution.resolutionId, value.crafterActorUuid, "research", resolutionEnvironment) : undefined;
+  const tradeResolution = value.tradeResolution ? await resolveCraftingCheckLocator(value.tradeResolution.resolutionId, value.crafterActorUuid, "trade", resolutionEnvironment) : undefined;
+  return freezeDeep({ ...value, ...(researchResolution ? { researchResolution } : {}), ...(tradeResolution ? { tradeResolution } : {}) });
+}
+export async function projectAlchemyUseWorkflow(use: import("@witch-iron/contracts").AlchemyUseWorkflowV1, gm: boolean): Promise<Readonly<import("@witch-iron/contracts").AlchemyUseWorkflowV1>> {
+  const value = structuredClone(use) as any;
+  if (gm) return freezeDeep(value);
+  const sourceVisible = await canViewAlchemyActor(use.sourceActorUuid);
+  delete value.startedByUserId; delete value.recoveryReason; delete value.effectReceiptIds;
+  value.randomReceipts = value.randomReceipts.map((entry: any) => { const projected = structuredClone(entry); delete projected.receiptId; return projected; });
+  if (!sourceVisible) {
+    value.sourceActorUuid = "redacted"; value.sourceItemId = "redacted"; value.sourceItemUuid = "redacted"; delete value.sourceTokenUuid; delete value.targetItemUuid;
+    value.batch = { ...value.batch, batchId: "redacted", workflowId: "redacted", craftingReceiptId: "redacted", crafterActorUuid: "redacted" };
+  }
+  for (const branch of value.targetBranches) {
+    const actorVisible = branch.actorUuid ? await canViewAlchemyActor(branch.actorUuid) : false;
+    const token = branch.tokenUuid ? await fromUuid(branch.tokenUuid) as any : undefined;
+    const tokenVisible = actorVisible || Boolean(token && !token.hidden);
+    delete branch.effectReceiptIds;
+    if (!tokenVisible) { delete branch.tokenUuid; delete branch.actorUuid; delete branch.tokenName; delete branch.actorName; branch.hidden = true; }
+  }
+  return freezeDeep(value);
+}
+function redactAlchemyRecipe(recipe: import("@witch-iron/contracts").AlchemyRecipeV1, gm: boolean): import("@witch-iron/contracts").AlchemyRecipeV1 {
+  const value = structuredClone(recipe); if (!gm) delete value.gmAuditNote; return value;
+}
+function alchemyWorkflowActions(status: import("@witch-iron/contracts").CraftingWorkflowV1["status"]): string[] {
+  const byStatus: Partial<Record<typeof status, string[]>> = {
+    awaitingIngredients: ["crafting.alchemy.ingredients.commit", "crafting.alchemy.workflow.cancel"], readyForWork: ["crafting.alchemy.work.begin", "crafting.alchemy.workflow.cancel"],
+    workInProgress: ["crafting.alchemy.work.attestComplete", "crafting.alchemy.workflow.cancel"], awaitingResearch: ["crafting.alchemy.refinement.research", "crafting.alchemy.workflow.cancel"],
+    awaitingTrade: ["crafting.alchemy.refinement.trade", "crafting.alchemy.workflow.cancel"], readyToFinalize: ["crafting.alchemy.workflow.finalize", "crafting.alchemy.workflow.cancel"], needsRecovery: ["crafting.alchemy.workflow.recover"],
+  }; return byStatus[status] ?? [];
+}
+function alchemyUseActions(status: import("@witch-iron/contracts").AlchemyUseWorkflowV1["status"]): string[] {
+  if (status === "awaitingToxicity") return ["alchemy.use.toxicity.resolve", "alchemy.use.cancel"];
+  if (status === "readyToApply") return ["alchemy.use.effect.commit", "alchemy.use.cancel"];
+  if (status === "needsRecovery") return ["alchemy.use.recover"];
+  return [];
+}
+function alchemyEventLabel(type: string): string { return type.replace(/^crafting\.alchemy\.|^alchemy\./, "").replaceAll(".", " ").replace(/\b\w/g, (value) => value.toUpperCase()); }
 function freezeDeep<T>(value: T): T { if (value && typeof value === "object" && !Object.isFrozen(value)) { for (const nested of Object.values(value as Record<string, unknown>)) freezeDeep(nested); Object.freeze(value); } return value; }

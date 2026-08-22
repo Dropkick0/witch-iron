@@ -27,6 +27,8 @@ import { buildCastingProfile, canCastListedPower, castingMemorizationPolicy } fr
 import { openCastingDialog, openCastingProviderDialog, openLodestoneChunkDialog } from "../casting-dialog.ts";
 import { openPrecedentBrowser, openSpontaneousBuilder } from "../spontaneous-power-app.ts";
 import { castingAffiliationLabel, castingDisplayLabel, castingTimedEffectLabel } from "../casting-display.ts";
+import { openAlchemyUseDialog, openAlchemyWorkspace } from "../alchemy-app.ts";
+import { alchemyStatusLabel } from "../alchemy-display.ts";
 
 const ActorSheetBase = foundry.applications.api.HandlebarsApplicationMixin(
   foundry.applications.sheets.ActorSheetV2,
@@ -112,6 +114,15 @@ async function updateNeedFromSheet(this: WitchIronActorSheet, _event: PointerEve
     ...(type === "needs.reset" ? { reason: "GM reset from Actor sheet" } : {}),
   } as any));
   await (this as unknown as { render(force?: boolean): Promise<unknown> }).render(true);
+}
+
+async function openAlchemyWorkspaceFromSheet(this: WitchIronActorSheet, _event: PointerEvent, target: HTMLElement): Promise<void> {
+  await openAlchemyWorkspace(this.actor, { ...(target.dataset.recipeId ? { recipeId: target.dataset.recipeId } : {}), ...(target.dataset.workflowId ? { workflowId: target.dataset.workflowId } : {}) });
+}
+
+async function useAlchemyFromSheet(this: WitchIronActorSheet, _event: PointerEvent, target: HTMLElement): Promise<void> {
+  const itemId = target.dataset.itemId;
+  if (itemId) await openAlchemyUseDialog(this.actor, itemId, target);
 }
 
 function isPermissionRejection(message: string): boolean {
@@ -1188,6 +1199,8 @@ abstract class WitchIronActorSheet extends ActorSheetBase {
       createCastingProvider: createCastingProviderFromSheet,
       proposeMemorization: proposeMemorizationFromSheet,
       approveMemorization: approveMemorizationFromSheet,
+      openAlchemyWorkspace: openAlchemyWorkspaceFromSheet,
+      useAlchemy: useAlchemyFromSheet,
       openShop,
       startAttack,
       startMedicalTreatment,
@@ -1218,6 +1231,7 @@ abstract class WitchIronActorSheet extends ActorSheetBase {
         { id: "equipment", icon: "fa-solid fa-shield-halved", label: "Combat & Equipment" },
         { id: "medicine", icon: "fa-solid fa-kit-medical", label: "Medicine" },
         { id: "casting", icon: "fa-solid fa-wand-sparkles", label: "Magick & Faith" },
+        { id: "alchemy", icon: "fa-solid fa-flask-vial", label: "Alchemy" },
       ],
       initial: "overview",
     },
@@ -1279,6 +1293,8 @@ abstract class WitchIronActorSheet extends ActorSheetBase {
     const diseaseCount = [...this.actor.items].filter((item) => item.type === "disease" && item.system.state === "active").length;
     const medicalProfile = await api().medical.getActorProfile(this.actor.uuid);
     const castingProfile = buildCastingProfile(this.actor);
+    let alchemy: Awaited<ReturnType<WitchIronSystemApi["crafting"]["getActorAlchemy"]>> | undefined;
+    try { alchemy = await api().crafting.getActorAlchemy(this.actor.uuid); } catch { /* permission-safe */ }
     const memorizationPolicy = castingMemorizationPolicy(this.actor);
     const castingMemorizationByPower = new Map(castingProfile.state.memorizedPowers.filter((entry) => entry.status === "proposed" || entry.status === "approved").map((entry) => [entry.powerId, entry]));
     const castingTalentIds = new Set([...this.actor.items].filter((item) => item.type === "talent").map((item) => String(item.system.canonicalId ?? item.system.talentId ?? "")));
@@ -1385,6 +1401,12 @@ abstract class WitchIronActorSheet extends ActorSheetBase {
           providerLabel: provider.providerKind === "circleOfPower" ? "Circle of Power" : "Anointment",
         })),
       },
+      alchemy: alchemy ? {
+        ...alchemy,
+        activeWork: alchemy.activeWork.map((entry) => ({ ...entry, statusLabel: alchemyStatusLabel(entry.status), progressPercent: entry.workRequiredWeeks ? Math.round(100 * entry.workCompletedWeeks / entry.workRequiredWeeks) : 0 })),
+        activeUses: alchemy.activeUses.map((entry) => ({ ...entry, statusLabel: alchemyStatusLabel(entry.status) })),
+        recipes: alchemy.recipes.map((entry) => ({ ...entry, statusLabel: alchemyStatusLabel(entry.status) })),
+      } : undefined,
       inspectorWeapon: equippedWeapon,
     };
   }
@@ -1414,6 +1436,7 @@ export class DescendantSheet extends WitchIronActorSheet {
     equipment: { template: "systems/witch-iron/templates/actor/parts/equipment.hbs", scrollable: [""] },
     medicine: { template: "systems/witch-iron/templates/actor/parts/medicine.hbs", scrollable: [""] },
     casting: { template: "systems/witch-iron/templates/actor/parts/casting.hbs", scrollable: [""] },
+    alchemy: { template: "systems/witch-iron/templates/actor/parts/alchemy.hbs", scrollable: [""] },
     inspector: { template: "systems/witch-iron/templates/actor/parts/context-inspector.hbs", scrollable: [""] },
   };
 
@@ -1442,6 +1465,7 @@ export class NpcSheet extends WitchIronActorSheet {
     equipment: { template: "systems/witch-iron/templates/actor/parts/equipment.hbs", scrollable: [""] },
     medicine: { template: "systems/witch-iron/templates/actor/parts/medicine.hbs", scrollable: [""] },
     casting: { template: "systems/witch-iron/templates/actor/parts/casting.hbs", scrollable: [""] },
+    alchemy: { template: "systems/witch-iron/templates/actor/parts/alchemy.hbs", scrollable: [""] },
     inspector: { template: "systems/witch-iron/templates/actor/parts/context-inspector.hbs", scrollable: [""] },
   };
 

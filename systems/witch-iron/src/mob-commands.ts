@@ -22,6 +22,7 @@ import {
 } from "./mob-state.ts";
 import { resolveWeaponQualities } from "@witch-iron/rules";
 import { createLinkedMobCombatWorkflow } from "./combat-workflow.ts";
+import { alchemyActorAdjustments } from "./alchemy-effects.ts";
 
 export type MobCommand = Extract<WitchIronCommand, { type: `mob.${string}` }>;
 
@@ -175,7 +176,8 @@ export async function executeMobCommand(command: MobCommand, environment: MobCom
         target: checkSetup.finalTarget,
         hitModifier: (command.rollRequest.hitModifier ?? 0) + checkSetup.hitsDelta,
       });
-      const passed = result.outcome === "success" || result.outcome === "critical";
+      const routPrevented = alchemyActorAdjustments(actor).preventsRout;
+      const passed = result.outcome === "success" || result.outcome === "critical" || routPrevented;
       const checkpoint = {
         ...current.routCheckpoint,
         state: passed ? "passed" as const : "failed" as const,
@@ -183,6 +185,7 @@ export async function executeMobCommand(command: MobCommand, environment: MobCom
         checkStatId: statId,
         ...(leaderAttestation ? { leaderAttestation } : {}),
         checkSnapshot: result,
+        ...(routPrevented ? { note: "Rout prevented by an active Alchemy effect." } : {}),
       };
       const next = {
         ...current,

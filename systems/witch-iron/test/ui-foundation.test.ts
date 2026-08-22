@@ -102,6 +102,7 @@ test("system stylesheet order establishes tokens, themes, then components", asyn
     "styles/components/prototypes.css",
     "styles/components/rollout.css",
     "styles/components/casting.css",
+    "styles/components/alchemy.css",
   ]);
 });
 
@@ -230,12 +231,24 @@ test("grouped response prompts preserve every request as an ordered queue", asyn
 
 test("visual candidate audit enforces complete, correctly sized, non-duplicate triads and neutral proofs", async () => {
   const audit = await readFile(new URL("../../../scripts/visual-candidate-audit.mjs", import.meta.url), "utf8");
-  assert.match(audit, /expectedScreenshots = focusedCastingCorrection \? 42 : castingCandidate \? 72 : worldCandidate \? 60 : exchangeCandidate \? 42 : 135/);
-  assert.match(audit, /expectedTriads = focusedCastingCorrection \? 14 : castingCandidate \? 24 : worldCandidate \? 20 : exchangeCandidate \? 14 : 45/);
+  assert.match(audit, /expectedScreenshots = focusedAlchemyCorrection \? 44 : alchemyCandidate \? 84 : focusedCastingCorrection \? 42 : castingCandidate \? 72 : worldCandidate \? 60 : exchangeCandidate \? 42 : 135/);
+  assert.match(audit, /expectedTriads = focusedAlchemyCorrection \? 22 : alchemyCandidate \? 28 : focusedCastingCorrection \? 14 : castingCandidate \? 24 : worldCandidate \? 20 : exchangeCandidate \? 14 : 45/);
   assert.match(audit, /CANONICAL_SURFACE_IDS/);
   assert.match(audit, /EXCHANGE_SURFACE_IDS/);
   assert.match(audit, /WORLD_SURFACE_IDS/);
   assert.match(audit, /CASTING_FOCUSED_CORRECTION_SURFACE_IDS/);
+  assert.match(audit, /ALCHEMY_SURFACE_IDS/);
+  assert.match(audit, /ALCHEMY_FOCUSED_CORRECTION_SURFACE_IDS/);
+  assert.match(audit, /activePrimaryOutsideApplication/u);
+  assert.match(audit, /unexplainedDisabledPrimaries/u);
+  assert.match(audit, /headingOverflow/u);
+  assert.match(audit, /applicationOutOfViewport/u);
+  assert.match(audit, /reviewBoundsExact/u);
+  assert.match(audit, /reviewContainsOnlyApplication/u);
+  assert.match(audit, /conflictingStepNumbers/u);
+  assert.match(audit, /ambiguousPurchaseTotals/u);
+  assert.match(audit, /alchemy-player-work-waiting/u);
+  assert.match(audit, /alchemy-gm-work-attestation/u);
   assert.match(audit, /item-weapon-area-setting/);
   assert.match(audit, /review crop surface identity mismatch/);
   assert.match(audit, /review SHA-256 mismatch/);
@@ -383,4 +396,98 @@ test("Gate D corrections preserve full-width Line, contextual audit, visible val
   assert.match(rollout, /@container wi-app \(min-width: 50rem\)[\s\S]*wi-disease-detail-grid[\s\S]*wi-trapping-workspace/u);
   assert.match(commerce, /position:\s*\{\s*width:\s*560,\s*height:\s*"auto"\s*\}/u);
   assert.match(rollout, /\.wi-catalog-inspect\s*\{[\s\S]*?width:\s*min\(34rem/u);
+});
+
+test("Alchemy surfaces are responsive, progressively disclosed, and contain no ordinary stable IDs", async () => {
+  const [app, workspace, actor, item, review, styles, display, hud, hudTemplate] = await Promise.all([
+    "../src/alchemy-app.ts", "../templates/alchemy/workspace.hbs", "../templates/actor/parts/alchemy.hbs",
+    "../templates/item/concoction.hbs", "../templates/alchemy/review.hbs", "../styles/components/alchemy.css", "../src/alchemy-display.ts",
+    "../src/hud/combat-hud.ts", "../templates/hud/combat-hud.hbs",
+  ].map((path) => readFile(new URL(path, import.meta.url), "utf8")));
+  assert.match(app, /window:\s*\{ title: "Alchemy Workshop", resizable: true \}/u);
+  assert.match(app, /window:\s*\{ title: `Use \$\{item\.name\}`, resizable: true \}/u);
+  assert.match(app, /window:\s*\{ title: "Alchemy Review & Recovery", resizable: true \}/u);
+  assert.match(app, /private formElement\(\): HTMLFormElement/u);
+  assert.doesNotMatch(app, /private form\(\): HTMLFormElement/u);
+  assert.match(app, /newAlchemyRecipe[^}]*this\.creatingNew = true/u);
+  assert.match(app, /selectAlchemyRecipe[^}]*this\.creatingNew = false/u);
+  assert.match(app, /const recipe = this\.creatingNew\s*\? undefined\s*:/u);
+  assert.match(app, /this\.recipeId = String\(receipt\.result\?\.recipeId[\s\S]*?this\.creatingNew = false/u);
+  assert.match(app, /if \(recipe\.status !== "approved"\) await this\.execute\("crafting\.alchemy\.recipe\.amend"/u);
+  assert.match(app, /private actorRevision\(\): Promise<number> \{ return currentActorRevision\(this\.actor\); \}/u);
+  assert.match(app, /async function currentActorRevision\(actor:[\s\S]*?resolveAlchemyActor\(actor\.uuid\)[\s\S]*?inventory\?\.revision/u);
+  assert.match(app, /Hooks\.on\("updateSetting"[\s\S]*?CRAFTING_WORLD_SETTING[\s\S]*?this\.render\(true\)/u);
+  assert.match(app, /Hooks\.off\(hook\.event, hook\.id\)/u);
+  assert.match(app, /openAlchemyUseDialog\(actor:[\s\S]*?focusReturn\?: HTMLElement[\s\S]*?restoreUiFocus\(focusReturn\)/u);
+  const alchemyCommands = await readFile(new URL("../src/alchemy-commands.ts", import.meta.url), "utf8");
+  assert.match(alchemyCommands, /Cross-client fromUuid resolution can collapse a Scene\.Token\.Actor UUID/u);
+  assert.match(alchemyCommands, /canvas\.tokens\.placeables[\s\S]*?entry\.document\?\.uuid[\s\S]*?placeable\?\.actor\?\.documentName === "Actor"/u);
+  assert.match(alchemyCommands, /game as any\)\.scenes\?\.get\(match\[1\]\)\?\.tokens\?\.get\(match\[2\]\)\?\.actor/u);
+  assert.match(alchemyCommands, /fromUuid\(tokenUuid\)[\s\S]*?token\?\.actor\?\.documentName === "Actor"/u);
+  assert.match(app, /async function rollAuthoritativeAlchemyCheck[\s\S]*?actionId: "general\.ability"[\s\S]*?rules\.preview\(/u);
+  assert.match(app, /type: "check\.rollV2"[\s\S]*?previewId: preview\.previewId[\s\S]*?selectedIds: preview\.legalSelections/u);
+  assert.match(app, /refine\(phase:[\s\S]*?rollAuthoritativeAlchemyCheck\(assembledContext/u);
+  assert.match(app, /continueAlchemyUse[\s\S]*?rollAuthoritativeAlchemyCheck\(assembledContext, selection, "Imbibe Toxicity"\)/u);
+  assert.match(app, /current\?\.status === "awaitingToxicity"[\s\S]*?entry\.branchId === branch\.branchId[\s\S]*?entry\.status === "awaitingToxicity"/u);
+  const checkBuilder = await readFile(new URL("../src/check-builder-dialog.ts", import.meta.url), "utf8");
+  assert.match(checkBuilder, /INVALIDATION_EVENTS = \["updateSetting", "updateActor", "updateItem", "createChatMessage", "updateChatMessage"\]/u);
+  assert.match(checkBuilder, /This Check was resolved in another client\./u);
+  assert.match(checkBuilder, /Hooks\.off\(hook\.event, hook\.id\)/u);
+  assert.doesNotMatch(app, /type: "check\.roll",/u);
+  assert.doesNotMatch(app, /\b(?:window\.)?prompt\(/u);
+  assert.match(app, /requestAlchemyReason[\s\S]*?DialogV2\.wait[\s\S]*?data-wi-surface="alchemy-reason"/u);
+  assert.match(app, /window: \{ title, resizable: true \}/u);
+  assert.match(app, /number: index \+ 1/u);
+  assert.doesNotMatch(workspace, /\{\{add /u);
+  assert.match(app, /deliveryId === "ingestSelf" \|\| deliveryId === "applyToWeapon"[\s\S]*\? \(sourceTokenUuid \? \[sourceTokenUuid\] : \[\]\)/u);
+  assert.match(workspace, /data-custom-field="condition"/u);
+  assert.match(workspace, /data-custom-field="damageOrSoak"/u);
+  assert.match(workspace, /data-area-source/u);
+  assert.match(workspace, /A GM must approve the relevant ingredient/u);
+  assert.match(workspace, /Browse the full Essence example matrix/u);
+  assert.match(workspace, /General Effects table/u);
+  assert.match(workspace, /Effect Strength by Rank/u);
+  assert.match(workspace, /Each Essence and Rank starts with one example\. Additional examples can be added to any cell/u);
+  assert.match(workspace, /Your inventory is checked automatically/u);
+  assert.match(workspace, /Listed Ingredient Value/u);
+  assert.match(workspace, /Covered by Inventory/u);
+  assert.match(workspace, /Due Now/u);
+  assert.match(workspace, /Wallet After Purchase/u);
+  assert.match(workspace, /Unidentified inventory/u);
+  assert.match(workspace, /Assign to this ingredient/u);
+  assert.doesNotMatch(workspace, /Batch Step 1/u);
+  assert.match(workspace, /Ingredient Funding/u);
+  assert.match(workspace, /Waiting for GM attestation/u);
+  assert.match(workspace, /Gather & Pay/u);
+  assert.doesNotMatch(workspace, /name="ingredientSource"/u);
+  assert.match(app, /fundingMode: "automatic"/u);
+  assert.match(app, /enabled: stageAvailable\(id, recipe, workflow\)/u);
+  assert.doesNotMatch(workspace, /selectedEffect\.essenceId/u);
+  assert.match(item, /<details class="wi-local-disclosure"><summary>Advanced \/ Audit<\/summary>/u);
+  assert.match(review, /Advanced \/ Audit/u);
+  assert.match(actor, /Ready to Use[\s\S]*Active Batches[\s\S]*Active Effects/u);
+  assert.match(styles, /@container \(max-width: 32rem\)/u);
+  assert.match(workspace, /<h1>Alchemy Workshop<\/h1>[\s\S]*?wi-alchemy-context[\s\S]*?\{\{actor\.name\}\}/u);
+  assert.doesNotMatch(workspace, /\{\{actor\.name\}\}’s Workshop/u);
+  assert.match(workspace, /wi-alchemy-funding-summary[\s\S]*?shortfallSilver[\s\S]*?data-action="commitAlchemyIngredients"/u);
+  assert.match(workspace, /wi-alchemy-refine-footer[\s\S]*?refineAlchemyResearch[\s\S]*?refineAlchemyTrade/u);
+  assert.match(item, /textarea class="wi-concoction-title"/u);
+  assert.match(item, /<\/div>\s*<footer class="wi-sheet-actions">[\s\S]*?Use Concoction[\s\S]*?Open Recipe/u);
+  assert.match(styles, /\.wi-alchemy-stage-strip \{ grid-template-columns: repeat\(6/u);
+  assert.match(styles, /\.wi-alchemy-funding-summary/u);
+  assert.match(styles, /\.wi-concoction-sheet \{ display: grid; grid-template-rows: auto minmax\(0, 1fr\) auto/u);
+  assert.match(styles, /\.wi-concoction-sheet \.wi-consequence-list article > div \{ display: grid/u);
+  assert.match(styles, /\.wi-alchemy-summary dd \{[^}]*color: var\(--wi-color-value-emphasis\)/u);
+  assert.match(display, /conditionAdjust: "Applies a Condition"/u);
+  assert.match(hudTemplate, /data-hud-actor-uuid="\{\{actorUuid\}\}"/u);
+  assert.match(hud, /async resolveActionActor\(target\?: HTMLElement\)/u);
+  assert.match(hud, /assigned\?\.uuid === actor\.uuid/u);
+  assert.match(hud, /async openAlchemy[\s\S]*?resolveActionActor\(target\)[\s\S]*?getActorAlchemy\(actor\.uuid\)[\s\S]*?openAlchemyWorkspace\(actor, active \? \{ workflowId: active\.workflowId, recipeId: active\.recipeId \} : \{\}\)/u);
+  assert.match(hud, /async openActor[\s\S]*?resolveActionActor\(target\)[\s\S]*?actor\?\.sheet\?\.render\(true\)/u);
+  assert.match(await readFile(new URL("../styles/components/prototypes.css", import.meta.url), "utf8"), /data-active-drawer="alchemy"[^\n]*data-drawer-panel="alchemy"/u);
+  assert.match(await readFile(new URL("../templates/hud/combat-hud.hbs", import.meta.url), "utf8"), /data-wi-surface="drawer-alchemy"[\s\S]*?<h3 class="sr-only">Alchemy<\/h3>/u);
+  assert.match(await readFile(new URL("../lang/en.json", import.meta.url), "utf8"), /"concoction": "Concoction"/u);
+  const interactionAudit = await readFile(new URL("../../../scripts/audit-ui-interactions.mjs", import.meta.url), "utf8");
+  assert.match(interactionAudit, /version: "2\.0\.0"/u);
+  assert.match(interactionAudit, /Witch-Iron-2\.0\.0-Interaction-Audit/u);
 });

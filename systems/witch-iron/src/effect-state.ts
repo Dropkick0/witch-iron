@@ -165,7 +165,32 @@ export function painConsequenceEvaluation(
 }
 
 export async function persistReconciledEffectState(actor: FoundryActorDocument, value: ReconciledEffectState): Promise<void> {
-  await actor.update({ "system.effects": structuredClone(value.state), "system.conditions": structuredClone(value.conditions) });
+  const effects = structuredClone(value.state);
+  const conditions = structuredClone(value.conditions);
+  if (actor.uuid.startsWith("Scene.") && actor.uuid.includes(".Token.")) {
+    // Foundry V14 can retain the ActorDelta effect ledger while dropping a sibling
+    // projected array from the same synthetic-Actor update. Persist the authoritative
+    // ledger and its derived Conditions projection in one atomic delta update.
+    // Write through the Token's durable ActorDelta instead of a synthetic Actor
+    // reference, which Foundry replaces whenever the delta is materialized.
+    const token = (actor as FoundryActorDocument & {
+      token?: { delta?: { update(changes: Record<string, unknown>): Promise<unknown> } };
+    }).token;
+    if (token?.delta) {
+      await token.delta.update({
+        "system.effects": effects,
+        "system.conditions": conditions,
+      });
+      return;
+    }
+    // Fail safely for non-runtime test doubles that expose only Actor.update.
+    const updated = await actor.update({ "system.effects": effects });
+    const refreshed = updated && typeof updated === "object" && typeof (updated as FoundryActorDocument).update === "function"
+      ? updated as FoundryActorDocument : actor;
+    await refreshed.update({ "system.conditions": conditions });
+    return;
+  }
+  await actor.update({ "system.effects": effects, "system.conditions": conditions });
 }
 
 export function findReceipt(state: ActorEffectState, commandId: string): EffectCommandReceipt | undefined {

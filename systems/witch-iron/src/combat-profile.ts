@@ -20,6 +20,7 @@ import {
   weaponDurability,
 } from "@witch-iron/rules";
 import { normalizeInventoryItemData } from "./inventory-state.ts";
+import { alchemyActorAdjustments } from "./alchemy-effects.ts";
 
 export function buildActorCombatProfile(
   actor: FoundryActorDocument,
@@ -41,13 +42,14 @@ export function buildActorCombatProfile(
   const aggregated = aggregateEquippedArmor(armor);
   const actorType = actor.type ?? (actor.system.abilities ? "descendant" : "npc");
   const descendant = actorType === "descendant";
+  const alchemy = alchemyActorAdjustments(actor);
   const damageBonusStatId = selection.selected?.damageBonusStatId ?? "muscle";
   const baseDamage = descendant
-    ? damageBonusStatId === "none" ? 0 : nonNegativeNumber(actor.system.abilities?.[damageBonusStatId]?.bonus ?? 0)
-    : nonNegativeNumber(actor.system.stats?.damage ?? 0);
+    ? (damageBonusStatId === "none" ? 0 : nonNegativeNumber(actor.system.abilities?.[damageBonusStatId]?.bonus ?? 0)) + alchemy.damage
+    : nonNegativeNumber(actor.system.stats?.damage ?? 0) + alchemy.damage;
   const baseSoak = descendant
-    ? nonNegativeNumber(actor.system.abilities?.robustness?.bonus ?? 0)
-    : nonNegativeNumber(actor.system.stats?.soak ?? 0);
+    ? nonNegativeNumber(actor.system.abilities?.robustness?.bonus ?? 0) + alchemy.soak
+    : nonNegativeNumber(actor.system.stats?.soak ?? 0) + alchemy.soak;
   const legacyArmorValue = descendant ? 0 : nonNegativeNumber(actor.system.stats?.armorValue ?? 0);
   const legacyWeaponDamageFallback = descendant ? 0 : nonNegativeNumber(actor.system.stats?.weaponDamage ?? 0);
   const armorValueByLocation = locationNumbers((location) =>

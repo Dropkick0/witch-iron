@@ -1,0 +1,19 @@
+<div class="wi-sheet-content wi-sheet-tab wi-app-body wi-alchemy-actor tab scrollable{{#if tab.active}} active{{/if}}" data-group="{{tab.group}}" data-tab="{{tab.id}}" data-wi-surface="actor-alchemy-workspace">
+  <header class="wi-overview-command"><div><p class="wi-eyebrow">Formula, work, consequence</p><h2>Alchemy</h2></div>{{#if alchemy}}<button type="button" class="wi-primary-action" data-action="openAlchemyWorkspace"><i class="fa-solid fa-flask-vial"></i> Open Workshop</button>{{/if}}</header>
+  {{#if alchemy}}
+  <section class="wi-alchemy-actor__summary">
+    <article><span>Ready</span><strong>{{alchemy.readyToUse.length}}</strong><small>Concoctions</small></article>
+    <article><span>Work</span><strong>{{alchemy.activeWork.length}}</strong><small>Active batches</small></article>
+    <article><span>Recipes</span><strong>{{alchemy.recipes.length}}</strong><small>Visible formulae</small></article>
+    <article><span>Effects</span><strong>{{alchemy.activeEffects.length}}</strong><small>Active Alchemy</small></article>
+  </section>
+
+  <section class="wi-alchemy-actor__section"><header><div><p class="wi-eyebrow">Inventory-backed</p><h3>Ready to Use</h3></div></header><div class="wi-alchemy-ready-list">{{#each alchemy.readyToUse}}<article><button type="button" data-action="openItem" data-item-id="{{itemId}}"><strong>{{name}}</strong><span>{{quantity}} dose{{#unless (eq quantity 1)}}s{{/unless}} · Toxicity {{toxicity}}</span></button>{{#if legalActions.length}}<button type="button" class="wi-primary-action" data-action="useAlchemy" data-item-id="{{itemId}}"><i class="fa-solid fa-hand-holding-droplet"></i> Use</button>{{/if}}</article>{{else}}<p class="wi-empty">No configured Concoctions are ready.</p>{{/each}}</div></section>
+
+  <section class="wi-alchemy-actor__section"><header><div><p class="wi-eyebrow">Persistent work</p><h3>Active Batches</h3></div></header><div class="wi-alchemy-work-list">{{#each alchemy.activeWork}}<article><div><strong>{{statusLabel}}</strong><small>{{workCompletedWeeks}} / {{workRequiredWeeks}} work weeks</small><progress max="100" value="{{progressPercent}}"></progress></div><button type="button" data-action="openAlchemyWorkspace" data-workflow-id="{{workflowId}}" data-recipe-id="{{recipeId}}">Continue</button></article>{{else}}<p class="wi-empty">No active batch.</p>{{/each}}</div></section>
+
+  <div class="wi-alchemy-actor__columns"><section class="wi-alchemy-actor__section"><header><h3>Recipes</h3></header>{{#each alchemy.recipes}}<article class="wi-alchemy-compact-row"><div><strong>{{name}}</strong><small>Rank {{effectRank}} · {{statusLabel}}</small></div><button type="button" data-action="openAlchemyWorkspace" data-recipe-id="{{recipeId}}">Open</button></article>{{else}}<p class="wi-empty">No Recipes.</p>{{/each}}</section><section class="wi-alchemy-actor__section"><header><h3>Active Effects</h3></header>{{#each alchemy.activeEffects}}<article class="wi-alchemy-compact-row"><div><strong>{{label}}</strong><small>Applied Alchemy effect</small></div></article>{{else}}<p class="wi-empty">No active Alchemy effects.</p>{{/each}}</section></div>
+
+  <details class="wi-local-disclosure"><summary>History</summary>{{#each alchemy.history}}<p><strong>{{label}}</strong> · {{status}}</p>{{else}}<p class="wi-empty">No Alchemy history.</p>{{/each}}</details>
+  {{else}}<p class="wi-empty">You do not have permission to inspect this Actor’s Alchemy state.</p>{{/if}}
+</div>

@@ -1137,7 +1137,7 @@ function allActorResolutionRecords(actor: FoundryActorDocument): ResolutionRecor
   });
 }
 
-async function resolveFoundryAreaTargets(
+export async function resolveFoundryAreaTargets(
   request: Parameters<NonNullable<import("./combat-workflow.ts").CombatWorkflowEnvironment["resolveAreaTargets"]>>[0],
 ): Promise<{ center: import("@witch-iron/contracts").AreaCenterSnapshotV1; candidates: readonly import("./combat-exchange-v4.ts").AreaTokenCandidateV1[] }> {
   const scene = await fromUuid(request.center.sceneUuid) as any;

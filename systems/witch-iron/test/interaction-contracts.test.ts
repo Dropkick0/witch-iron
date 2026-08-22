@@ -64,6 +64,47 @@ test("every framed Witch Iron application and transient dialog is responsively r
   assert.match(dock, /window:\s*\{\s*frame:\s*false,\s*positioned:\s*false\s*\}/u);
 });
 
+test("ordinary authoritative Check cards expose a resizable post-roll editor", async () => {
+  const [actions, template, main] = await Promise.all([
+    source("src/chat/check-actions.ts"),
+    source("templates/dialogs/check-correction.hbs"),
+    source("src/main.ts"),
+  ]);
+  assert.match(actions, /\.resolution-card\[data-resolution-id\]/);
+  assert.match(actions, /addEventListener\("contextmenu"/);
+  assert.match(actions, /window:\s*\{ title: "Modify Check", resizable: true \}/);
+  assert.match(actions, /type: "check\.correct"/);
+  assert.match(actions, /type: "check\.resetOriginal"/);
+  assert.match(template, /Right-click to Modify Roll/);
+  assert.match(template, /Reset Original/);
+  assert.match(main, /registerCheckCardActions\(\)/);
+});
+
+test("Alchemy Check Builder adjustments cross the authoritative V2 grant boundary", async () => {
+  const app = await source("src/alchemy-app.ts");
+  assert.match(app, /async \(assembledContext, selection\)/);
+  assert.match(app, /rollAuthoritativeAlchemyCheck\(assembledContext, selection/);
+  assert.match(app, /type: "rules\.situationalGrant\.issue"/);
+  assert.match(app, /situationalGrantIds: \[situationalGrantId\]/);
+  assert.match(app, /expectedGrantLedgerRevision/);
+  assert.match(app, /type: "check\.rollV2"/);
+});
+
+test("Alchemy recipe rerenders tolerate array-like option collections", async () => {
+  const app = await source("src/alchemy-app.ts");
+  assert.match(app, /querySelector<HTMLSelectElement>\('select\[name="rankedEffectId"\]'\)/);
+  assert.match(app, /querySelector<HTMLSelectElement>\('select\[name="essenceId"\]'\)/);
+  assert.match(app, /querySelector<HTMLSelectElement>\('select\[name="effectRank"\]'\)/);
+  assert.match(app, /const options = Array\.from\(effectSelect\.options\)/);
+  assert.doesNotMatch(app, /\[\.\.\.effectSelect\.options\]/);
+});
+
+test("approved Alchemy recipes begin from their immutable approved revision", async () => {
+  const app = await source("src/alchemy-app.ts");
+  assert.match(app, /if \(!existing \|\| existing\.status !== "approved"\) await this\.saveRecipe\(\)/);
+  assert.match(app, /const recipe = await this\.requireRecipe\(\)[\s\S]*crafting\.alchemy\.workflow\.start/);
+});
+
 test("hit-location phases share one compact selection surface with visible actions", async () => {
   const [app, dialog, anatomy, css] = await Promise.all([
     source("src/chat/combat-location-dialog.ts"),
@@ -202,9 +243,9 @@ test("interaction certification separates deterministic contracts, sidebar clien
   assert.match(sidebarGuide, /exactly matches its own pre-reload fingerprint/);
   assert.match(audit, /FOUNDRY_GM_PASSWORD/);
   assert.match(audit, /FOUNDRY_PLAYER_PASSWORD/);
-  assert.match(audit, /version: "1\.9\.0"/);
-  assert.match(audit, /Witch-Iron-1\.9\.0-Interaction-Audit/);
-  assert.doesNotMatch(audit, /api\?\.version === "1\.8\.0"/);
+  assert.match(audit, /version: "2\.0\.0"/);
+  assert.match(audit, /Witch-Iron-2\.0\.0-Interaction-Audit/);
+  assert.doesNotMatch(audit, /api\?\.version\s*===\s*["']\d+\.\d+\.\d+["']/);
   assert.match(audit, /hasSeasonQueue/);
   assert.match(audit, /page\.mouse\.down\(\)/);
   assert.match(audit, /page\.keyboard\.press/);

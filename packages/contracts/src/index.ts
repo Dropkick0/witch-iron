@@ -40,6 +40,7 @@ import type {
 } from "./resolution.ts";
 import type { WitchIronWorldApiV1, WorldCommand, WorldTimeStateV1 } from "./world.ts";
 import type { CastingCommandEnvelopeV1, CastingCommandKindV1, CastingProfileV1, CastingWorkflowRecordV1, CastingWorldStateV1, PowerItemDataV1, SpontaneousPrecedentV1 } from "./casting.ts";
+import type { CraftingCommandEnvelopeV1, CraftingCommandKindV1, CraftingWorldStateV1, WitchIronCraftingApiV1 } from "./crafting.ts";
 
 export * from "./gm-hub.ts";
 export * from "./inventory.ts";
@@ -49,13 +50,14 @@ export * from "./rules.ts";
 export * from "./resolution.ts";
 export * from "./world.ts";
 export * from "./casting.ts";
+export * from "./crafting.ts";
 
-export const WITCH_IRON_API_VERSION = "1.9.0" as const;
+export const WITCH_IRON_API_VERSION = "2.0.0" as const;
 export const EQUIPMENT_SCHEMA_VERSION = 5 as const;
 export const INJURY_SCHEMA_VERSION = 2 as const;
 export const ACTOR_EFFECT_SCHEMA_VERSION = 2 as const;
 export const ACTOR_ANATOMY_SCHEMA_VERSION = 1 as const;
-export const WORLD_SCHEMA_VERSION = 16 as const;
+export const WORLD_SCHEMA_VERSION = 17 as const;
 export const COMBAT_WORKFLOW_SCHEMA_VERSION = 4 as const;
 export const COMBAT_INSTINCT_SCHEMA_VERSION = 1 as const;
 export const CHECK_SETUP_SCHEMA_VERSION = 3 as const;
@@ -203,6 +205,8 @@ export interface CheckSituationalModifier { id: string; label: string; targetDel
 export interface CheckContext {
   actorUuid: string;
   statId: ActorCheckStatId;
+  /** Stable semantic Skill context used by authoritative downstream workflows. */
+  skillContextId?: import("./rules.ts").CheckSkillContextId;
   /** The Ability/Skill selected by the operator before an NPC's Check is resolved through NPC Score. */
   requestedStatId?: ActorCheckStatId;
   purpose: CheckPurpose;
@@ -318,6 +322,7 @@ export const RATED_CONDITION_IDS = [
   "helpless",
   "stun",
   "trauma",
+  "infect",
 ] as const;
 
 export type RatedConditionId = (typeof RATED_CONDITION_IDS)[number];
@@ -1706,7 +1711,8 @@ export type WitchIronCommand =
   | ResolutionAmendCommand
   | ResolutionCorrectCommand
   | GmHubCommand
-  | WorldCommand;
+  | WorldCommand
+  | CraftingCommandEnvelopeV1;
 
 export interface WitchIronEvent {
   id: string;
@@ -1802,6 +1808,7 @@ export interface WitchIronSystemApi {
   terrain: WitchIronWorldApiV1["terrain"];
   storms: WitchIronWorldApiV1["storms"];
   seasons: WitchIronWorldApiV1["seasons"];
+  crafting: WitchIronCraftingApiV1;
   lines: {
     listVisible(): Promise<readonly Readonly<LineDashboardView>[]>;
     get(lineUuid: string): Promise<Readonly<LineStateV1>>;

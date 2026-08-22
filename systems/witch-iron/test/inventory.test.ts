@@ -62,6 +62,10 @@ test("generated Compendium sources cover every canonical Trapping, Service, and 
   assert.equal(weapon("weapon.bomb").system.areaIncludesSelf, true);
   assert.equal(weapon("weapon.fire-flask").system.areaIncludesSelf, true);
   assert.equal(weapon("weapon.blunderbuss").system.areaIncludesSelf, false);
+  const concoctions = packs.trappings.filter((source: any) => source.type === "concoction") as any[];
+  assert.equal(concoctions.length, 15);
+  assert.equal(concoctions.every((source) => source.system.alchemy.configurationStatus === "configured"), true);
+  assert.equal(concoctions.every((source) => source.system.alchemy.deliveryIds.length > 0), true);
 });
 
 test("move, Instant Access, split, and merge conserve state through revisions", async () => {
@@ -105,10 +109,33 @@ test("typed inventory consumption is revisioned and GM compensation restores the
   const item = [...f.items.values()][0]!;
   await f.execute({ type: "inventory.consume", commandId: "consume-lodestone", actorUuid: f.actor.uuid, expectedRevision: 1, itemId: item.id, quantity: 1, reason: "Casting provider" });
   assert.equal(item.system.quantity, 1); assert.equal(f.actor.system.inventory.revision, 2);
-  assert.equal(f.actor.system.inventory.receipts.find((entry: any) => entry.commandId === "consume-lodestone").status, "completed");
+  const consumedReceipt = f.actor.system.inventory.receipts.find((entry: any) => entry.commandId === "consume-lodestone");
+  assert.equal(consumedReceipt.status, "completed");
+  assert.equal(consumedReceipt.result.itemUuid, item.uuid);
+  assert.equal(consumedReceipt.result.quantity, 1);
+  assert.equal(consumedReceipt.result.remaining, 1);
   await f.execute({ type: "inventory.consume.compensate", commandId: "restore-lodestone", actorUuid: f.actor.uuid, expectedRevision: 2, originalCommandId: "consume-lodestone", reason: "Casting prepare failed" });
   assert.equal(item.system.quantity, 2); assert.equal(f.actor.system.inventory.revision, 3);
   assert.equal(f.actor.system.inventory.receipts.find((entry: any) => entry.commandId === "consume-lodestone").status, "compensated");
+});
+
+test("consuming the final unit deletes the Item and compensation recreates the exact stack", async () => {
+  const f = fixture({ gm: true });
+  await f.execute({ type: "inventory.addCanonical", commandId: "add-final-dose", actorUuid: f.actor.uuid, expectedRevision: 0, catalogId: "trapping.lodestone-splinter", quantity: 1 });
+  const item = [...f.items.values()][0]!;
+  const original = structuredClone({ id: item.id, name: item.name, type: item.type, system: item.system });
+
+  const consumed = await f.execute({ type: "inventory.consume", commandId: "consume-final-dose", actorUuid: f.actor.uuid, expectedRevision: 1, itemId: item.id, quantity: 1, reason: "Alchemy dose use" });
+  assert.equal(consumed.data?.remaining, 0);
+  assert.equal(consumed.data?.deleted, true);
+  assert.equal(f.items.has(item.id), false);
+
+  await f.execute({ type: "inventory.consume.compensate", commandId: "restore-final-dose", actorUuid: f.actor.uuid, expectedRevision: 2, originalCommandId: "consume-final-dose", reason: "Alchemy use recovery" });
+  const restored = f.items.get(item.id)!;
+  assert.equal(restored.name, original.name);
+  assert.equal(restored.type, original.type);
+  assert.deepEqual(restored.system, original.system);
+  assert.equal(f.actor.system.inventory.receipts.find((entry: any) => entry.commandId === "consume-final-dose").status, "compensated");
 });
 
 test("ambiguous migrated Items require a GM to resolve configuration", async () => {
@@ -127,6 +154,26 @@ test("ambiguous migrated Items require a GM to resolve configuration", async () 
   const [gmLegacy] = await gm.actor.createEmbeddedDocuments("Item", [{ name: legacy.name, type: legacy.type, system: structuredClone(legacy.system) }]);
   await gm.execute({ type: "inventory.configure", commandId: "gm-config", actorUuid: gm.actor.uuid,
     expectedRevision: 0, itemId: gmLegacy.id, data: { baseDamage: 5 }, gmOverride: true });
+  assert.equal(gmLegacy.system.configurationStatus, "configured");
+});
+
+test("only a GM can explicitly bind an ambiguous Item to an exact canonical Alchemy ingredient ID", async () => {
+  const player = fixture();
+  const [legacy] = await player.actor.createEmbeddedDocuments("Item", [{ name: "Wolf Claw", type: "trapping", system: {
+    schemaVersion: 5, catalogId: "", catalogVersion: "", configurationStatus: "needsConfiguration", mechanicalValueMode: "needsConfiguration",
+    quantity: 2, purchaseUnit: "item", purchaseQuantity: 1, listedCostSilver: 0, encumbrancePerPurchaseUnit: 0,
+    inventoryLocation: "carried", equipped: false, instantAccess: false, provenance: "legacy", revision: 0, commandReceipts: [],
+  } }]);
+  await assert.rejects(() => player.execute({ type: "inventory.configure", commandId: "player-map", actorUuid: player.actor.uuid,
+    expectedRevision: 0, itemId: legacy.id, data: { catalogId: "alchemy.ingredient.bygorr.wolf-claw" } }), /Only a GM/);
+
+  const gm = fixture({ gm: true });
+  const [gmLegacy] = await gm.actor.createEmbeddedDocuments("Item", [{ name: legacy.name, type: legacy.type, system: structuredClone(legacy.system) }]);
+  await assert.rejects(() => gm.execute({ type: "inventory.configure", commandId: "bad-map", actorUuid: gm.actor.uuid,
+    expectedRevision: 0, itemId: gmLegacy.id, data: { catalogId: "alchemy.ingredient.fake.wolf-claw" }, gmOverride: true }), /Unknown canonical Item identity/);
+  await gm.execute({ type: "inventory.configure", commandId: "gm-map", actorUuid: gm.actor.uuid,
+    expectedRevision: 0, itemId: gmLegacy.id, data: { catalogId: "alchemy.ingredient.bygorr.wolf-claw" }, gmOverride: true });
+  assert.equal(gmLegacy.system.catalogId, "alchemy.ingredient.bygorr.wolf-claw");
   assert.equal(gmLegacy.system.configurationStatus, "configured");
 });
 

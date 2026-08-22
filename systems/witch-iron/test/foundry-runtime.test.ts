@@ -118,7 +118,7 @@ test("system initializes against the Foundry V14 surface and sheet actions use t
   await hooks.get("init")?.();
 
   assert.ok((globalThis as any).game.witchIron.api);
-  assert.equal((globalThis as any).game.witchIron.api.version, "1.9.0");
+  assert.equal((globalThis as any).game.witchIron.api.version, "2.0.0");
   assert.equal(settings.get("witch-iron.combatInstinctAutoCommit")?.default, false);
   assert.equal(typeof (globalThis as any).game.witchIron.api.combat.workflowForMessage, "function");
   assert.equal(typeof (globalThis as any).game.witchIron.api.combat.coverViewForWorkflow, "function");
@@ -145,7 +145,7 @@ test("system initializes against the Foundry V14 surface and sheet actions use t
   assert.equal((globalThis as any).game.witchIron.api.projects.list().length, 29);
   assert.deepEqual(Object.keys((globalThis as any).CONFIG.Item.dataModels), ["weapon", "ammunition", "armor", "concoction", "trapping", "service", "injury", "disease", "spell", "miracle"]);
   assert.deepEqual(sheets.map((entry) => entry.options.types), [["descendant"], ["npc"], ["line"]]);
-  assert.deepEqual(itemSheets.map((entry) => entry.options.types), [["weapon"], ["armor"], ["injury"], ["ammunition", "concoction", "trapping", "service"], ["disease"], ["spell", "miracle"]]);
+  assert.deepEqual(itemSheets.map((entry) => entry.options.types), [["weapon"], ["armor"], ["injury"], ["ammunition", "trapping", "service"], ["concoction"], ["disease"], ["spell", "miracle"]]);
   const LineModel = (globalThis as any).CONFIG.Actor.dataModels.line;
   assert.deepEqual(Object.keys(LineModel.defineSchema()), ["state"]);
   assert.throws(() => LineModel.validateJoint({ state: { lineId: "line", schemaVersion: 1, revision: 0, heirs: 6, legacy: 0, members: [], projects: {} } }), /Heirs/);
@@ -160,7 +160,7 @@ test("system initializes against the Foundry V14 surface and sheet actions use t
   }), /uncovered/);
 
   const DescendantSheet = sheets[0]?.sheet;
-  assert.deepEqual(DescendantSheet.TABS.sheet.tabs.map((tab: any) => tab.id), ["overview", "equipment", "medicine", "casting"]);
+  assert.deepEqual(DescendantSheet.TABS.sheet.tabs.map((tab: any) => tab.id), ["overview", "equipment", "medicine", "casting", "alchemy"]);
   assert.equal(DescendantSheet.TABS.sheet.initial, "overview");
   assert.equal(DescendantSheet.PARTS.tabs.template, "templates/generic/tab-navigation.hbs");
   assert.deepEqual(DescendantSheet.PARTS.overview.scrollable, [""]);

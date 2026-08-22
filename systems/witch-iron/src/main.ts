@@ -9,6 +9,7 @@ import { registerMigrations } from "./migrations.ts";
 import { registerEffectStateGuards } from "./effect-state.ts";
 import { registerMobFormationRenderer } from "./formation-renderer.ts";
 import { registerCampaignStateSetting } from "./campaign-state.ts";
+import { registerCraftingWorldStateSetting } from "./alchemy-commands.ts";
 import { registerCampaignClock } from "./campaign-clock.ts";
 import { registerGmHubStoreGuards } from "./gm-hub-store.ts";
 import { registerGmOperationsHub } from "./gm-hub-app.ts";
@@ -23,10 +24,13 @@ import { registerMonsterQuickInspect } from "./monster-quick-inspect.ts";
 import { registerWorldUi } from "./world-ui.ts";
 import { registerWorldChat } from "./world-chat.ts";
 import { registerCastingCardActions } from "./chat/casting-actions.ts";
+import { registerAlchemyChatActions } from "./alchemy-chat.ts";
+import { registerCheckCardActions } from "./chat/check-actions.ts";
 
 Hooks.once("init", () => {
   registerUiFoundation();
   registerCampaignStateSetting();
+  registerCraftingWorldStateSetting();
   registerCommerceState();
   registerMedicalState();
   registerRulesState();
@@ -62,6 +66,8 @@ Hooks.once("init", () => {
   registerItemSheets();
   registerCombatCardActions();
   registerCastingCardActions();
+  registerAlchemyChatActions();
+  registerCheckCardActions();
   registerCombatHud();
   registerMigrations();
   registerEffectStateGuards();

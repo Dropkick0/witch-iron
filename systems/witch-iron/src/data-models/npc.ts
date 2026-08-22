@@ -48,6 +48,8 @@ export class NpcDataModel extends foundry.abstract.TypeDataModel {
       survival: new ObjectField({ required: true, nullable: false, initial: defaultSurvivalState("", "npc", 0) }),
       casting: new ObjectField({ required: true, nullable: false, initial: defaultActorCastingState() }),
       castingRatings: new ObjectField({ required: true, nullable: false, initial: defaultNpcCastingRatings() }),
+      alchemyEligibility: new ObjectField({ required: true, nullable: false, initial: { eligible: false, sourceId: "", grantIds: [] } }),
+      alchemyEffects: new ArrayField(new ObjectField({ required: true, nullable: false }), { initial: [] }),
     };
   }
 }

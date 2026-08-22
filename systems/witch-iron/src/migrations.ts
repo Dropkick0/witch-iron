@@ -8,7 +8,7 @@ import {
   type ResolvedInjuryEffect,
   type MobStateV1,
 } from "@witch-iron/contracts";
-import { CANONICAL_INJURY_REGISTRY, CANONICAL_TRAPPINGS_CATALOG, HUMANOID_ANATOMY_PROFILE, POWER_CONTENT_REGISTRY, defaultWeaponUseState, getPowerContent, injurySeverity, resolveAnatomySelector } from "@witch-iron/rules";
+import { ALCHEMY_COMMON_CONCOCTIONS, CANONICAL_INJURY_REGISTRY, CANONICAL_TRAPPINGS_CATALOG, HUMANOID_ANATOMY_PROFILE, POWER_CONTENT_REGISTRY, alchemyCommonConcoction, defaultWeaponUseState, getPowerContent, injurySeverity, resolveAnatomySelector } from "@witch-iron/rules";
 import { deterministicActiveGm } from "./socket.ts";
 import { emptyActorEffectState, hasCompleteAnatomyProjection, manualConditionContribution, persistReconciledEffectState, reconcileActorEffectState } from "./effect-state.ts";
 import { catalogWeaponMechanics } from "./weapon-catalog.ts";
@@ -23,6 +23,7 @@ import { emptySituationalGrantLedger, normalizeSituationalGrantLedger, SITUATION
 import { emptyResolutionIndex, normalizeResolutionIndex, RESOLUTION_INDEX_SETTING } from "./resolution-state.ts";
 import { normalizeSurvivalState } from "./survival-state.ts";
 import { CASTING_WORLD_SETTING, defaultActorCastingState, defaultCastingWorldState, defaultNpcCastingRatings, normalizeActorCastingState, normalizeCastingWorldState } from "./casting-state.ts";
+import { CRAFTING_WORLD_SETTING, normalizeCraftingWorldState } from "./alchemy-state.ts";
 
 const SETTING = "worldSchemaVersion";
 
@@ -39,6 +40,7 @@ export async function runWorldMigrations(): Promise<void> {
     await migrateMedicalFoundation();
     await migrateRulesFoundation();
     await migrateCastingFoundation();
+    await migrateAlchemyFoundation();
     return;
   }
   await migrateCampaignFoundation();
@@ -47,9 +49,49 @@ export async function runWorldMigrations(): Promise<void> {
   await migrateMedicalFoundation();
   await migrateRulesFoundation();
   await migrateCastingFoundation();
+  await migrateAlchemyFoundation();
   await ensureGmHubStore(foundryGmHubStoreEnvironment());
   await game.settings.set("witch-iron", SETTING, WORLD_SCHEMA_VERSION);
   Hooks.callAll("witchIron.migrated", { worldSchemaVersion: WORLD_SCHEMA_VERSION });
+}
+
+export async function migrateAlchemyFoundation(): Promise<void> {
+  const rawWorld = game.settings.get("witch-iron", CRAFTING_WORLD_SETTING); const world = normalizeCraftingWorldState(rawWorld);
+  if (!world.migrationReceipts.some((entry) => entry.commandId === "migration:alchemy:2.0.0")) {
+    world.revision += 1; world.migrationReceipts = [...world.migrationReceipts, {
+      receiptId: "migration:alchemy:2.0.0", commandId: "migration:alchemy:2.0.0", commandType: "alchemy.gm.correct",
+      payloadHash: "crafting-world-schema-1-registry-2.0.0", previousRevision: world.revision - 1, resultingRevision: world.revision,
+      status: "completed", createdAt: Date.now(), completedAt: Date.now(), eventIds: [], result: { worldSchemaVersion: WORLD_SCHEMA_VERSION, registryVersion: "2.0.0", initializedEmptyLedger: true },
+    }];
+  }
+  if (JSON.stringify(rawWorld ?? null) !== JSON.stringify(world)) await game.settings.set("witch-iron", CRAFTING_WORLD_SETTING, structuredClone(world));
+  for (const item of game.items ?? []) await migrateConcoctionItem(item);
+  for (const actor of collectMigratableActors(game.actors ?? [], game.scenes ?? [])) {
+    const patch: Record<string, unknown> = {};
+    if (!Array.isArray((actor.system as any).alchemyEffects)) patch["system.alchemyEffects"] = [];
+    if (!(actor.system as any).alchemyEligibility || typeof (actor.system as any).alchemyEligibility !== "object") patch["system.alchemyEligibility"] = { eligible: false, sourceId: "", grantIds: [] };
+    if (Object.keys(patch).length) await actor.update(patch);
+    for (const item of actor.items) await migrateConcoctionItem(item);
+  }
+}
+
+export async function migrateConcoctionItem(item: FoundryItemDocument): Promise<void> {
+  if (item.type !== "concoction") return;
+  const existing = item.system.alchemy as Record<string, unknown> | undefined;
+  const catalogId = typeof item.system.catalogId === "string" ? item.system.catalogId : "";
+  const common = alchemyCommonConcoction(catalogId);
+  if (existing?.alchemySchemaVersion === 1 && existing.registryVersion === "2.0.0"
+    && (existing.configurationStatus === "configured" || (!common && existing.configurationStatus === "needsConfiguration"))) return;
+  const alchemy = common ? commonConcoctionAlchemy(common, item) : { alchemySchemaVersion: 1, registryVersion: "2.0.0", configurationStatus: "needsConfiguration", deliveryIds: [], automation: "needsGmRuling", effects: [], useNotes: ["No exact canonical catalog ID was present. Configure this legacy Concoction before use."] };
+  await item.update({ "system.alchemy": structuredClone(alchemy), "system.toxicity": common?.toxicity ?? Math.max(0, Number(item.system.toxicity ?? 0)), "system.configurationStatus": common ? "configured" : "needsConfiguration" });
+  item.system.alchemy = structuredClone(alchemy);
+}
+
+function commonConcoctionAlchemy(common: (typeof ALCHEMY_COMMON_CONCOCTIONS)[number], item: FoundryItemDocument): Record<string, unknown> {
+  const createdAt = Number((item as any)._source?._stats?.createdTime ?? 0);
+  return { alchemySchemaVersion: 1, registryVersion: "2.0.0", configurationStatus: "configured", recipeId: common.id, recipeRevision: 0,
+    batch: { batchId: `catalog:${item.uuid}`, recipeId: common.id, recipeRevision: 0, workflowId: "catalog:common-concoction", craftingReceiptId: `catalog:${common.id}`, crafterActorUuid: item.parent?.uuid ?? "world", createdAt, finalToxicity: common.toxicity, doseCount: Math.max(1, Number(item.system.quantity ?? 1)) },
+    deliveryIds: structuredClone(common.deliveryIds), defaultDeliveryId: common.deliveryIds[0], automation: common.automation, effects: structuredClone(common.effects), useNotes: [common.description] };
 }
 
 export async function migrateCastingFoundation(): Promise<void> {

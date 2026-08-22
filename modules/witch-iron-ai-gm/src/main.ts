@@ -23,7 +23,7 @@ function connect(api: WitchIronSystemApi): void {
     combatInstincts: api.combatInstincts, anatomy: api.anatomy, mobs: api.mobs,
     campaign: api.campaign, lines: api.lines, lineages: api.lineages, projects: api.projects,
     inventory: api.inventory, commerce: api.commerce, medical: api.medical,
-    casting: api.casting,
+    casting: api.casting, crafting: api.crafting,
     worldTime: api.worldTime, needs: api.needs, travel: api.travel, terrain: api.terrain, storms: api.storms, seasons: api.seasons,
     gmHub: Object.freeze({
       getAvailability: api.gmHub.getAvailability,
@@ -82,6 +82,24 @@ function connect(api: WitchIronSystemApi): void {
         }) {
           if (!proposal.actorUuid || !proposal.intent.trim() || ![0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50].includes(proposal.minimumBand)) throw new Error("AI_GM_CASTING_PROPOSAL_INVALID");
           return readOnlyCopy({ proposalOnly: true, requiresRepresentedUserOrActiveGmConfirmation: true, cannotRollApproveSpendRecoverOrAttest: true, ...structuredClone(proposal) });
+        },
+        async proposeAlchemyRecipe(proposal: {
+          actorUuid: string;
+          name: string;
+          essenceId: import("@witch-iron/contracts").AlchemyEssenceIdV1;
+          rankedEffectId: string;
+          effectRank: import("@witch-iron/contracts").AlchemyEffectRankV1;
+          deliveryId: import("@witch-iron/contracts").AlchemyDeliveryIdV1;
+          generalEffects: import("@witch-iron/contracts").AlchemyRecipeGeneralEffectsV1;
+          includesSourceToken?: boolean;
+          publicNote?: string;
+        }) {
+          if (!proposal.actorUuid || !proposal.name.trim() || !proposal.rankedEffectId.trim()
+            || ![1, 3, 5, 8].includes(proposal.effectRank)) throw new Error("AI_GM_ALCHEMY_PROPOSAL_INVALID");
+          const preview = await api.crafting.previewRecipe({ actorUuid: proposal.actorUuid, effectRank: proposal.effectRank,
+            rankedEffectId: proposal.rankedEffectId, deliveryId: proposal.deliveryId, generalEffects: proposal.generalEffects });
+          return readOnlyCopy({ proposalOnly: true, requiresRepresentedUserConfirmation: true,
+            cannotApproveAttestSpendRollUseCorrectOrRecover: true, proposal: structuredClone(proposal), preview });
         },
       async previewGmOperation(command: import("@witch-iron/contracts").GmHubPreviewPrepareCommand) {
         if (!game.user.isGM || command.type !== "gmHub.preview.prepare") throw new Error("AI_GM_MUTATION_NOT_ALLOWED");
@@ -166,6 +184,10 @@ function connect(api: WitchIronSystemApi): void {
       async castingWorkflow(messageUuid: string) { const value = await api.casting.getWorkflow(messageUuid); return value ? readOnlyCopy(value) : undefined; },
       async castingPrecedents() { return readOnlyCopy(await api.casting.listPrecedents()); },
       async castingReference() { return readOnlyCopy(await api.casting.listReferenceContent()); },
+      async alchemyRegistry() { return readOnlyCopy(api.crafting.getRegistry()); },
+      async alchemyRecipes(actorUuid?: string) { return readOnlyCopy(await api.crafting.getRecipes(actorUuid)); },
+      async alchemyWorkflow(workflowId: string) { const value = await api.crafting.getWorkflow(workflowId); return value ? readOnlyCopy(value) : undefined; },
+      async actorAlchemy(actorUuid: string) { return readOnlyCopy(await api.crafting.getActorAlchemy(actorUuid)); },
       async gmHubAvailability() {
         return readOnlyCopy(await api.gmHub.getAvailability());
       },

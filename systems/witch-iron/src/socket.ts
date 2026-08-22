@@ -1,6 +1,7 @@
 import type { CastingCommandEnvelopeV1, CheckBuildPreviewV1, CheckIntentV1, CommandResult, WitchIronCommand } from "@witch-iron/contracts";
 import { createCommandExecutor } from "./commands.ts";
 import { createCastingCommandExecutor } from "./casting-commands.ts";
+import { createAlchemyCommandExecutor } from "./alchemy-commands.ts";
 import { createCommandId } from "./ids.ts";
 import { createFoundryGmHubService } from "./gm-hub-foundry.ts";
 import { buildCheckIntentPreview, projectCheckPreviewForViewer } from "./rules-context.ts";
@@ -295,7 +296,7 @@ export async function executeRepresentedSocketCommand(
   represented: FoundryUser | undefined,
   factory: typeof createCommandExecutor = createCommandExecutor,
 ): Promise<CommandResult> {
-  if (!payload.command?.type || !["combat.", "mob.", "campaign.", "line.", "commerce.", "medical.", "gmHub.", "rules.", "resolution.", "check.", "effect.painConsequence.", "worldTime.", "needs.", "travel.", "terrain.", "storm.", "season."].some((prefix) => payload.command.type.startsWith(prefix))) {
+  if (!payload.command?.type || !["combat.", "mob.", "campaign.", "line.", "commerce.", "medical.", "gmHub.", "rules.", "resolution.", "check.", "effect.painConsequence.", "worldTime.", "needs.", "travel.", "terrain.", "storm.", "season.", "crafting.", "alchemy."].some((prefix) => payload.command.type.startsWith(prefix))) {
     return { ok: false, commandType: "combat.cancel", error: "The Witch Iron action socket accepts only validated Combat and other closed Witch Iron commands.", events: [] };
   }
   if (!represented?.active || represented.id !== payload.userId) return failure(payload.command, "The represented user is not active.");
@@ -306,6 +307,10 @@ export async function executeRepresentedSocketCommand(
       if (!represented.isGM) return failure(payload.command, "Foundry GM permission is required for GM Hub commands.");
       return createFoundryGmHubService(execute, () => ({ id: represented.id, isGM: represented.isGM }))
         .executeCommand(payload.command as import("@witch-iron/contracts").GmHubCommand);
+    }
+    if (payload.command.type.startsWith("crafting.") || payload.command.type.startsWith("alchemy.")) {
+      const receipt = await createAlchemyCommandExecutor({ user: () => ({ id: represented.id, isGM: represented.isGM }) })(payload.command as import("@witch-iron/contracts").CraftingCommandEnvelopeV1);
+      return { ok: true, commandType: payload.command.type, data: structuredClone(receipt), events: [] };
     }
     return await execute(payload.command);
   } catch (error) {

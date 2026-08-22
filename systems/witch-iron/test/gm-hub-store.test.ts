@@ -90,7 +90,7 @@ test("the provider registry is immutable and every disabled procedure explains w
   assert.equal(enabled.length, 15);
   assert.equal(disabled.length, 16);
   assert.ok(disabled.every((value) => Boolean(value.availability.reason)));
-  assert.ok(providers.every((value) => value.version === 1 && value.requiredApiVersion === "1.9.0"));
+  assert.ok(providers.every((value) => value.version === 1 && value.requiredApiVersion === "2.0.0"));
   assert.equal(Object.isFrozen(providers), true);
   assert.equal(gmHubProvider("quarrel.customFormula").availability.enabled, false);
   assert.throws(() => gmHubProvider("unknown" as any), /PROVIDER_UNKNOWN/);

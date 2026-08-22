@@ -101,7 +101,7 @@ function validateTypedSnapshot(
   if (value.kind === "check" && direction === "input") {
     boundedId(record.actorUuid); boundedId(record.actionId); boundedId(record.previewId); boundedId(record.contextDigest);
     if (record.statId !== undefined) boundedId(record.statId);
-    if (record.skillContextId !== undefined && !["navigation", "hardship"].includes(String(record.skillContextId))) throw new Error("RESOLUTION_CHECK_SKILL_CONTEXT_INVALID");
+    if (record.skillContextId !== undefined && !["navigation", "hardship", "research", "trade", "imbibe"].includes(String(record.skillContextId))) throw new Error("RESOLUTION_CHECK_SKILL_CONTEXT_INVALID");
     validateIds(record.selectedIds as readonly string[]);
     if (!["system", "manual"].includes(String(record.originalRollIntent))
       || typeof record.reverse !== "boolean") throw new Error("RESOLUTION_CHECK_INPUT_INVALID");
@@ -109,7 +109,11 @@ function validateTypedSnapshot(
   } else if (value.kind === "check") {
     boundedInteger(record.target, 0, 200); boundedInteger(record.modifiedTarget, 0, 200);
     boundedInteger(record.originalRoll, 1, 100); boundedInteger(record.roll, 1, 100);
-    boundedInteger(record.naturalHits, -6, 6); boundedInteger(record.hits, -106, 106);
+    // Natural Hits use the rolled tens digit. The ordinary percentile range is
+    // therefore -10..+10; Critical/Fumble establish a floor/ceiling of 6, not
+    // an absolute clamp to six Hits. In particular, 00 against a 0% target is
+    // a valid -10-Hit Fumble and must remain persistable.
+    boundedInteger(record.naturalHits, -10, 10); boundedInteger(record.hits, -106, 106);
     if (typeof record.reversed !== "boolean"
       || !["success", "failure", "critical", "fumble"].includes(String(record.outcome))) {
       throw new Error("RESOLUTION_CHECK_OUTPUT_INVALID");

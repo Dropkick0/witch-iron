@@ -67,8 +67,8 @@ function context(
 }
 
 test("the closed rule vocabulary and canonical registry are complete, frozen, and copy-safe", () => {
-  assert.equal(RULE_KEYS.length, 10);
-  assert.equal(DECLARATIVE_RULE_REGISTRY.length, 10);
+  assert.equal(RULE_KEYS.length, 11);
+  assert.equal(DECLARATIVE_RULE_REGISTRY.length, 11);
   assert.deepEqual(DECLARATIVE_RULE_REGISTRY.map((entry) => entry.key), RULE_KEYS);
   for (const value of [RULE_KEYS, RULE_EVALUATION_KINDS, RULE_PHASES, ROLL_OPTIONS, RULE_SOURCE_ROLES]) {
     assert.equal(Object.isFrozen(value), true);

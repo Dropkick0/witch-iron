@@ -121,7 +121,7 @@ for (const pack of manifest.packs) {
   }
 }
 
-assert.equal(game.witchIron.api.version, "1.9.0");
+assert.equal(game.witchIron.api.version, "2.0.0");
 assert.equal(typeof game.witchIron.api.worldTime.getState, "function");
 assert.equal(typeof game.witchIron.api.worldTime.previewAdvance, "function");
 assert.equal(typeof game.witchIron.api.needs.preview, "function");
@@ -142,7 +142,7 @@ assert.equal(game.witchIron.api.combat.sizeModifier("gigantic"), 10);
 assert.deepEqual(Object.keys(CONFIG.Actor.dataModels), ["descendant", "npc", "line"]);
 assert.deepEqual(Object.keys(CONFIG.Item.dataModels), ["weapon", "ammunition", "armor", "concoction", "trapping", "service", "injury", "disease", "spell", "miracle"]);
 assert.equal(sheets.length, 3);
-assert.equal(itemSheets.length, 6);
+assert.equal(itemSheets.length, 7);
 assert.equal(sheets[0].namespace, "witch-iron");
 assert.equal(game.witchIron.api.lineages.list().length, 29);
 assert.equal(game.witchIron.api.projects.list().length, 29);

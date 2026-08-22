@@ -21,6 +21,7 @@ import { bindContextualConditionLocations } from "./ui-interactions.ts";
 import { openWorldSurface, type WorldSurfaceMode } from "./world-ui.ts";
 import { openPrecedentBrowser } from "./spontaneous-power-app.ts";
 import { activateSidebarTab } from "./sidebar-navigation.ts";
+import { openAlchemyReview as openAlchemyReviewApp } from "./alchemy-app.ts";
 
 const Base = foundry.applications.api.HandlebarsApplicationMixin(foundry.applications.api.ApplicationV2);
 const SETTING = "gmHubClientState";
@@ -86,6 +87,7 @@ export class GmOperationsHub extends Base {
         actor.sheet?.render(true);
       },
       async openCastingPrecedents() { await openPrecedentBrowser(canvas.tokens.controlled[0]?.actor); },
+      async openAlchemyReview() { await openAlchemyReviewApp(); },
       async reviewCasting(_event: PointerEvent, target: HTMLElement) {
         const messageUuid = String(target.dataset.messageUuid ?? "");
         const message = await fromUuid(messageUuid).catch(() => null);

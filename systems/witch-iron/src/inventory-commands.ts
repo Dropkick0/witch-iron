@@ -8,7 +8,7 @@ import {
   type InventoryStateV1,
   type WitchIronEvent,
 } from "@witch-iron/contracts";
-import { CANONICAL_TRAPPINGS_CATALOG, canMergeStacks, catalogEntry, instantAccessCapacity } from "@witch-iron/rules";
+import { ALCHEMY_RANKED_EFFECTS, CANONICAL_TRAPPINGS_CATALOG, canMergeStacks, catalogEntry, instantAccessCapacity } from "@witch-iron/rules";
 import { catalogItemSource } from "./catalog-items.ts";
 import { normalizeInventoryItemData, normalizeInventoryState } from "./inventory-state.ts";
 
@@ -42,13 +42,19 @@ export async function executeInventoryCommand(command: InventoryCommand, environ
     : command.type === "inventory.consume.compensate"
       ? actor.items.get(String(state.receipts.find((entry) => entry.commandId === command.originalCommandId)?.result?.itemId ?? ""))
       : undefined;
-  const itemSnapshot = compensableItem ? { item: compensableItem, quantity: compensableItem.system.quantity, revision: compensableItem.system.revision } : undefined;
+  const itemSnapshot = compensableItem ? {
+    id: compensableItem.id,
+    item: compensableItem,
+    quantity: compensableItem.system.quantity,
+    revision: compensableItem.system.revision,
+    source: { _id: compensableItem.id, name: compensableItem.name, type: compensableItem.type, system: structuredClone(compensableItem.system) },
+  } : undefined;
 
   try {
     const data = await applyCommand(command, actor, state, environment);
     const event = makeEvent(command, state.revision, environment, data);
     const completed = { ...prepared, status: "completed" as const, resultingRevision: state.revision + 1, completedAt: environment.now(), eventIds: [event.eventId], result: freezeDeep(structuredClone(data)) };
-    const priorReceipts = command.type === "inventory.consume.compensate"
+    const priorReceipts = command.type === "inventory.consume.compensate" || command.type === "inventory.silver.spend.compensate"
       ? state.receipts.map((entry) => entry.commandId === command.originalCommandId ? { ...entry, status: "compensated" as const, compensationResult: freezeDeep({ compensationCommandId: command.commandId, reason: command.reason }) } : entry)
       : state.receipts;
     const next: InventoryStateV1 = {
@@ -56,6 +62,7 @@ export async function executeInventoryCommand(command: InventoryCommand, environ
       receipts: [...priorReceipts.filter((receipt) => receipt.commandId !== command.commandId), completed],
       events: [...state.events, event],
       ...(command.type === "inventory.silver.correct" ? { silver: command.silver } : {}),
+      ...(command.type === "inventory.silver.spend" || command.type === "inventory.silver.spend.compensate" ? { silver: Number(data.silver) } : {}),
       ...(command.type === "inventory.correct" ? inventoryCorrection(command.patch) : {}),
       ...(command.type === "inventory.reconcile" ? { legacyManualEncumbrance: 0, migrationWarnings: [] } : {}),
     };
@@ -64,7 +71,11 @@ export async function executeInventoryCommand(command: InventoryCommand, environ
     environment.emit(publicEvent);
     return { ok: true, commandType: command.type, data, events: [publicEvent] };
   } catch (error) {
-    if (itemSnapshot) await itemSnapshot.item.update({ "system.quantity": itemSnapshot.quantity, "system.revision": itemSnapshot.revision }).catch(() => undefined);
+    if (itemSnapshot) {
+      const current = actor.items.get(itemSnapshot.id);
+      if (current) await current.update({ "system.quantity": itemSnapshot.quantity, "system.revision": itemSnapshot.revision }).catch(() => undefined);
+      else await actor.createEmbeddedDocuments("Item", [itemSnapshot.source], { keepId: true }).catch(() => undefined);
+    }
     const compensated: InventoryCommandReceiptV1 = {
       ...prepared, status: "compensated", resultingRevision: state.revision, completedAt: environment.now(), eventIds: [],
       compensationResult: { error: error instanceof Error ? error.message : String(error), mutation: "No authoritative inventory revision committed." },
@@ -135,16 +146,30 @@ async function applyCommand(command: InventoryCommand, actor: FoundryActorDocume
       if (!command.reason.trim()) throw new Error("Inventory consumption requires a reason.");
       if (!Number.isSafeInteger(command.quantity) || command.quantity < 1 || command.quantity > data.quantity) throw new Error("INVENTORY_CONSUME_QUANTITY_INVALID");
       if (data.inventoryLocation !== "carried") throw new Error("INVENTORY_CONSUME_REQUIRES_CARRIED_ITEM");
-      await item.update({ "system.quantity": data.quantity - command.quantity, "system.revision": data.revision + 1 });
-      return { actorUuid: actor.uuid, itemId: item.id, itemUuid: item.uuid, catalogId: data.catalogId, quantity: command.quantity, remaining: data.quantity - command.quantity, reason: command.reason };
+      const remaining = data.quantity - command.quantity;
+      const itemSource = { _id: item.id, name: item.name, type: item.type, system: structuredClone(item.system) };
+      if (remaining === 0) {
+        if (!actor.deleteEmbeddedDocuments) throw new Error("Embedded Item deletion unavailable.");
+        await actor.deleteEmbeddedDocuments("Item", [item.id]);
+      } else {
+        await item.update({ "system.quantity": remaining, "system.revision": data.revision + 1 });
+      }
+      return { actorUuid: actor.uuid, itemId: item.id, itemUuid: item.uuid, catalogId: data.catalogId, quantity: command.quantity, remaining, deleted: remaining === 0, ...(remaining === 0 ? { itemSource } : {}), reason: command.reason };
     }
     case "inventory.consume.compensate": {
       if (!command.reason.trim()) throw new Error("Inventory compensation requires a reason.");
       const original = state.receipts.find((entry) => entry.commandId === command.originalCommandId && entry.commandType === "inventory.consume" && entry.status === "completed");
       if (!original?.result) throw new Error("INVENTORY_CONSUMPTION_RECEIPT_NOT_FOUND");
-      const itemId = String(original.result.itemId ?? ""); const quantity = Number(original.result.quantity ?? 0); const item = requireItem(actor, itemId); const data = normalizeInventoryItemData(item);
+      const itemId = String(original.result.itemId ?? ""); const quantity = Number(original.result.quantity ?? 0); const item = actor.items.get(itemId); const source = original.result.itemSource as Record<string, unknown> | undefined;
       if (!Number.isSafeInteger(quantity) || quantity < 1) throw new Error("INVENTORY_COMPENSATION_RECEIPT_INVALID");
-      await item.update({ "system.quantity": data.quantity + quantity, "system.revision": data.revision + 1 });
+      if (item) {
+        const data = normalizeInventoryItemData(item);
+        await item.update({ "system.quantity": data.quantity + quantity, "system.revision": data.revision + 1 });
+      } else {
+        if (!source || String(source._id ?? "") !== itemId) throw new Error("INVENTORY_COMPENSATION_ITEM_SNAPSHOT_MISSING");
+        const [restored] = await actor.createEmbeddedDocuments("Item", [structuredClone(source)], { keepId: true });
+        if (!restored) throw new Error("INVENTORY_COMPENSATION_ITEM_RESTORE_FAILED");
+      }
       return { actorUuid: actor.uuid, itemId, quantity, restored: true, originalCommandId: command.originalCommandId, reason: command.reason };
     }
     case "inventory.split": {
@@ -195,6 +220,19 @@ async function applyCommand(command: InventoryCommand, actor: FoundryActorDocume
       if (!Number.isSafeInteger(command.silver) || command.silver < 0) throw new Error("Silver must be a non-negative safe integer.");
       if (!command.reason.trim()) throw new Error("Silver correction requires an audit reason.");
       return { actorUuid: actor.uuid, previousSilver: state.silver, silver: command.silver, reason: command.reason.trim() };
+    }
+    case "inventory.silver.spend": {
+      if (!command.reason.trim()) throw new Error("Silver spending requires a reason.");
+      if (!Number.isSafeInteger(command.amount) || command.amount < 1) throw new Error("Silver spending requires a positive safe integer.");
+      if (state.silver < command.amount) throw new Error("INSUFFICIENT_SILVER");
+      return { actorUuid: actor.uuid, previousSilver: state.silver, amount: command.amount, silver: state.silver - command.amount, reason: command.reason.trim() };
+    }
+    case "inventory.silver.spend.compensate": {
+      if (!command.reason.trim()) throw new Error("Silver compensation requires a reason.");
+      const original = state.receipts.find((entry) => entry.commandId === command.originalCommandId && entry.commandType === "inventory.silver.spend" && entry.status === "completed");
+      const amount = Number(original?.result?.amount ?? 0);
+      if (!original || !Number.isSafeInteger(amount) || amount < 1) throw new Error("INVENTORY_SILVER_SPEND_RECEIPT_NOT_FOUND");
+      return { actorUuid: actor.uuid, previousSilver: state.silver, amount, silver: state.silver + amount, restored: true, originalCommandId: command.originalCommandId, reason: command.reason.trim() };
     }
     case "inventory.correct": {
       if (!environment.user().isGM) throw new Error("Only a GM may correct inventory.");
@@ -271,8 +309,16 @@ function requireItem(actor: FoundryActorDocument, itemId: string, types?: string
 }
 function sanitizeConfigurationPatch(data: Readonly<Record<string, unknown>>, gm: boolean): Record<string, unknown> {
   const allowed = new Set(["baseDamage", "damageBonusStatId", "areaIncludesSelf", "armorValue", "coveredLocations", "traitIds", "encumbrancePerPurchaseUnit", "description", "mechanicalValueMode", "weaponUse"]);
+  if (gm) allowed.add("catalogId");
   if (!gm && Object.keys(data).some((key) => !allowed.has(key))) throw new Error("Unsupported owner configuration field.");
-  return Object.fromEntries(Object.entries(data).filter(([key]) => allowed.has(key)));
+  const patch = Object.fromEntries(Object.entries(data).filter(([key]) => allowed.has(key)));
+  if (patch.catalogId !== undefined) {
+    const catalogId = String(patch.catalogId).trim();
+    const validIngredient = ALCHEMY_RANKED_EFFECTS.some((entry) => entry.ingredientId === catalogId);
+    if (!validIngredient && !CANONICAL_TRAPPINGS_CATALOG.some((entry) => entry.id === catalogId)) throw new Error("Unknown canonical Item identity.");
+    patch.catalogId = catalogId;
+  }
+  return patch;
 }
 function inventoryCorrection(patch: Readonly<Record<string, unknown>>): Partial<InventoryStateV1> {
   const result: Partial<InventoryStateV1> = {};

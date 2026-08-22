@@ -64,6 +64,11 @@ await check("standalone evidence capture remains explicit and credential-free", 
   const parsed = JSON.parse(pkg);
   assert.equal(parsed.scripts["audit:ui-interactions"], "node scripts/audit-ui-interaction-contracts.mjs");
   assert.equal(parsed.scripts["audit:ui-interactions:standalone"], "node scripts/audit-ui-interactions.mjs");
+  assert.doesNotMatch(
+    standalone,
+    /api\?\.version\s*===\s*["']\d+\.\d+\.\d+["']/,
+    "Standalone reload waits must use the configured version instead of a stale hard-coded API version.",
+  );
   assert.match(standalone, /FOUNDRY_GM_PASSWORD/u);
   assert.match(standalone, /FOUNDRY_PLAYER_PASSWORD/u);
   assert.doesNotMatch(standalone, /password:\s*["'][^"']+["']/u);

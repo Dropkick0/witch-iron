@@ -171,6 +171,8 @@ export interface InventoryInstantAccessCommand extends InventoryCommandBase { ty
 export interface InventoryProgressCommand extends InventoryCommandBase { type: "inventory.reload.begin" | "inventory.reload.advance" | "inventory.reload.cancel" | "inventory.ready.begin" | "inventory.ready.advance" | "inventory.ready.cancel"; itemId: string; attacks?: number; }
 export interface InventoryCorrectCommand extends InventoryCommandBase { type: "inventory.correct"; reason: string; patch: Readonly<Record<string, unknown>>; }
 export interface InventorySilverCorrectCommand extends InventoryCommandBase { type: "inventory.silver.correct"; silver: number; reason: string; }
+export interface InventorySilverSpendCommand extends InventoryCommandBase { type: "inventory.silver.spend"; amount: number; reason: string; }
+export interface InventorySilverSpendCompensateCommand extends InventoryCommandBase { type: "inventory.silver.spend.compensate"; originalCommandId: string; reason: string; }
 export interface InventoryReconcileCommand extends InventoryCommandBase { type: "inventory.reconcile"; reason: string; }
 export interface InventoryConsumeCommand extends InventoryCommandBase { type: "inventory.consume"; itemId: string; quantity: number; reason: string; }
 export interface InventoryConsumeCompensateCommand extends InventoryCommandBase { type: "inventory.consume.compensate"; originalCommandId: string; reason: string; }
@@ -179,7 +181,8 @@ export type InventoryCommand =
   | InventoryAddCanonicalCommand | InventoryCreateHomebrewCommand | InventoryConfigureCommand
   | InventorySplitCommand | InventoryMergeCommand | InventoryMoveCommand | InventoryEquipCommand
   | InventoryInstantAccessCommand | InventoryProgressCommand | InventoryCorrectCommand
-  | InventorySilverCorrectCommand | InventoryReconcileCommand | InventoryConsumeCommand | InventoryConsumeCompensateCommand;
+  | InventorySilverCorrectCommand | InventorySilverSpendCommand | InventorySilverSpendCompensateCommand
+  | InventoryReconcileCommand | InventoryConsumeCommand | InventoryConsumeCompensateCommand;
 
 export interface WitchIronInventoryApiV1 {
   catalog: {
